@@ -328,6 +328,12 @@ test.before(async () => {
   await q(`with c as (insert into app.heal_corpus (kind, ref, member_id, low, norm, created_at) values ('post', gen_random_uuid(), '${A.id}', 'a', 'a', now()) returning id)
            insert into app.heal_corpus_tokens (corpus_id, kind, value) select id, 'host', 'a.example' from c`);
   await q(`insert into app.heal_log (kind, detail, prev_hash, hash) values ('incident', '{}', '${'0'.repeat(64)}', '${'1'.repeat(64)}')`);
+  // 097, layer passes: a pass, a refusal, an alert and a chain entry (route records name components and items, no member).
+  await q(`insert into app.route_passes (item_kind, item_ref, content_hash, sender, receiver, decision, expires_at, sender_mac)
+           values ('submission', gen_random_uuid(), '${'2'.repeat(64)}', 'edge', 'wall', 'submitted', now() + interval '1 minute', '${'3'.repeat(64)}')`);
+  await q(`insert into app.route_refusals (component, caller, op, reason) values ('edge', 'dog_rt_edge', 'accept', 'no_such_pass')`);
+  await q(`insert into app.route_alerts (addressed_to, kind, about) values ('cso', 'lateral', 'edge')`);
+  await q(`insert into app.route_log (kind, detail, prev_hash, hash) values ('announce', '{}', '${'0'.repeat(64)}', '${'4'.repeat(64)}')`);
   tables = (await q(`select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'app' and c.relkind in ('r', 'p') order by 1`)).map((r) => r.name);
 });
 test.after(async () => {

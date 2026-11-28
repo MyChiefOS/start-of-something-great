@@ -14,9 +14,20 @@
 
 const FORBIDDEN_COLUMN = /(passport|ssn|social_security|national_id|id_number|id_document|drivers?_licen[cs]e|licen[cs]e_number|tax_id|face|selfie|biometric|password|passwd)/;
 const MAX_LIMIT = 100000; // a "limit" above this many characters or bytes isn't a limit
+// 097 (H0, layer passes): each component's own role. None signs in or holds table rights; each owns only its
+// app.rt_<component> function and may run only its own app.route_as_<component>. Only dog_owner may act as them.
+// The healer's role (dog_heal) is the healer component's role.
+const ROUTE_COMPONENTS = {
+  edge: 'dog_rt_edge', wall: 'dog_rt_wall', classifier: 'dog_rt_reviewer_classifier',
+  exploit_researcher: 'dog_rt_reviewer_exploit_researcher', penetration_tester: 'dog_rt_reviewer_penetration_tester',
+  quality_assurance: 'dog_rt_reviewer_quality_assurance', solution_architect: 'dog_rt_reviewer_solution_architect',
+  second_look: 'dog_rt_second_look', third_look: 'dog_rt_third_look', cso: 'dog_rt_cso', healer: 'dog_heal',
+  human: 'dog_rt_human', egress: 'dog_rt_egress'
+};
+const ROUTE_ROLES = Object.values(ROUTE_COMPONENTS).filter((r) => r !== 'dog_heal');
 // The roles that requests act as. dog_signin acts only inside the reviewed sign-in functions below.
 const ACTING = ['dog_app', 'dog_signin', 'dog_public', 'dog_limits', 'dog_erase', 'dog_delegate', 'dog_jevs', 'dog_timers', 'dog_log', 'dog_work', 'dog_ghsync', 'dog_heal',
-  'dog_witness', 'dog_pay'];
+  'dog_witness', 'dog_pay'].concat(ROUTE_ROLES);
 // 027: the timers' role. It belongs to dog_app only (so the timers run under the site's own policies), can't sign in,
 // no role can act as it (027 lets dog_owner do so only while it hands the role its function), and it owns exactly one
 // function, app.timers_run, the slot-gated wrapper.
@@ -43,7 +54,7 @@ const TIMERS = 'dog_timers';
 // dog_heal (096) is the healer's role: it owns the healer's functions and reads what they read; the site's role can't act
 // as it, and calls only the timer's entry point, the counts, an appeal, its decision and a refusal's note.
 const NARROW = ['dog_signin', 'dog_public', 'dog_limits', 'dog_erase', 'dog_delegate', 'dog_jevs', 'dog_log', 'dog_work', 'dog_ghsync', 'dog_heal',
-  'dog_witness', 'dog_pay'];
+  'dog_witness', 'dog_pay'].concat(ROUTE_ROLES);
 // The only functions allowed to run with their owner's rights (security definer). Each must be owned by the narrow
 // role named for it, fix its search path, and be callable only by dog_app. Adding one is a reviewed change to this list.
 // Matched by name and argument types, so an extra version of one of them with other arguments isn't covered.
@@ -608,8 +619,21 @@ const DEFINERS = {
   'app.engine_on_submission()': { owner: 'dog_work', callers: '' },
   'app.engine_on_points()': { owner: 'dog_work', callers: '' },
   'app.engine_on_claim()': { owner: 'dog_work', callers: '' },
-  'app.engine_claim_cap()': { owner: 'dog_work', callers: '' }
+  'app.engine_claim_cap()': { owner: 'dog_work', callers: '' },
+  // 097 (H0): the route functions run as the owner, which alone reads the keys; the site's timer runs the tick, an
+  // administrator reads a trace, and a caller that is no component lands on route_as_outsider and is refused.
+  'app.route_as_outsider(text, jsonb)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.route_content_hash(text, uuid)': { owner: 'dog_owner', callers: Object.values(ROUTE_COMPONENTS).slice().sort().join() },
+  'app.route_tick()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.route_trace(text, uuid)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.route_chain_ok()': { owner: 'dog_owner', callers: 'dog_app' }
 };
+// 097: per component, its entry point (only its own role may run it) and its own functions (owned by its role,
+// called by the owner's trigger and tick and by the work role's claim and record functions).
+for (const [name, role] of Object.entries(ROUTE_COMPONENTS)) {
+  DEFINERS['app.route_as_' + name + '(text, jsonb)'] = { owner: 'dog_owner', callers: role };
+  DEFINERS['app.rt_' + name + '(text, jsonb)'] = { owner: role, callers: 'dog_owner,dog_work' };
+}
 const NO_UUID_PK = ['app.schema_migrations', 'app.runner_tokens']; // bookkeeping keyed by file name or token ID, not a record
 
 // The audit log's reviewed policies, compared with spaces and brackets removed so Postgres versions that print
@@ -741,8 +765,8 @@ async function problems(sql, { snapshot } = {}) {
     from pg_namespace n cross join lateral aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a
     left join pg_roles r on r.oid = a.grantee
     where n.nspname = 'app' and coalesce(r.rolname, '') <> 'dog_owner'
-      and not (coalesce(r.rolname, '') in ('dog_app', 'dog_signin', 'dog_public', 'dog_limits', 'dog_erase', 'dog_delegate', 'dog_jevs', 'dog_log', 'dog_work', 'dog_ghsync',
-                                         'dog_witness', 'dog_pay', 'dog_heal') and a.privilege_type = 'USAGE')`;
+      and not (coalesce(r.rolname, '') = any (${['dog_app', 'dog_signin', 'dog_public', 'dog_limits', 'dog_erase', 'dog_delegate', 'dog_jevs', 'dog_log', 'dog_work', 'dog_ghsync',
+                                         'dog_witness', 'dog_pay', 'dog_heal'].concat(ROUTE_ROLES)}) and a.privilege_type = 'USAGE')`;
   for (const g of appSchema) add('schema app grants ' + g.privilege + ' to ' + g.grantee + '; the acting roles may only use it (S1)');
 
   // The audit log: read the table, write only the four content columns.
