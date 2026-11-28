@@ -634,6 +634,8 @@ const DEFINERS = {
   'app.route_human_decide(text, uuid, text)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.cso_claim(integer)': 'dog_work',
   'app.cso_record(uuid, text, text, text)': 'dog_work',
+  // 097 3k: the CSO's queue to the person's inbox while its model can't decide (the route tick calls it).
+  'app.cso_drain()': { owner: 'dog_work', callers: 'dog_owner' },
   // 097 3e: the triggers that route posts, Third Look's readings, healer appeals and a person-confirmed incident's
   // outcome, and the one that holds a member's notice until egress releases it; the healer's take of what a person
   // confirmed (the route tick calls it).

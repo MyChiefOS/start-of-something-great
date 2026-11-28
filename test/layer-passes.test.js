@@ -939,3 +939,25 @@ test('LP37 (3j): the API routes are an administrator\'s, on our own pages; the r
   assert.ok(js.includes("'/api/work/person'") && js.includes("'/api/work/person/decide'"));
   assert.ok(!/innerHTML/.test(js), 'every word drawn as text');
 });
+
+test('LP38 (3k): an item already in the CSO\'s queue when its model is switched off goes to the person\'s inbox at the next tick; the queue takes nothing while off', async () => {
+  await reviewers({ er: 'on', cso: 'on' });
+  const sub = await submission('Queued then off https://bit.ly/drain1');
+  await claimReviewer('exploit_researcher');
+  await recordReviewer('exploit_researcher', sub, 'concern');
+  const m = await csoFind(sub);   // claimed by the CSO's model, not yet decided
+  assert.ok(m);
+  await reviewers({ er: 'off', cso: 'off' });
+  assert.strictEqual((await timer((t) => t`select * from app.cso_claim(3)`)).length, 0, 'takes nothing while off');
+  const t = await tick();
+  assert.ok(t.cso_to_person >= 1, JSON.stringify(t));
+  const [it] = await q(`select status, verdict from app.cso_items where id = '${m.id}'`);
+  assert.deepStrictEqual([it.status, it.verdict], ['decided', 'exception']);
+  const tr = await trace('submission', sub);
+  assert.deepStrictEqual([tr.passes.at(-1).from, tr.passes.at(-1).to, tr.passes.at(-1).decision], ['cso', 'human', 'exception']);
+  const box = await db.tx(web, admin.ctx, (x) => work.personInbox(x));
+  assert.ok(box.items.some((i) => i.ref === sub && i.from === 'cso'));
+  // A late answer from the model finds nothing to decide.
+  const [{ r }] = await timer((x) => x`select app.cso_record(${m.id}::uuid, 'closed', 'late', null) as r`);
+  assert.strictEqual(r, 'not_claimed');
+});

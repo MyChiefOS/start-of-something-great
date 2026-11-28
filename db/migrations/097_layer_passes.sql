@@ -722,6 +722,7 @@ declare
   n_retry integer := 0;
   n_note integer := 0;
   n_park integer := 0;
+  n_cso integer := 0;
   pk record;
   dest text;
 begin
@@ -735,6 +736,8 @@ begin
     -- 3e: the healer takes what a person sent it (096: it acts only on a person's confirmation); a person's
     -- confirmation becomes an incident, and the incident's outcome is the healer's pass out.
     n_heal := app.heal_route_take();
+    -- 3k: the CSO's model off or over its cap: what waits in its queue goes to the person's inbox, every minute.
+    if not app.route_ready('cso') then n_cso := app.cso_drain(); end if;
   end if;
   -- 3e: a step that failed (a model call): sent again once to the same receiver, then to the next route for its decision.
   for p in select * from app.route_passes r where r.status = 'failed' order by r.created_at limit 200 for update skip locked loop
@@ -849,7 +852,7 @@ begin
       n_ret := n_ret + 1;
     end if;
   end loop;
-  return jsonb_build_object('out', n_out, 'healer', n_heal, 'reannounced', n_re, 'returned', n_ret, 'retried', n_retry, 'notices', n_note, 'parked_retried', n_park);
+  return jsonb_build_object('out', n_out, 'healer', n_heal, 'reannounced', n_re, 'returned', n_ret, 'retried', n_retry, 'notices', n_note, 'parked_retried', n_park, 'cso_to_person', n_cso);
 end $$;
 
 -- An item's whole route, going in and coming back out: every pass and every event on the chain, oldest first.
@@ -1263,6 +1266,9 @@ begin
     raise exception 'only the site''s timer runs the CSO' using errcode = '42501';
   end if;
   if p_n is null or p_n < 1 or p_n > 3 then raise exception 'bad claim' using errcode = '22023'; end if;
+  -- 3k: while the CSO's model is off, takes nothing in (the tick moves what waits to the person's inbox).
+  if not exists (select 1 from app.oversight_roles x where x.role = 'cso' and x.mode = 'on')
+     or coalesce((select x.monthly_cap_cents = 0 from app.oversight_settings x where x.singleton), false) then return; end if;
   select x.wired into rw from app.route_settings x where x.singleton;
   if coalesce(rw, false) then
     t := app.rt_cso('take_all', jsonb_build_object('max', 50));
@@ -1932,19 +1938,33 @@ reset role;
 revoke create on schema app from dog_jevs;
 
 -- ================= 3j: the CSO only when it can decide; the person's inbox =================
--- Any CSO item waiting with no model to decide it goes to a person (none exist on a fresh build; kept for safety).
+-- 3k: what waits in the CSO's queue (waiting, or claimed and not decided) goes to the person's inbox while the CSO's
+-- model can't decide it. The route tick calls this every minute while the CSO isn't ready (and the migration once).
+grant create on schema app to dog_work;
 set local role dog_work;
-do $cso_move$
-declare c record;
+create function app.cso_drain() returns integer
+language plpgsql security definer set search_path = pg_catalog as $$
+declare c record; n integer := 0;
 begin
-  if exists (select 1 from app.oversight_roles r where r.role = 'cso' and r.mode = 'on') then return; end if;
-  for c in select * from app.cso_items x where x.status = 'waiting' loop
-    update app.cso_items x set status = 'decided', verdict = 'exception', reason = 'Moved to the person''s inbox: the CSO''s model is off (3j).', decided_at = now()
+  for c in select * from app.cso_items x where x.status in ('waiting', 'claimed') order by x.created_at limit 200 for update skip locked loop
+    update app.cso_items x set status = 'decided', verdict = 'exception', reason = 'Moved to the person''s inbox: the CSO''s model is off or over its cap.', decided_at = now()
      where x.id = c.id;
-    if c.kind <> 'route_alert' then
+    -- A claimed item's booked model call is released (no answer will come).
+    update app.oversight_calls o set error = 'moved to a person'
+     where o.role = 'cso' and o.error = 'pending' and o.submission_id is not distinct from (case when c.kind = 'submission' then c.ref end)
+       and c.status = 'claimed';
+    if c.kind = 'route_alert' then
+      perform app.notify(null, 'alert', 'A lateral-movement alert for a person (' || left(c.from_component, 60) || ')',
+        'The CSO''s model is off or over its cap, so this alert waits for a person: ' || left(coalesce(c.body ->> 'about', ''), 60) || '.',
+        '/admin/review#person', 'route', c.ref, 'cso:drain:' || c.id);
+    elsif coalesce((select x.wired from app.route_settings x where x.singleton), false) then
       perform app.rt_cso('send', jsonb_build_object('kind', c.kind, 'ref', c.ref, 'to', 'human', 'decision', 'exception'));
     end if;
+    n := n + 1;
   end loop;
-end
-$cso_move$;
+  return n;
+end $$;
+revoke execute on function app.cso_drain() from public;
+grant execute on function app.cso_drain() to dog_owner;
 reset role;
+revoke create on schema app from dog_work;
