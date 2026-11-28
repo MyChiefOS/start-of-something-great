@@ -647,7 +647,19 @@ const DEFINERS = {
   // the two looks' claims today, from the roles that already read them; the owner role can't read those tables.
   'app.route_post_facts(uuid)': { owner: 'dog_heal', callers: 'dog_owner' },
   'app.route_looks_today(text)': { owner: 'dog_work', callers: 'dog_owner' },
-  'app.heal_appeal_facts(uuid)': { owner: 'dog_heal', callers: 'dog_owner' }
+  'app.heal_appeal_facts(uuid)': { owner: 'dog_heal', callers: 'dog_owner' },
+  // 097 3g: the healer's facts for the content hash and its incidents' anchors; the triggers for incident anchors, the
+  // healer's actions, a held post, and Second Look's held-post claims and decisions; a person's retraction; the
+  // held-post queue's pass check (034's gate calls it).
+  'app.heal_incident_facts(uuid)': { owner: 'dog_heal', callers: 'dog_owner' },
+  'app.heal_refusal_facts(uuid)': { owner: 'dog_heal', callers: 'dog_owner' },
+  'app.heal_fp_anchor(uuid)': { owner: 'dog_heal', callers: 'dog_owner' },
+  'app.route_on_incident_new()': { owner: 'dog_owner', callers: '' },
+  'app.route_on_heal_action()': { owner: 'dog_owner', callers: '' },
+  'app.route_on_hold()': { owner: 'dog_owner', callers: '' },
+  'app.route_on_sl_post()': { owner: 'dog_owner', callers: '' },
+  'app.route_human_retract(uuid)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.route_sl_post_ok(uuid)': { owner: 'dog_owner', callers: 'dog_jevs' }
 };
 // 097: per component, its entry point (only its own role may run it) and its own functions (owned by its role,
 // called by the owner's trigger and tick and by the work role's claim and record functions).

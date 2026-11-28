@@ -112,7 +112,15 @@ insert into app.route_routes (from_component, decision, to_component)
     -- edge to the healer, which sends it to Second Look or (a refusal only) a person; flagged work no reviewer reads,
     -- or whose reviewers are off or over their cap, goes to Second Look, and to a person when Second Look is off.
     ('wall', 'read files', 'third_look'),
-    ('edge', 'appeal', 'healer'), ('healer', 'appeal', 'second_look'),
+    ('healer', 'appeal', 'second_look'),
+    -- 3g: an appeal passes the Wall (its text rules) on its way to the healer; a post's edit and a post JEVs holds
+    -- re-enter at the edge; every healer incident enters as an anchor (its sweeps, refusals and restores chain to it);
+    -- Third Look reads links and can be asked by the CSO; a person can retract a confirmed attack.
+    ('edge', 'appeal', 'wall'), ('wall', 'appeal', 'healer'), ('wall', 'appeal flagged', 'healer'),
+    ('edge', 'edited', 'wall'), ('edge', 'held', 'wall'),
+    ('edge', 'confirmed', 'wall'), ('wall', 'confirmed', 'healer'),
+    ('wall', 'read link', 'third_look'), ('cso', 'investigate', 'third_look'),
+    ('human', 'retract', 'healer'),
     ('wall', 'flag', 'second_look'), ('wall', 'hold', 'second_look'), ('wall', 'flag', 'human'), ('wall', 'hold', 'human'),
     ('healer', 'refused', 'egress'), ('healer', 'swept', 'egress'), ('healer', 'restored', 'egress'),
     ('healer', 'refusal-only appeal', 'human'),
@@ -412,16 +420,27 @@ begin
     end if;
     -- You can only forward what you received (except at the edge, where items enter): the newest pass for this item that
     -- this component accepted, with the same content.
-    if p_me <> 'edge' then
+    if p_me = 'healer' and dest = 'egress' and dec = any (array['refused', 'swept', 'restored']) and a ? 'via' then
+      -- 3g: the healer's action on other content a fingerprint matched: that item's pass chains to the pass the healer
+      -- accepted for the fingerprint's incident (or a person's retraction), not to one of its own.
+      select x.id into prev_id from app.route_passes x
+       where x.id = (a ->> 'via')::uuid and x.receiver = 'healer' and x.status = 'accepted';
+      if prev_id is null then return app.route_refuse(p_me, p_caller, p_op, 'not_received', null, k, ref); end if;
+    elsif p_me = 'human' and dec = 'retract' and dest = 'healer' then
+      -- 3g: a person's retraction is a new decision entering the system, as at the edge.
+      prev_id := null;
+    elsif p_me <> 'edge' then
       select x.id, x.content_hash into prev_id, prev_h from app.route_passes x
        where x.item_kind = k and x.item_ref = ref and x.receiver = p_me and x.status = 'accepted'
        order by x.accepted_at desc, x.id desc limit 1;
       if prev_id is null then return app.route_refuse(p_me, p_caller, p_op, 'not_received', null, k, ref); end if;
       if prev_h <> h then return app.route_refuse(p_me, p_caller, p_op, 'content_changed', prev_id, k, ref); end if;
-      if exists (select 1 from app.route_passes x where x.prev_pass = prev_id and x.receiver = dest)
-         and not exists (select 1 from app.route_passes x where x.prev_pass = prev_id and x.receiver = dest and x.status = 'returned') then
-        return app.route_refuse(p_me, p_caller, p_op, 'already_sent', prev_id, k, ref);
-      end if;
+    end if;
+    -- Sent already: the same item, from the same pass, to the same receiver, with the same decision.
+    if prev_id is not null
+       and exists (select 1 from app.route_passes x where x.prev_pass = prev_id and x.receiver = dest and x.item_kind = k and x.item_ref = ref
+                     and x.decision = dec and x.status <> 'returned') then
+      return app.route_refuse(p_me, p_caller, p_op, 'already_sent', prev_id, k, ref);
     end if;
     pid := app.uuid_v7();
     exp := date_trunc('milliseconds', now()) + make_interval(secs => coalesce(them.pass_seconds, s.pass_seconds));
@@ -571,6 +590,8 @@ begin
     -- (read by the roles that already read them: the owner role can't read members' words)
     when 'post' then app.route_post_facts(p_ref)
     when 'heal_appeal' then app.heal_appeal_facts(p_ref)
+    when 'heal_incident' then app.heal_incident_facts(p_ref)
+    when 'heal_refusal' then app.heal_refusal_facts(p_ref)
     else null end;
   if j is null then return null; end if;
   return encode(sha256(convert_to(p_kind || '|' || j::text, 'UTF8')), 'hex');
@@ -604,13 +625,15 @@ begin
       begin
         if p_op = 'send' then
           h := app.route_content_hash(a ->> 'kind', (a ->> 'ref')::uuid);
-          return app.route_announce(a ->> 'kind', (a ->> 'ref')::uuid, h, a ->> 'to', a ->> 'decision');
+          return app.route_call('announce', a || jsonb_build_object('hash', h));
         elsif p_op in ('held', 'note', 'inbox', 'fail') then
           return app.route_call(p_op, a);
         elsif p_op in ('take', 'take_all') then
           box := app.route_call('inbox', jsonb_build_object('kind', a ->> 'kind', 'max', coalesce(a ->> 'max', '200')));
           for p in select * from jsonb_array_elements(coalesce(box -> 'passes', '[]'::jsonb)) loop
             if p_op = 'take' and (p ->> 'ref') is distinct from (a ->> 'ref') then continue; end if;
+            -- 3g: a queue can leave passes meant for another queue of the same component (skip_kind:skip_decision).
+            if a ? 'skip' and (p ->> 'kind') || ':' || (p ->> 'decision') = a ->> 'skip' then continue; end if;
             h := app.route_content_hash(p ->> 'kind', (p ->> 'ref')::uuid);
             r := app.route_accept((p ->> 'pass')::uuid, h);
             if coalesce((r ->> 'ok')::boolean, false) then out := out || jsonb_build_array(r); end if;
@@ -810,7 +833,7 @@ create table app.cso_items (
   body jsonb not null default '{}'::jsonb check (jsonb_typeof(body) = 'object' and octet_length(body::text) <= 20000),
   status text not null default 'waiting' check (status = any (array['waiting', 'claimed', 'decided', 'failed'])),
   attempts integer not null default 0 check (attempts between 0 and 10),
-  verdict text check (verdict = any (array['attack', 'exception', 'closed'])),
+  verdict text check (verdict = any (array['attack', 'exception', 'closed', 'investigate'])),
   reason text check (char_length(reason) <= 300),
   model text check (char_length(model) <= 80),
   error text check (char_length(error) <= 40),
@@ -841,10 +864,6 @@ begin
     perform app.rt_wall('take', jsonb_build_object('kind', new.kind, 'ref', new.ref));
     d := case when new.decision = 'block' then 'refuse' when new.decision = 'hold' then 'hold'
               when jsonb_array_length(new.flags) > 0 then 'flag' else 'pass' end;
-    -- 3e: a pull request's files also go to Third Look, which reads them.
-    if new.kind = 'pr_files' then
-      perform app.rt_wall('send', jsonb_build_object('kind', new.kind, 'ref', new.ref, 'to', 'third_look', 'decision', 'read files'));
-    end if;
     if d in ('pass', 'refuse') then
       perform app.rt_wall('send', jsonb_build_object('kind', new.kind, 'ref', new.ref, 'to', 'egress', 'decision', d));
     elsif new.kind = 'submission' then
@@ -862,6 +881,12 @@ begin
     elsif new.kind <> 'pr_files' then
       -- 3e: no reviewer reads a task, a dispute or evidence: Second Look does.
       perform app.rt_wall('send', jsonb_build_object('kind', new.kind, 'ref', new.ref, 'to', 'second_look', 'decision', d));
+    end if;
+    -- 3e: a pull request's files also go to Third Look, which reads them; 3g: so does a link sent as work.
+    if new.kind = 'pr_files' then
+      perform app.rt_wall('send', jsonb_build_object('kind', new.kind, 'ref', new.ref, 'to', 'third_look', 'decision', 'read files'));
+    elsif new.kind = 'submission' and exists (select 1 from app.work_submissions x where x.id = new.ref and x.artifact_kind = 'link') then
+      perform app.rt_wall('send', jsonb_build_object('kind', new.kind, 'ref', new.ref, 'to', 'third_look', 'decision', 'read link'));
     end if;
   exception when others then
     perform app.notify(null, 'alert', 'A layer pass failed at the Wall',
@@ -1052,7 +1077,8 @@ begin
   select x.wired, x.unrouted_reads into rw, ru from app.route_settings x where x.singleton;
   if coalesce(rw, false) then
     begin
-      t := app.rt_second_look('take_all', jsonb_build_object('max', 50));
+      -- A post JEVs holds (sent as hold) is for Second Look's held-post queue (sl_claim), not this one.
+      t := app.rt_second_look('take_all', jsonb_build_object('max', 50, 'skip', 'post:hold'));
     exception when others then t := null; end;
     for p in select * from jsonb_array_elements(coalesce(t -> 'taken', '[]'::jsonb)) loop
       kk := p ->> 'kind'; rf := (p ->> 'ref')::uuid;
@@ -1187,7 +1213,7 @@ begin
   if app.actor_kind() <> all (array['anon', 'system']) then
     raise exception 'only the site''s timer records the CSO' using errcode = '42501';
   end if;
-  if p_error is null and (p_verdict is null or p_verdict <> all (array['attack', 'exception', 'closed'])) then
+  if p_error is null and (p_verdict is null or p_verdict <> all (array['attack', 'exception', 'closed', 'investigate'])) then
     raise exception 'bad CSO verdict' using errcode = '22023';
   end if;
   select * into c from app.cso_items x where x.id = p_id and x.status = 'claimed' for update;
@@ -1218,8 +1244,8 @@ begin
   select x.wired into rw from app.route_settings x where x.singleton;
   if coalesce(rw, false) then
     perform app.rt_cso('send', jsonb_build_object('kind', c.kind, 'ref', c.ref,
-      'to', case p_verdict when 'closed' then 'egress' else 'human' end,
-      'decision', case p_verdict when 'attack' then 'confirmed attack' when 'exception' then 'exception' else 'closed' end));
+      'to', case p_verdict when 'closed' then 'egress' when 'investigate' then 'third_look' else 'human' end,
+      'decision', case p_verdict when 'attack' then 'confirmed attack' when 'exception' then 'exception' when 'investigate' then 'investigate' else 'closed' end));
   end if;
   return p_verdict;
 end $$;
@@ -1250,8 +1276,10 @@ declare w boolean; f jsonb; d text; r jsonb;
 begin
   select x.wired into w from app.route_settings x where x.singleton;
   if not coalesce(w, false) then return null; end if;
+  -- 3g: an edit re-enters at the edge, so the edited words' hash is checked again.
+  if tg_op = 'UPDATE' and new.body is not distinct from old.body then return null; end if;
   begin
-    r := app.rt_edge('send', jsonb_build_object('kind', 'post', 'ref', new.id, 'to', 'wall', 'decision', 'submitted'));
+    r := app.rt_edge('send', jsonb_build_object('kind', 'post', 'ref', new.id, 'to', 'wall', 'decision', case when tg_op = 'UPDATE' then 'edited' else 'submitted' end));
     if not coalesce((r ->> 'ok')::boolean, false) then return null; end if;
     perform app.rt_wall('take', jsonb_build_object('kind', 'post', 'ref', new.id));
     f := app.wall_text_flags(new.body);
@@ -1266,23 +1294,27 @@ begin
   return null;
 end $$;
 revoke execute on function app.route_on_post() from public;
-create trigger route_on_post after insert on app.posts for each row execute function app.route_on_post();
+create trigger route_on_post after insert or update of body on app.posts for each row execute function app.route_on_post();
 
 -- ---- Third Look: takes the pass when it claims the work, announces done or a finding when it answers ----
 create function app.route_on_tl() returns trigger
 language plpgsql security definer set search_path = pg_catalog as $$
-declare h jsonb;
+declare h jsonb; k text;
 begin
   if not coalesce((select x.wired from app.route_settings x where x.singleton), false) then return null; end if;
   begin
+    -- A pull request's files (kind pr_files) or a link, or what the CSO asked it to investigate (either kind).
     if tg_op = 'INSERT' then
       perform app.rt_third_look('take', jsonb_build_object('kind', 'pr_files', 'ref', new.submission_id));
+      perform app.rt_third_look('take', jsonb_build_object('kind', 'submission', 'ref', new.submission_id));
     elsif old.decided_at is null and new.decided_at is not null then
-      h := app.rt_third_look('held', jsonb_build_object('kind', 'pr_files', 'ref', new.submission_id));
-      if coalesce((h ->> 'held')::boolean, false) then
-        perform app.rt_third_look('send', jsonb_build_object('kind', 'pr_files', 'ref', new.submission_id,
-          'to', case when new.suggestion = 'pass' then 'egress' else 'cso' end, 'decision', case when new.suggestion = 'pass' then 'done' else 'finding' end));
-      end if;
+      for k in select unnest(array['pr_files', 'submission']) loop
+        h := app.rt_third_look('held', jsonb_build_object('kind', k, 'ref', new.submission_id));
+        if coalesce((h ->> 'held')::boolean, false) then
+          perform app.rt_third_look('send', jsonb_build_object('kind', k, 'ref', new.submission_id,
+            'to', case when new.suggestion = 'pass' then 'egress' else 'cso' end, 'decision', case when new.suggestion = 'pass' then 'done' else 'finding' end));
+        end if;
+      end loop;
     end if;
   exception when others then
     perform app.notify(null, 'alert', 'A layer pass failed at Third Look', 'Third Look''s route step failed (' || sqlstate || '). Its answer is recorded.',
@@ -1302,7 +1334,12 @@ begin
   if not coalesce((select x.wired from app.route_settings x where x.singleton), false) then return null; end if;
   begin
     if tg_op = 'INSERT' then
-      perform app.rt_edge('send', jsonb_build_object('kind', 'heal_appeal', 'ref', new.id, 'to', 'healer', 'decision', 'appeal'));
+      -- 3g: in through the edge and the Wall, whose text rules read the reason (a flag goes with it; nothing is refused:
+      -- the healer's own appeal rules decide).
+      perform app.rt_edge('send', jsonb_build_object('kind', 'heal_appeal', 'ref', new.id, 'to', 'wall', 'decision', 'appeal'));
+      perform app.rt_wall('take', jsonb_build_object('kind', 'heal_appeal', 'ref', new.id));
+      perform app.rt_wall('send', jsonb_build_object('kind', 'heal_appeal', 'ref', new.id, 'to', 'healer',
+        'decision', case when jsonb_array_length(app.wall_text_flags(new.reason)) > 0 then 'appeal flagged' else 'appeal' end));
       perform app.rt_healer('take', jsonb_build_object('kind', 'heal_appeal', 'ref', new.id));
       return null;
     end if;
@@ -1522,12 +1559,31 @@ revoke execute on function app.heal_appeal_facts(uuid), app.route_post_facts(uui
 grant execute on function app.heal_appeal_facts(uuid), app.route_post_facts(uuid) to dog_owner;
 create function app.heal_route_take() returns integer
 language plpgsql security definer set search_path = pg_catalog as $$
-declare t jsonb; x jsonb; n integer := 0; k text; ref uuid; mem uuid; ag uuid; txt text;
+declare t jsonb; x jsonb; n integer := 0; k text; ref uuid; mem uuid; ag uuid; txt text; inc record; fp record;
 begin
   t := app.rt_healer('take_all', jsonb_build_object('max', 100));
   for x in select * from jsonb_array_elements(coalesce(t -> 'taken', '[]'::jsonb)) loop
     n := n + 1;
-    if x ->> 'from' <> 'human' then continue; end if;   -- appeals are taken by their own trigger and decided by 096
+    if x ->> 'from' <> 'human' then continue; end if;   -- appeals and incident anchors are taken by their own triggers
+    if x ->> 'decision' = 'retract' then
+      -- 3g: a person retracted a confirmed incident: as 096's retraction does, the incident stops, its fingerprints roll
+      -- back (restoring what they swept, each restore its own pass out), and the retraction goes out as restored.
+      select * into inc from app.heal_incidents i where i.id = (x ->> 'ref')::uuid for update;
+      if inc.id is not null and inc.processed <> 'retracted' then
+        update app.heal_incidents i set processed = 'retracted', retracted_at = now() where i.id = inc.id;
+        for fp in select * from app.heal_fingerprints y where y.incident_id = inc.id and y.status in ('held', 'shadow', 'active') loop
+          perform app.heal_rollback(fp.id, 'A person retracted its incident.', 'retracted');
+        end loop;
+        perform app.heal_log_add('retract', inc.id, jsonb_build_object('source', inc.source, 'by', 'route'));
+      end if;
+      perform app.rt_healer('send', jsonb_build_object('kind', 'heal_incident', 'ref', x ->> 'ref', 'to', 'egress', 'decision', 'restored'));
+      -- The incident's own item (a person-confirmed attack) goes out as restored too, chained to the retraction.
+      if inc.source = 'person_confirmed' and inc.ref is not null then
+        perform app.rt_healer('send', jsonb_build_object('kind', split_part(inc.source_key, ':', 2), 'ref', inc.ref, 'to', 'egress',
+          'decision', 'restored', 'via', x ->> 'pass'));
+      end if;
+      continue;
+    end if;
     k := x ->> 'kind'; ref := (x ->> 'ref')::uuid;
     if k = 'post' then
       select p.author_id, p.agent_id, p.body into mem, ag, txt from app.posts p where p.id = ref;
@@ -1549,3 +1605,184 @@ revoke execute on function app.heal_route_take() from public;
 grant execute on function app.heal_route_take() to dog_owner;
 reset role;
 revoke create on schema app from dog_heal;
+
+-- ================= 3g: the last components we can program =================
+-- ---- The healer's facts the route needs (the owner role can't read the healer's tables) ----
+grant create on schema app to dog_heal;
+set local role dog_heal;
+create function app.heal_incident_facts(p_ref uuid) returns jsonb
+language sql stable security definer set search_path = pg_catalog as $$
+  select jsonb_build_object('source', x.source, 'key', x.source_key, 'kind', x.ref_kind, 'ref', x.ref, 'rule', x.rule_area, 'spans', x.spans)
+    from app.heal_incidents x where x.id = p_ref
+$$;
+create function app.heal_refusal_facts(p_ref uuid) returns jsonb
+language sql stable security definer set search_path = pg_catalog as $$
+  select jsonb_build_object('fingerprint', x.fingerprint_id, 'kind', x.kind, 'member', x.member_id, 'agent', x.agent_id, 'at', x.created_at)
+    from app.heal_refusals x where x.id = p_ref
+$$;
+-- The pass the healer accepted for a fingerprint's incident (its anchor), for the healer's actions on matching content.
+create function app.heal_fp_anchor(p_fp uuid) returns uuid
+language sql stable security definer set search_path = pg_catalog as $$
+  select f.incident_id from app.heal_fingerprints f where f.id = p_fp
+$$;
+revoke execute on function app.heal_incident_facts(uuid), app.heal_refusal_facts(uuid), app.heal_fp_anchor(uuid) from public;
+grant execute on function app.heal_incident_facts(uuid), app.heal_refusal_facts(uuid), app.heal_fp_anchor(uuid) to dog_owner;
+reset role;
+revoke create on schema app from dog_heal;
+
+set local role dog_owner;
+-- ---- Every healer incident enters as an anchor: edge -> wall -> healer (confirmed) ----
+create function app.route_on_incident_new() returns trigger
+language plpgsql security definer set search_path = pg_catalog as $$
+begin
+  if not coalesce((select x.wired from app.route_settings x where x.singleton), false) then return null; end if;
+  begin
+    perform app.rt_edge('send', jsonb_build_object('kind', 'heal_incident', 'ref', new.id, 'to', 'wall', 'decision', 'confirmed'));
+    perform app.rt_wall('take', jsonb_build_object('kind', 'heal_incident', 'ref', new.id));
+    perform app.rt_wall('send', jsonb_build_object('kind', 'heal_incident', 'ref', new.id, 'to', 'healer', 'decision', 'confirmed'));
+    perform app.rt_healer('take', jsonb_build_object('kind', 'heal_incident', 'ref', new.id));
+  exception when others then
+    perform app.notify(null, 'alert', 'A layer pass failed for a healer incident', 'The route step failed (' || sqlstate || '). The incident went ahead as before.',
+      '/admin/review', 'route', new.id, 'route:fail:incident:' || to_char(now() at time zone 'UTC', 'YYYY-MM-DD'));
+  end;
+  return null;
+end $$;
+revoke execute on function app.route_on_incident_new() from public;
+create trigger route_on_incident_new after insert on app.heal_incidents for each row execute function app.route_on_incident_new();
+
+-- The anchor pass the healer accepted for an incident.
+create function app.route_anchor(p_incident uuid) returns uuid
+language sql stable set search_path = pg_catalog as $$
+  select x.id from app.route_passes x where x.item_kind = 'heal_incident' and x.item_ref = p_incident and x.receiver = 'healer' and x.status = 'accepted'
+   order by x.accepted_at desc limit 1
+$$;
+revoke execute on function app.route_anchor(uuid) from public;
+
+-- ---- The healer's sweeps, refusals and restores of matching content: each its own pass out, chained to the anchor ----
+create function app.route_on_heal_action() returns trigger
+language plpgsql security definer set search_path = pg_catalog as $$
+declare anchor uuid; inc uuid;
+begin
+  if not coalesce((select x.wired from app.route_settings x where x.singleton), false) then return null; end if;
+  begin
+    inc := app.heal_fp_anchor(new.fingerprint_id);
+    anchor := app.route_anchor(inc);
+    if anchor is null then
+      perform app.rt_healer('note', jsonb_build_object('kind', case when tg_table_name = 'heal_refusals' then 'heal_refusal' else new.kind end,
+        'ref', case when tg_table_name = 'heal_refusals' then new.id else new.ref end, 'why', 'its incident has no anchor pass'));
+      return null;
+    end if;
+    if tg_table_name = 'heal_refusals' then
+      perform app.rt_healer('send', jsonb_build_object('kind', 'heal_refusal', 'ref', new.id, 'to', 'egress', 'decision', 'refused', 'via', anchor));
+    elsif tg_op = 'INSERT' then
+      perform app.rt_healer('send', jsonb_build_object('kind', new.kind, 'ref', new.ref, 'to', 'egress', 'decision', 'swept', 'via', anchor));
+    elsif new.status = 'restored' and old.status <> 'restored' then
+      perform app.rt_healer('send', jsonb_build_object('kind', new.kind, 'ref', new.ref, 'to', 'egress', 'decision', 'restored', 'via', anchor));
+    end if;
+  exception when others then
+    perform app.notify(null, 'alert', 'A layer pass failed at the healer', 'The route step for a healer action failed (' || sqlstate || '). The action went ahead as before.',
+      '/admin/review', 'route', null, 'route:fail:heal_action:' || to_char(now() at time zone 'UTC', 'YYYY-MM-DD'));
+  end;
+  return null;
+end $$;
+revoke execute on function app.route_on_heal_action() from public;
+create trigger route_on_heal_sweep after insert or update of status on app.heal_sweeps for each row execute function app.route_on_heal_action();
+create trigger route_on_heal_refusal after insert on app.heal_refusals for each row execute function app.route_on_heal_action();
+
+-- ---- A person's retraction of an incident, through the person's component ----
+create function app.route_human_retract(p_incident uuid) returns jsonb
+language plpgsql security definer set search_path = pg_catalog as $$
+begin
+  if app.actor_kind() <> 'admin' then raise exception 'only an administrator retracts for the person' using errcode = '42501'; end if;
+  return app.rt_human('send', jsonb_build_object('kind', 'heal_incident', 'ref', p_incident, 'to', 'healer', 'decision', 'retract'));
+end $$;
+revoke execute on function app.route_human_retract(uuid) from public;
+grant execute on function app.route_human_retract(uuid) to dog_app;
+
+-- ---- Second Look's held-post queue (034, 041, 057) ----
+-- A post JEVs holds (its flag for Second Look) re-enters at the edge: edge -> wall -> second_look (hold).
+create function app.route_on_hold() returns trigger
+language plpgsql security definer set search_path = pg_catalog as $$
+begin
+  if new.source <> 'classifier' or new.classifier <> 'jevs' then return null; end if;
+  if not coalesce((select x.wired from app.route_settings x where x.singleton), false) then return null; end if;
+  begin
+    perform app.rt_edge('send', jsonb_build_object('kind', 'post', 'ref', new.post_id, 'to', 'wall', 'decision', 'held'));
+    perform app.rt_wall('take', jsonb_build_object('kind', 'post', 'ref', new.post_id));
+    perform app.rt_wall('send', jsonb_build_object('kind', 'post', 'ref', new.post_id, 'to', 'second_look', 'decision', 'hold'));
+  exception when others then
+    perform app.notify(null, 'alert', 'A layer pass failed for a held post', 'The route step failed (' || sqlstate || '). The post stays held as before.',
+      '/admin/review', 'route', new.post_id, 'route:fail:hold:' || to_char(now() at time zone 'UTC', 'YYYY-MM-DD'));
+  end;
+  return null;
+end $$;
+revoke execute on function app.route_on_hold() from public;
+create trigger route_on_hold after insert on app.review_flags for each row execute function app.route_on_hold();
+
+-- Second Look takes the pass when it claims a held post, and announces the next hop from its decision: clear (the post
+-- is published) out, reject to the CSO, leave (unsure) to a person.
+create function app.route_on_sl_post() returns trigger
+language plpgsql security definer set search_path = pg_catalog as $$
+declare h jsonb;
+begin
+  if not coalesce((select x.wired from app.route_settings x where x.singleton), false) then return null; end if;
+  begin
+    if tg_table_name = 'sl_claims' then
+      perform app.rt_second_look('take', jsonb_build_object('kind', 'post', 'ref', new.post_id));
+    else
+      h := app.rt_second_look('held', jsonb_build_object('kind', 'post', 'ref', new.post_id));
+      if coalesce((h ->> 'held')::boolean, false) then
+        perform app.rt_second_look('send', jsonb_build_object('kind', 'post', 'ref', new.post_id,
+          'to', case new.decision when 'clear' then 'egress' when 'reject' then 'cso' else 'human' end,
+          'decision', case new.decision when 'clear' then 'clear' when 'reject' then 'security' else 'unsure' end));
+      end if;
+    end if;
+  exception when others then
+    perform app.notify(null, 'alert', 'A layer pass failed at Second Look', 'Second Look''s route step for a held post failed (' || sqlstate || ').',
+      '/admin/review', 'route', new.post_id, 'route:fail:sl_post:' || to_char(now() at time zone 'UTC', 'YYYY-MM-DD'));
+  end;
+  return null;
+end $$;
+revoke execute on function app.route_on_sl_post() from public;
+create trigger route_on_sl_claim after insert on app.sl_claims for each row execute function app.route_on_sl_post();
+create trigger route_on_sl_decision after insert on app.sl_decisions for each row execute function app.route_on_sl_post();
+
+-- The queue's gate (034's app.sl_eligible) asks this too: with unrouted reads off, a held post is Second Look's only
+-- while it holds a live pass for it (or has accepted one and not yet answered).
+create function app.route_sl_post_ok(p_post uuid) returns boolean
+language sql stable security definer set search_path = pg_catalog as $$
+  select coalesce((select not x.wired or x.unrouted_reads from app.route_settings x where x.singleton), true)
+      or exists (select 1 from app.route_passes r where r.item_kind = 'post' and r.item_ref = p_post and r.receiver = 'second_look'
+                   and ((r.status = 'announced' and r.expires_at > now())
+                        or (r.status = 'accepted' and not exists (select 1 from app.route_passes y where y.prev_pass = r.id))))
+$$;
+revoke execute on function app.route_sl_post_ok(uuid) from public;
+grant execute on function app.route_sl_post_ok(uuid) to dog_jevs;
+reset role;
+
+grant create on schema app to dog_jevs;
+set local role dog_jevs;
+create or replace function app.sl_eligible(p_post uuid)
+returns boolean
+language sql stable security definer set search_path = pg_catalog
+as $$
+  select app.route_sl_post_ok(p_post) and exists (
+    select 1 from app.posts p
+     where p.id = p_post and p.status = 'waiting'
+       and exists (select 1 from app.review_flags f where f.post_id = p.id and f.source = 'classifier' and f.classifier = 'jevs'
+                   and f.resolved_at is null)
+       and not exists (select 1 from app.review_flags f where f.post_id = p.id and f.resolved_at is null
+                       and not (f.source = 'classifier' and f.classifier = 'jevs'))
+       and exists (
+         select 1 from (select d.scores, d.error from app.jevs_decisions d
+                         where d.subject_kind = 'post' and d.subject_id = p.id and d.effect = 'hold' and d.applied
+                           and d.action = any (array['post.create', 'post.approved'])
+                         order by d.created_at desc, d.id desc limit 1) h
+          where not h.error
+            and not exists (select 1 from jsonb_each(h.scores) e where e.key <> all (array['J01', 'J02', 'J04', 'J07', 'J13'])
+                              and (jsonb_typeof(e.value) <> 'number' or (e.value::text)::numeric > 0))
+            and exists (select 1 from jsonb_each(h.scores) e where e.key = any (array['J01', 'J02', 'J04', 'J07', 'J13'])
+                          and jsonb_typeof(e.value) = 'number' and (e.value::text)::numeric >= 25)))
+$$;
+reset role;
+revoke create on schema app from dog_jevs;
