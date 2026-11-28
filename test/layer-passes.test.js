@@ -11,7 +11,9 @@ const postgres = require('postgres');
 const db = require('../db');
 const c = require('../signin/crypto');
 const store = require('../db/signin');
-const { asSignin } = require('./helpers');
+const posts = require('../db/posts');
+const jevs = require('../db/jevs');
+const { asSignin, promote } = require('./helpers');
 
 const SERVER = process.env.TEST_DATABASE_URL;
 if (!SERVER) {
@@ -322,19 +324,31 @@ test('LP9: live, quality assurance\'s concern goes to Second Look, which clears 
   tr = await trace('submission', sub2);
   assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>exploit_researcher:accepted', 'exploit_researcher>cso:accepted', 'cso>human:accepted', 'human>egress:accepted']);
 
-  // The CSO's "attack" goes to the healer, which takes it and alerts (it acts only on a person's confirmation).
+  // 3e: the CSO's "attack" goes to a person; only the person's confirmation sends it to the healer, which then makes it
+  // an incident (096: never on a model's word) and lets it out when the incident is processed.
   const sub3 = await submission('Check https://bit.ly/atk3');
   await claimReviewer('exploit_researcher');
   await recordReviewer('exploit_researcher', sub3, 'concern');
   const items3 = await timer((t) => t`select * from app.cso_claim(3)`);
   const m3 = items3.find((i) => i.ref === sub3);
   await timer((t) => t`select app.cso_record(${m3.id}::uuid, 'attack', 'Looks like an attack', null)`);
+  await tick();
+  tr = await trace('submission', sub3);
+  assert.deepStrictEqual(hops(tr).slice(-1), ['cso>human:announced'], 'a person first, never straight to the healer');
+  assert.strictEqual(tr.passes.at(-1).decision, 'confirmed attack');
+  assert.strictEqual((await q(`select count(*)::int as n from app.heal_incidents`))[0].n, 0, 'no incident from a model\'s word');
+  await db.tx(web, admin.ctx, (t) => t`select app.route_human_decide('submission', ${sub3}::uuid, 'healer')`);
   const t3 = await tick();
   assert.ok(t3.healer >= 1, JSON.stringify(t3));
+  const [inc] = await q(`select source, ref_kind, ref, processed from app.heal_incidents where ref = '${sub3}'`);
+  assert.deepStrictEqual([inc.source, inc.ref_kind, inc.processed], ['person_confirmed', 'submission', 'new']);
+  // The healer processes it (as its queue does): its outcome is the healer's pass out.
+  await q(`update app.heal_incidents set processed = 'done' where ref = '${sub3}'`);
+  await tick();
   tr = await trace('submission', sub3);
-  assert.deepStrictEqual(hops(tr).slice(-1), ['cso>healer:accepted']);
-  assert.ok((await q(`select 1 from app.notices where dedupe_key like 'route:heal:%'`)).length >= 1);
-  assert.strictEqual((await q(`select count(*)::int as n from app.heal_incidents`))[0].n, 0, 'no incident from a model\'s word');
+  assert.deepStrictEqual(hops(tr).slice(-3), ['cso>human:accepted', 'human>healer:accepted', 'healer>egress:accepted']);
+  assert.strictEqual(tr.passes.at(-1).decision, 'refused');
+  assert.strictEqual(tr.out, true);
   await reviewers({ er: 'off' });
 });
 
@@ -365,4 +379,187 @@ test('LP11: the chain is append-only and unbroken after everything above', async
   await assert.rejects(q(`delete from app.route_log`), /append-only/);
   const [{ ok }] = await db.tx(web, admin.ctx, (t) => t`select app.route_chain_ok() as ok`);
   assert.strictEqual(ok, true);
+});
+
+// ---------------- 3e: the rest of the components ----------------
+const asMember = (m, fn) => db.tx(web, { actor: 'member', memberId: m.id, session: m.session }, fn);
+// As the site posts: the post, then JEVs's check of it (api/feed.js), in one transaction.
+const post = (m, body) => asMember(m, async (t) => {
+  const r = await posts.create(t, { body });
+  if (r.id) await jevs.check(t, { action: 'post.create', subject: r.id, body });
+  return r;
+});
+const routeAlerts = async (kind, about) => (await q(`select count(*)::int as n from app.route_alerts where kind = '${kind}' and about = '${about}'`))[0].n;
+async function classifier(mode) {
+  await q(`alter table app.oversight_roles disable row level security; update app.oversight_roles set mode = '${mode}' where role = 'classifier';
+    alter table app.oversight_roles enable row level security`);
+}
+
+test('LP12 (3e): posts go edge to Wall, then out, or to the classifier, whose concern goes to the CSO; the classifier off, to Second Look with one alert a day', async () => {
+  await promote(su, worker.id);
+  const clean = await post(worker, 'A plain note about the docs.');
+  assert.deepStrictEqual(hops(await trace('post', clean.id)), ['edge>wall:accepted', 'wall>egress:announced']);
+  await classifier('on');
+  const flagged = await post(worker, 'Read the notes at https://bit.ly/p1 today');
+  let tr = await trace('post', flagged.id);
+  assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>classifier:announced']);
+  assert.strictEqual(tr.passes[1].decision, 'flag');
+  const got = await timer((t) => t`select * from app.oversight_classify_claim(5)`);
+  assert.ok(got.some((g) => g.post_id === flagged.id), JSON.stringify(got));
+  await timer((t) => t`select app.oversight_classify_record(${flagged.id}::uuid, 'concern', 'phishing', null)`);
+  tr = await trace('post', flagged.id);
+  assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>classifier:accepted', 'classifier>cso:announced']);
+  assert.strictEqual(tr.passes[2].decision, 'security finding');
+  // The classifier off: the Wall's flag goes to Second Look instead, and the administrators hear once a day, not per post.
+  await classifier('off');
+  const a = await post(worker, 'Another one https://bit.ly/p2');
+  const b = await post(worker, 'And another https://bit.ly/p3');
+  for (const x of [a, b]) assert.deepStrictEqual(hops(await trace('post', x.id)), ['edge>wall:accepted', 'wall>second_look:announced']);
+  assert.strictEqual(await routeAlerts('receiver_off', 'classifier'), 1);
+  assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'route:off:classifier:%'`))[0].n, 1);
+  // Second Look takes the post in its item queue and clears it out.
+  await q(`alter table app.sl_settings disable row level security; update app.sl_settings set mode = 'shadow'; alter table app.sl_settings enable row level security`);
+  await timer((t) => t`select * from app.sl_item_claim(3)`);
+  const [it] = await q(`select id, body from app.sl_items where kind = 'post' and ref = '${a.id}'`);
+  assert.ok(it && it.body.includes('bit.ly/p2'));
+  await timer((t) => t`select app.sl_item_decide(${it.id}::uuid, 'test/model', 'clear', 'fine')`);
+  await tick();
+  assert.strictEqual((await trace('post', a.id)).out, true);
+});
+
+test('LP13 (3e): a pull request\'s files go from the Wall to Third Look, which answers done (out) or a finding (the CSO)', async () => {
+  async function prWork(number) {
+    const sub = await submission('A pull request', 'https://github.com/MyChiefOS/start-of-something-great/pull/' + number);
+    await q(`update app.work_submissions set artifact_kind = 'pr', pr_number = ${number} where id = '${sub}'`);
+    await q(`insert into app.tl_files (number, files) values (${number}, '[]')`);
+    return sub;
+  }
+  for (const [number, suggestion, to, decision] of [[9001, 'pass', 'egress', 'done'], [9002, 'person', 'cso', 'finding']]) {
+    const sub = await prWork(number);
+    let tr = await trace('pr_files', sub);
+    assert.ok(hops(tr).includes('wall>third_look:announced'), JSON.stringify(hops(tr)));
+    assert.strictEqual(tr.passes.find((p) => p.to === 'third_look').decision, 'read files');
+    // Third Look claims the work (tl_claim writes its review row), then answers.
+    await q(`insert into app.tl_reviews (submission_id) values ('${sub}')`);
+    assert.strictEqual((await trace('pr_files', sub)).passes.find((p) => p.to === 'third_look').status, 'accepted');
+    await q(`update app.tl_reviews set suggestion = '${suggestion}', decided_at = now() where submission_id = '${sub}'`);
+    tr = await trace('pr_files', sub);
+    const out = tr.passes.find((p) => p.from === 'third_look');
+    assert.deepStrictEqual([out.to, out.decision], [to, decision]);
+  }
+});
+
+test('LP14 (3e): a healer appeal comes in through the edge to the healer; a refusal only goes to a person, others to Second Look; each decision goes out', async () => {
+  const [inc] = await q(`insert into app.heal_incidents (source, source_key, ref_kind, rule_area) values ('post_removed', 'fixture:lp14', 'post', 'post') returning id`);
+  async function appeal(code, who) {
+    const [f] = await q(`insert into app.heal_fingerprints (code, kind, value, incident_id, status) values ('${code}', 'text', 'v${code}', '${inc.id}', 'active') returning id`);
+    const [a] = await q(`insert into app.heal_appeals (fingerprint_id, member_id, reason) values ('${f.id}', '${who.id}', 'My own words.') returning id`);
+    return a.id;
+  }
+  // A refusal only: the healer sends it to a person; the person's decision takes it out.
+  const a1 = await appeal('HF-0000a001', worker);
+  assert.deepStrictEqual(hops(await trace('heal_appeal', a1)), ['edge>healer:accepted']);
+  await q(`update app.heal_appeals set status = 'review' where id = '${a1}'`);
+  assert.deepStrictEqual(hops(await trace('heal_appeal', a1)).slice(1), ['healer>human:announced']);
+  await q(`update app.heal_appeals set status = 'upheld', decided_by = 'reviewer', decided_at = now() where id = '${a1}'`);
+  await tick();
+  let tr = await trace('heal_appeal', a1);
+  assert.deepStrictEqual(hops(tr), ['edge>healer:accepted', 'healer>human:accepted', 'human>egress:accepted']);
+  assert.strictEqual(tr.out, true);
+  // Another: to Second Look (as 096's run does); Second Look doesn't clear it, so a person decides.
+  const a2 = await appeal('HF-0000a002', admin);
+  await q(`insert into app.sl_items (kind, ref, author_member, body) values ('heal_appeal', '${a2}', '${admin.id}', 'An appeal')`);
+  await q(`update app.heal_appeals set status = 'second_look' where id = '${a2}'`);
+  assert.deepStrictEqual(hops(await trace('heal_appeal', a2)).slice(1), ['healer>second_look:announced']);
+  await timer((t) => t`select * from app.sl_item_claim(3)`);
+  const [it] = await q(`select id from app.sl_items where kind = 'heal_appeal' and ref = '${a2}'`);
+  await timer((t) => t`select app.sl_item_decide(${it.id}::uuid, 'test/model', 'reject', 'unsure')`);
+  tr = await trace('heal_appeal', a2);
+  assert.deepStrictEqual(hops(tr).slice(-1), ['second_look>human:announced']);
+  assert.strictEqual(tr.passes.at(-1).decision, 'unsure');
+  // A trusted account's appeal upheld by the healer itself goes straight out as restored.
+  const a3 = await appeal('HF-0000a003', admin);
+  await q(`update app.heal_appeals set status = 'upheld', decided_by = 'trusted', decided_at = now() where id = '${a3}'`);
+  tr = await trace('heal_appeal', a3);
+  assert.deepStrictEqual(hops(tr), ['edge>healer:accepted', 'healer>egress:announced']);
+  assert.strictEqual(tr.passes.at(-1).decision, 'restored');
+});
+
+test('LP15 (3e): a notice to a member about an item on its route is held until egress lets the item out; others and alerts go at once', async () => {
+  await reviewers({ er: 'on' });
+  const sub = await submission('Held work https://bit.ly/n1');
+  const key = 'lp15:' + sub;
+  await su.begin(async (t) => { await t.unsafe('set local role dog_work'); return t`select app.notify(${worker.id}::uuid, 'work_decided', 'Your work', 'Decided', '/tasks', 'submission', ${sub}::uuid, ${key})`; });
+  const mine = async () => asMember(worker, (t) => t`select dedupe_key from app.notices where dedupe_key = ${key}`);
+  assert.strictEqual((await mine()).length, 0, 'held while the work is still on its route');
+  // An unrouted subject's notice goes at once, through egress (on the chain).
+  const key2 = 'lp15:plain:' + crypto.randomUUID();
+  await su.begin(async (t) => { await t.unsafe('set local role dog_work'); return t`select app.notify(${worker.id}::uuid, 'work_claimed', 'Claimed', 'ok', '/tasks', null, null, ${key2})`; });
+  assert.strictEqual((await asMember(worker, (t) => t`select 1 from app.notices where dedupe_key = ${key2}`)).length, 1);
+  // The work goes out: the next tick releases the held notice, on the chain.
+  await claimReviewer('exploit_researcher');
+  await recordReviewer('exploit_researcher', sub, 'ok');
+  await tick();
+  assert.strictEqual((await mine()).length, 1, 'released once egress accepted the final pass');
+  assert.ok((await q(`select 1 from app.route_log where kind = 'deliver' and item_ref = '${sub}'`)).length === 1);
+  // The roles' own rules still apply: the work role can't send a kind it couldn't before.
+  await assert.rejects(su.begin(async (t) => { await t.unsafe('set local role dog_work'); return t`select app.notify(${worker.id}::uuid, 'signin_pin', 'x', 'y', '/', null, null, ${'lp15:bad:' + sub})`; }), /row-level security/);
+  await reviewers({ er: 'off' });
+});
+
+test('LP16 (3e): flagged tasks, disputes and evidence go to Second Look (no reviewer reads them), not only noted', async () => {
+  const [tk] = await q(`insert into app.work_tasks (project_id, room_id, title, description, class, size, source, poster_member) values ('${project}', '${room}', 'Docs', 'See https://bit.ly/t1 for it', 'either', 1, 'member', '${admin.id}') returning id`);
+  const tr = await trace('task', tk.id);
+  assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>second_look:announced'], JSON.stringify(hops(tr)));
+});
+
+test('LP17 (3e): a reviewer whose model call fails: sent again once to the same reviewer, then to Second Look', async () => {
+  await reviewers({ er: 'on' });
+  const sub = await submission('Retry me https://bit.ly/e1');
+  const fail = () => timer((t) => t`select app.oversight_record('exploit_researcher', ${sub}::uuid, null, null, 'timeout')`);
+  assert.ok((await claimReviewer('exploit_researcher')).some((g) => g.submission_id === sub));
+  await fail();
+  let tr = await trace('submission', sub);
+  assert.strictEqual(tr.passes[1].status, 'failed');
+  await tick();
+  tr = await trace('submission', sub);
+  assert.deepStrictEqual(hops(tr).slice(1), ['wall>exploit_researcher:retried', 'wall>exploit_researcher:announced'], 'once more to the same reviewer');
+  assert.ok((await claimReviewer('exploit_researcher')).some((g) => g.submission_id === sub), 'read again');
+  await fail();
+  await tick();
+  tr = await trace('submission', sub);
+  assert.deepStrictEqual(hops(tr).slice(-1), ['wall>second_look:announced'], 'then onward');
+  assert.ok(tr.events.filter((e) => e.kind === 'retry').length === 2);
+  await reviewers({ er: 'off' });
+});
+
+test('LP18 (3e): a reviewer over its daily cap gets nothing; the work goes to Second Look with one alert for the day', async () => {
+  await reviewers({ er: 'on' });
+  await q(`alter table app.oversight_roles disable row level security; update app.oversight_roles set daily_call_cap = (select count(*) from app.oversight_calls where role = 'exploit_researcher' and created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC') where role = 'exploit_researcher'; alter table app.oversight_roles enable row level security`);
+  const before = await q(`select count(*)::int as n from app.notices where dedupe_key like 'route:off:exploit_researcher:%'`);
+  const x = await submission('Capped https://bit.ly/c1');
+  const y = await submission('Capped too https://bit.ly/c2');
+  for (const s2 of [x, y]) assert.deepStrictEqual(hops(await trace('submission', s2)), ['edge>wall:accepted', 'wall>second_look:announced']);
+  const after = await q(`select count(*)::int as n from app.notices where dedupe_key like 'route:off:exploit_researcher:%'`);
+  assert.ok(after[0].n - before[0].n <= 1 && after[0].n === 1, 'one alert a day per receiver');
+  await reviewers({ er: 'off' });
+});
+
+test('LP19 (3e): unrouted readings are never forwarded: a reviewer\'s or Second Look\'s answer on work no pass brought them announces nothing', async () => {
+  await reviewers({ er: 'on' });
+  await asOwner(`update app.route_settings set wired = false`);
+  const sub = await submission('Unrouted https://bit.ly/u1');
+  await asOwner(`update app.route_settings set wired = true`);
+  const got = await claimReviewer('exploit_researcher');
+  assert.ok(got.some((g) => g.submission_id === sub), 'read as advice (unrouted_reads on)');
+  const refusedBefore = (await q(`select count(*)::int as n from app.route_refusals`))[0].n;
+  await recordReviewer('exploit_researcher', sub, 'concern');
+  const [it] = await q(`select id from app.sl_items where kind = 'submission' and ref = '${sub}'`);
+  await timer((t) => t`select app.sl_item_decide(${it.id}::uuid, 'test/model', 'reject', 'looks off')`);
+  assert.strictEqual((await trace('submission', sub)).passes.length, 0, 'no pass from the reviewer or Second Look');
+  assert.strictEqual((await q(`select count(*)::int as n from app.route_refusals`))[0].n, refusedBefore, 'and no refusal either: nothing was tried');
+  // A component trying to forward it anyway is refused.
+  const r = await announce('exploit_researcher', 'submission', sub, H('x'), 'cso', 'security finding');
+  assert.strictEqual(r.reason, 'not_received');
+  await reviewers({ er: 'off' });
 });
