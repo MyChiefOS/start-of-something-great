@@ -404,6 +404,7 @@ declare
   lim integer := least(greatest(coalesce((a ->> 'max')::integer, 200), 1), 500);
   alt text;
   dup uuid;
+  via_branch boolean := false;
 begin
   begin ref := (a ->> 'ref')::uuid; exception when others then ref := null; end;
   if p_me is null then return app.route_refuse(null, p_caller, p_op, 'not_a_component', null, k, ref); end if;
@@ -428,9 +429,14 @@ begin
     if p_me = 'healer' and dest = 'egress' and dec = any (array['refused', 'swept', 'restored']) and a ? 'via' then
       -- 3g: the healer's action on other content a fingerprint matched: that item's pass chains to the pass the healer
       -- accepted for the fingerprint's incident (or a person's retraction), not to one of its own.
+      -- 3i (review 3): the pass must be an incident's anchor (the Wall's "confirmed") or a person's retraction of it, and
+      -- the item must be a sweep, refusal or restore of that incident (or, for a retraction, the incident's own item).
       select x.id into prev_id from app.route_passes x
-       where x.id = (a ->> 'via')::uuid and x.receiver = 'healer' and x.status = 'accepted';
+       where x.id = (a ->> 'via')::uuid and x.receiver = 'healer' and x.status = 'accepted' and x.item_kind = 'heal_incident'
+         and ((x.sender = 'wall' and x.decision = 'confirmed') or (x.sender = 'human' and x.decision = 'retract'))
+         and app.heal_action_of(x.item_ref, k, ref, x.sender = 'human');
       if prev_id is null then return app.route_refuse(p_me, p_caller, p_op, 'not_received', null, k, ref); end if;
+      via_branch := true;
     elsif p_me = 'human' and dec = 'retract' and dest = 'healer' then
       -- 3g: a person's retraction is a new decision entering the system, as at the edge.
       prev_id := null;
@@ -444,7 +450,8 @@ begin
     -- 3h (review 1): one item goes down one branch. A component sends on what it accepted once (one outgoing pass per
     -- accepted pass); only the Wall spreads an item to several receivers (the reviewers, Third Look). The healer's
     -- actions on matching content (via) are each their own item.
-    if prev_id is not null and p_me <> 'wall' and not (a ? 'via')
+    -- 3i (review 2): the exemption follows the healer's branch above, never a caller's argument.
+    if prev_id is not null and p_me <> 'wall' and not via_branch
        and exists (select 1 from app.route_passes x where x.prev_pass = prev_id and x.status = any (array['announced', 'accepted', 'failed'])) then
       return app.route_refuse(p_me, p_caller, p_op, 'already_sent', prev_id, k, ref);
     end if;
@@ -764,6 +771,15 @@ begin
     if dest is null then
       update app.route_parked r set tried_at = now() where r.id = pk.id;
       perform app.route_off_alert(pk.sender, pk.receiver);
+      continue;
+    end if;
+    -- 3i (review 5): the same one-branch rule as an announce: if the item has gone on since it was parked (or, from the
+    -- Wall, already went to this receiver), the parked copy is dropped, never sent a second way.
+    if pk.prev_pass is not null and exists (select 1 from app.route_passes x where x.prev_pass = pk.prev_pass
+         and x.status = any (array['announced', 'accepted', 'failed'])
+         and (pk.sender <> 'wall' or (x.receiver = dest and x.item_kind = pk.item_kind and x.item_ref = pk.item_ref and x.decision = pk.decision))) then
+      delete from app.route_parked r where r.id = pk.id;
+      perform app.route_log_add('unrouted', null, pk.item_kind, pk.item_ref, pk.sender, jsonb_build_object('why', 'parked copy dropped: the item already went on'));
       continue;
     end if;
     select * into them from app.route_components c where c.name = dest;
@@ -1312,6 +1328,15 @@ begin
     end if;
     return p_verdict;
   end if;
+  -- 3i (review 1): Third Look reads only a pull request's files or a link sent as work, once. Anything else, or work it
+  -- has already decided, goes to a person instead (an exception), so nothing loops between the CSO and Third Look.
+  if p_verdict = 'investigate' and not (
+       (c.kind = 'pr_files' or (c.kind = 'submission' and exists (select 1 from app.work_submissions x where x.id = c.ref and x.artifact_kind = 'link')))
+       and not exists (select 1 from app.tl_reviews r where r.submission_id = c.ref and r.decided_at is not null)) then
+    p_verdict := 'exception';
+    p_reason := left('Third Look can''t read this (' || c.kind || ', or already decided); for a person. ' || coalesce(p_reason, ''), 300);
+    update app.cso_items x set verdict = 'exception', reason = p_reason where x.id = c.id;
+  end if;
   select x.wired into rw from app.route_settings x where x.singleton;
   if coalesce(rw, false) then
     perform app.rt_cso('send', jsonb_build_object('kind', c.kind, 'ref', c.ref,
@@ -1637,16 +1662,10 @@ begin
     n := n + 1;
     if x ->> 'from' <> 'human' then continue; end if;   -- appeals and incident anchors are taken by their own triggers
     if x ->> 'decision' = 'retract' then
-      -- 3g: a person retracted a confirmed incident: as 096's retraction does, the incident stops, its fingerprints roll
-      -- back (restoring what they swept, each restore its own pass out), and the retraction goes out as restored.
-      select * into inc from app.heal_incidents i where i.id = (x ->> 'ref')::uuid for update;
-      if inc.id is not null and inc.processed <> 'retracted' then
-        update app.heal_incidents i set processed = 'retracted', retracted_at = now() where i.id = inc.id;
-        for fp in select * from app.heal_fingerprints y where y.incident_id = inc.id and y.status in ('held', 'shadow', 'active') loop
-          perform app.heal_rollback(fp.id, 'A person retracted its incident.', 'retracted');
-        end loop;
-        perform app.heal_log_add('retract', inc.id, jsonb_build_object('source', inc.source, 'by', 'route'));
-      end if;
+      -- 3g: a person retracted a confirmed incident: as 096's retraction does (app.heal_retract_incident), then the
+      -- retraction goes out as restored.
+      select * into inc from app.heal_incidents i where i.id = (x ->> 'ref')::uuid;
+      perform app.heal_retract_incident(inc.id);
       perform app.rt_healer('send', jsonb_build_object('kind', 'heal_incident', 'ref', x ->> 'ref', 'to', 'egress', 'decision', 'restored'));
       -- The incident's own item (a person-confirmed attack) goes out as restored too, chained to the retraction.
       if inc.source = 'person_confirmed' and inc.ref is not null then
@@ -1696,8 +1715,37 @@ create function app.heal_fp_anchor(p_fp uuid) returns uuid
 language sql stable security definer set search_path = pg_catalog as $$
   select f.incident_id from app.heal_fingerprints f where f.id = p_fp
 $$;
-revoke execute on function app.heal_incident_facts(uuid), app.heal_refusal_facts(uuid), app.heal_fp_anchor(uuid) from public;
-grant execute on function app.heal_incident_facts(uuid), app.heal_refusal_facts(uuid), app.heal_fp_anchor(uuid) to dog_owner;
+-- 3i (review 3): whether an item is a sweep, refusal or restore of an incident (or, for a retraction, its own item).
+create function app.heal_action_of(p_incident uuid, p_kind text, p_ref uuid, p_retract boolean) returns boolean
+language sql stable security definer set search_path = pg_catalog as $$
+  select case
+    when p_kind = 'heal_refusal' then exists (select 1 from app.heal_refusals r join app.heal_fingerprints f on f.id = r.fingerprint_id
+                                              where r.id = p_ref and f.incident_id = p_incident)
+    else exists (select 1 from app.heal_sweeps w join app.heal_fingerprints f on f.id = w.fingerprint_id
+                  where w.kind = p_kind and w.ref = p_ref and f.incident_id = p_incident)
+         or (p_retract and exists (select 1 from app.heal_incidents i where i.id = p_incident and i.source = 'person_confirmed'
+                                   and i.ref = p_ref and split_part(i.source_key, ':', 2) = p_kind))
+    end
+$$;
+-- 3i (review 4): 096's retraction of one incident (it stops; its fingerprints roll back, restoring what they swept), for a
+-- person's retraction, by its route or directly when the routes are off.
+create function app.heal_retract_incident(p_incident uuid) returns boolean
+language plpgsql security definer set search_path = pg_catalog as $$
+declare inc record; fp record;
+begin
+  select * into inc from app.heal_incidents i where i.id = p_incident for update;
+  if inc.id is null or inc.processed = 'retracted' then return false; end if;
+  update app.heal_incidents i set processed = 'retracted', retracted_at = now() where i.id = inc.id;
+  for fp in select * from app.heal_fingerprints y where y.incident_id = inc.id and y.status in ('held', 'shadow', 'active') loop
+    perform app.heal_rollback(fp.id, 'A person retracted its incident.', 'retracted');
+  end loop;
+  perform app.heal_log_add('retract', inc.id, jsonb_build_object('source', inc.source, 'by', 'person'));
+  return true;
+end $$;
+revoke execute on function app.heal_incident_facts(uuid), app.heal_refusal_facts(uuid), app.heal_fp_anchor(uuid), app.heal_action_of(uuid, text, uuid, boolean),
+  app.heal_retract_incident(uuid) from public;
+grant execute on function app.heal_incident_facts(uuid), app.heal_refusal_facts(uuid), app.heal_fp_anchor(uuid), app.heal_action_of(uuid, text, uuid, boolean),
+  app.heal_retract_incident(uuid) to dog_owner;
 reset role;
 revoke create on schema app from dog_heal;
 
@@ -1766,6 +1814,12 @@ create function app.route_human_retract(p_incident uuid) returns jsonb
 language plpgsql security definer set search_path = pg_catalog as $$
 begin
   if app.actor_kind() <> 'admin' then raise exception 'only an administrator retracts for the person' using errcode = '42501'; end if;
+  -- 3i (review 4): with the routes off, the person's retraction is done at once (and logged), never left waiting.
+  if not coalesce((select x.wired from app.route_settings x where x.singleton), false) then
+    perform app.heal_retract_incident(p_incident);
+    perform app.route_log_add('unrouted', null, 'heal_incident', p_incident, 'human', jsonb_build_object('why', 'routes off: retracted directly'));
+    return jsonb_build_object('ok', true, 'direct', true);
+  end if;
   return app.rt_human('send', jsonb_build_object('kind', 'heal_incident', 'ref', p_incident, 'to', 'healer', 'decision', 'retract'));
 end $$;
 revoke execute on function app.route_human_retract(uuid) from public;

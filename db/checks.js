@@ -654,6 +654,10 @@ const DEFINERS = {
   'app.heal_incident_facts(uuid)': { owner: 'dog_heal', callers: 'dog_owner' },
   'app.heal_refusal_facts(uuid)': { owner: 'dog_heal', callers: 'dog_owner' },
   'app.heal_fp_anchor(uuid)': { owner: 'dog_heal', callers: 'dog_owner' },
+  // 097 3i: whether an item is a sweep, refusal or restore of an incident (the healer's via check), and 096's
+  // retraction of one incident for a person's retraction.
+  'app.heal_action_of(uuid, text, uuid, boolean)': { owner: 'dog_heal', callers: 'dog_owner' },
+  'app.heal_retract_incident(uuid)': { owner: 'dog_heal', callers: 'dog_owner' },
   'app.route_on_incident_new()': { owner: 'dog_owner', callers: '' },
   'app.route_on_heal_action()': { owner: 'dog_owner', callers: '' },
   'app.route_on_hold()': { owner: 'dog_owner', callers: '' },

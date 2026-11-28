@@ -783,3 +783,94 @@ test('LP29 (3h, review 4): the route log\'s trigger levels alert (a lock wait ov
   await holder;
   assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'route:lock_wait:%'`))[0].n, 1);
 });
+
+// ---------------- 3i: the targeted review of 296d2ae ----------------
+test('LP30 (3i, review 1): the CSO\'s "investigate" goes to Third Look only for work it reads and hasn\'t decided; a post, or decided work, goes to a person', async () => {
+  await reviewers({ cso: 'on' });
+  await classifier('on');
+  await promote(su, worker.id);
+  const p = await post(worker, 'Investigate this https://bit.ly/inv-post');
+  await timer((t) => t`select * from app.oversight_classify_claim(5)`);
+  await timer((t) => t`select app.oversight_classify_record(${p.id}::uuid, 'concern', 'phishing', null)`);
+  const m = await csoFind(p.id);
+  await timer((t) => t`select app.cso_record(${m.id}::uuid, 'investigate', 'Read it', null)`);
+  let tr = await trace('post', p.id);
+  assert.deepStrictEqual([tr.passes.at(-1).from, tr.passes.at(-1).to, tr.passes.at(-1).decision], ['cso', 'human', 'exception']);
+  assert.strictEqual((await q(`select verdict from app.cso_items where id = '${m.id}'`))[0].verdict, 'exception', 'recorded as what it did');
+  // A link Third Look has already decided: a person, not a second reading.
+  await reviewers({ er: 'on', cso: 'on' });
+  const sub = await submission('Decided link https://bit.ly/inv-done');
+  await q(`insert into app.tl_reviews (submission_id, suggestion, decided_at) values ('${sub}', 'pass', now())`);
+  await claimReviewer('exploit_researcher');
+  await recordReviewer('exploit_researcher', sub, 'concern');
+  const m2 = await csoFind(sub);
+  await timer((t) => t`select app.cso_record(${m2.id}::uuid, 'investigate', 'Read it again', null)`);
+  tr = await trace('submission', sub);
+  assert.deepStrictEqual([tr.passes.at(-1).from, tr.passes.at(-1).to, tr.passes.at(-1).decision], ['cso', 'human', 'exception']);
+  await classifier('off');
+  await reviewers({ er: 'off' });
+});
+
+test('LP31 (3i, review 2): a caller\'s "via" never exempts it from one branch per accepted pass', async () => {
+  await reviewers({ er: 'on' });
+  const ref = crypto.randomUUID(); const h = H('lp31');
+  const a = await announce('edge', 'test', ref, h, 'wall', 'submitted');
+  await accept('wall', a.pass, h);
+  const b = await announce('wall', 'test', ref, h, 'exploit_researcher', 'flag');
+  await accept('exploit_researcher', b.pass, h);
+  const send = (to, decision) => as('exploit_researcher', (t) => t`select app.route_call('announce', ${{ kind: 'test', ref, hash: h, to, decision, via: b.pass }}::jsonb) as r`).then((r) => r[0].r);
+  assert.ok((await send('egress', 'no concern')).ok);
+  assert.deepStrictEqual(await send('cso', 'security finding'), { ok: false, reason: 'already_sent' });
+  await reviewers({ er: 'off' });
+});
+
+test('LP32 (3i, review 3): the healer\'s "via" must be an incident\'s anchor (or a retraction), and the item one of that incident\'s actions', async () => {
+  await promote(su, worker.id);
+  const mine = await post(worker, 'Swept by incident one');
+  const other = await post(worker, 'Not swept by anything');
+  const [inc] = await q(`insert into app.heal_incidents (source, source_key, ref_kind, rule_area) values ('post_removed', 'fixture:lp32', 'post', 'post') returning id`);
+  const [fp] = await q(`insert into app.heal_fingerprints (code, kind, value, incident_id, status) values ('HF-0000c032', 'text', 'vlp32', '${inc.id}', 'active') returning id`);
+  await q(`insert into app.heal_sweeps (fingerprint_id, kind, ref, member_id, prior_status) values ('${fp.id}', 'post', '${mine.id}', '${worker.id}', 'live')`);
+  const [anchor] = await passesTo('heal_incident', inc.id, 'healer');
+  const heal = (ref, via) => su.begin(async (t) => { await t.unsafe('set local role dog_heal'); return t`select app.rt_healer('send', ${{ kind: 'post', ref, to: 'egress', decision: 'refused', via }}::jsonb) as r`; }).then((r) => r[0].r);
+  assert.deepStrictEqual(await heal(other.id, anchor.pass), { ok: false, reason: 'not_received' }, 'not an action of that incident');
+  // Not an anchor: an appeal's pass the healer accepted.
+  const [ap] = await q(`insert into app.heal_appeals (fingerprint_id, member_id, reason) values ('${fp.id}', '${worker.id}', 'My own words.') returning id`);
+  const [appealPass] = await passesTo('heal_appeal', ap.id, 'healer');
+  assert.deepStrictEqual(await heal(mine.id, appealPass.pass), { ok: false, reason: 'not_received' }, 'not an anchor');
+  assert.ok((await heal(mine.id, anchor.pass)).ok, 'the anchor and its own sweep');
+});
+
+test('LP33 (3i, review 4): with the routes off, a person\'s retraction is done at once, and logged', async () => {
+  const [inc] = await q(`insert into app.heal_incidents (source, source_key, ref_kind, rule_area, processed) values ('post_removed', 'fixture:lp33', 'post', 'post', 'done') returning id`);
+  const [fp] = await q(`insert into app.heal_fingerprints (code, kind, value, incident_id, status) values ('HF-0000c033', 'text', 'vlp33', '${inc.id}', 'active') returning id`);
+  await asOwner(`update app.route_settings set wired = false`);
+  const [{ r }] = await db.tx(web, admin.ctx, (t) => t`select app.route_human_retract(${inc.id}::uuid) as r`);
+  await asOwner(`update app.route_settings set wired = true`);
+  assert.deepStrictEqual(r, { ok: true, direct: true });
+  assert.strictEqual((await q(`select processed from app.heal_incidents where id = '${inc.id}'`))[0].processed, 'retracted');
+  assert.strictEqual((await q(`select status from app.heal_fingerprints where id = '${fp.id}'`))[0].status, 'retracted');
+  const ev = await q(`select detail ->> 'why' as why from app.route_log where item_ref = '${inc.id}' and kind = 'unrouted'`);
+  assert.deepStrictEqual(ev.map((e) => e.why), ['routes off: retracted directly']);
+});
+
+test('LP34 (3i, review 5): a parked copy is dropped, not sent a second way, when the item went on after it was parked', async () => {
+  await reviewers({ er: 'on' });
+  const ref = crypto.randomUUID(); const h = H('lp34');
+  const a = await announce('edge', 'test', ref, h, 'wall', 'submitted');
+  await accept('wall', a.pass, h);
+  const b = await announce('wall', 'test', ref, h, 'exploit_researcher', 'flag');
+  await accept('exploit_researcher', b.pass, h);
+  // The reviewer's "no concern" to egress is returned (never accepted) and parked...
+  const c = await announce('exploit_researcher', 'test', ref, h, 'egress', 'no concern');
+  await q(`update app.route_passes set status = 'returned' where id = '${c.pass}'`);
+  await q(`insert into app.route_parked (item_kind, item_ref, content_hash, sender, receiver, decision, prev_pass, why, tried_at)
+           values ('test', '${ref}', '${h}', 'exploit_researcher', 'egress', 'no concern', '${b.pass}', 'returned', now() - interval '25 hours')`);
+  // ...and meanwhile the reviewer sent it on another way (allowed, since the first was returned).
+  assert.ok((await announce('exploit_researcher', 'test', ref, h, 'cso', 'security finding')).ok);
+  await tick();
+  const out = (await traceAll('test', ref)).passes.filter((p) => p.from === 'exploit_researcher' && p.status !== 'returned');
+  assert.deepStrictEqual(out.map((p) => p.to), ['cso'], 'one branch only');
+  assert.strictEqual((await q(`select count(*)::int as n from app.route_parked where item_ref = '${ref}'`))[0].n, 0, 'the parked copy is gone');
+  await reviewers({ er: 'off' });
+});
