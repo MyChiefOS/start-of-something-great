@@ -195,6 +195,23 @@ create table app.route_alerts (
 );
 create index route_alerts_to on app.route_alerts (addressed_to, created_at);
 
+-- 3h (review 3): what couldn't go on (returned after its announcements, or no receiver ready and no next route),
+-- tried again once a day by the route tick; each try alerts at most once a day per receiver.
+create table app.route_parked (
+  id uuid primary key default app.uuid_v7(),
+  item_kind text not null check (char_length(item_kind) between 2 and 40 and item_kind ~ '^[a-z][a-z_]*$'),
+  item_ref uuid not null,
+  content_hash text not null check (char_length(content_hash) = 64 and content_hash ~ '^[0-9a-f]+$'),
+  sender text not null check (char_length(sender) between 2 and 40 and sender ~ '^[a-z][a-z_]*$'),
+  receiver text not null check (char_length(receiver) between 2 and 40 and receiver ~ '^[a-z][a-z_]*$'),
+  decision text not null check (char_length(decision) between 2 and 40),
+  prev_pass uuid,
+  why text not null check (why = any (array['returned', 'receiver_off'])),
+  created_at timestamptz not null default now(),
+  tried_at timestamptz not null default now()
+);
+create index route_parked_tried on app.route_parked (tried_at);
+
 create table app.route_log (
   id uuid primary key default app.uuid_v7(),
   -- The entry's place on the chain (1 for the first), so entries made in one transaction keep their order.
@@ -216,7 +233,7 @@ do $route_rls$
 declare t text;
 begin
   foreach t in array array['route_settings', 'route_components', 'route_routes', 'route_keys', 'route_passes', 'route_refusals',
-                           'route_alerts', 'route_log'] loop
+                           'route_alerts', 'route_log', 'route_parked'] loop
     execute format('alter table app.%I enable row level security', t);
     execute format('alter table app.%I force row level security', t);
   end loop;
@@ -229,6 +246,7 @@ create policy route_keys_owner on app.route_keys for select to dog_owner using (
 create policy route_passes_owner on app.route_passes for all to dog_owner using (true) with check (true);
 create policy route_refusals_owner on app.route_refusals for all to dog_owner using (true) with check (true);
 create policy route_alerts_owner on app.route_alerts for all to dog_owner using (true) with check (true);
+create policy route_parked_owner on app.route_parked for all to dog_owner using (true) with check (true);
 create policy route_log_owner_read on app.route_log for select to dog_owner using (true);
 create policy route_log_owner_add on app.route_log for insert to dog_owner with check (true);
 -- The work role reads the two switches, for its claim functions.
@@ -284,9 +302,15 @@ $$;
 
 create function app.route_log_add(p_kind text, p_pass uuid, p_item_kind text, p_item_ref uuid, p_component text, p_detail jsonb) returns void
 language plpgsql set search_path = pg_catalog as $$
-declare prev text; pos bigint; h text; d jsonb := coalesce(p_detail, '{}'::jsonb);
+declare prev text; pos bigint; h text; d jsonb := coalesce(p_detail, '{}'::jsonb); t0 timestamptz := clock_timestamp();
 begin
   perform pg_advisory_xact_lock(7309701);
+  -- 3h (review 4): the one lock every route event takes; a wait over 200 ms is the trigger level for RK168's next step.
+  if clock_timestamp() - t0 > interval '200 milliseconds' then
+    perform app.notify(null, 'alert', 'The route log''s lock waited over 200 ms',
+      'A route event waited ' || round(extract(epoch from clock_timestamp() - t0) * 1000) || ' ms to join the chain (RISKS.md RK168). Alerts only.',
+      '/admin/review', 'route', null, 'route:lock_wait:' || to_char(now() at time zone 'UTC', 'YYYYMMDD'));
+  end if;
   select l.hash, l.chain_pos into prev, pos from app.route_log l order by l.chain_pos desc limit 1;
   prev := coalesce(prev, repeat('0', 64));
   pos := coalesce(pos, 0) + 1;
@@ -399,25 +423,6 @@ begin
              when them.layer = me.layer and not exists (select 1 from app.route_routes r where r.from_component = p_me and r.to_component = dest) then 'sideways'
              else 'no_route' end, null, k, ref);
     end if;
-    -- 3e: a receiver that is off or over its cap: the next route for the same decision (Second Look, then a person).
-    if not app.route_ready(dest) then
-      perform app.route_off_alert(p_me, dest);
-      select r.to_component into alt from app.route_routes r
-       where r.from_component = p_me and r.decision = dec and r.to_component = any (array['second_look', 'human']) and r.to_component <> dest
-         and app.route_ready(r.to_component)
-       order by case r.to_component when 'second_look' then 1 else 2 end limit 1;
-      if alt is null then
-        perform app.route_log_add('unrouted', null, k, ref, p_me, jsonb_build_object('why', dest || ' is off or over its cap; no next route', 'decision', dec));
-        return jsonb_build_object('ok', false, 'reason', 'receiver_off');
-      end if;
-      perform app.route_log_add('rerouted', null, k, ref, p_me, jsonb_build_object('from_receiver', dest, 'to', alt, 'decision', dec));
-      dest := alt;
-      select * into them from app.route_components c where c.name = dest;
-      -- Several receivers rerouted to the same one: one pass, not a refusal.
-      select x.id into dup from app.route_passes x
-       where x.item_kind = k and x.item_ref = ref and x.sender = p_me and x.receiver = dest and x.status <> 'returned' limit 1;
-      if dup is not null then return jsonb_build_object('ok', true, 'pass', dup, 'rerouted', true); end if;
-    end if;
     -- You can only forward what you received (except at the edge, where items enter): the newest pass for this item that
     -- this component accepted, with the same content.
     if p_me = 'healer' and dest = 'egress' and dec = any (array['refused', 'swept', 'restored']) and a ? 'via' then
@@ -435,6 +440,38 @@ begin
        order by x.accepted_at desc, x.id desc limit 1;
       if prev_id is null then return app.route_refuse(p_me, p_caller, p_op, 'not_received', null, k, ref); end if;
       if prev_h <> h then return app.route_refuse(p_me, p_caller, p_op, 'content_changed', prev_id, k, ref); end if;
+    end if;
+    -- 3h (review 1): one item goes down one branch. A component sends on what it accepted once (one outgoing pass per
+    -- accepted pass); only the Wall spreads an item to several receivers (the reviewers, Third Look). The healer's
+    -- actions on matching content (via) are each their own item.
+    if prev_id is not null and p_me <> 'wall' and not (a ? 'via')
+       and exists (select 1 from app.route_passes x where x.prev_pass = prev_id and x.status = any (array['announced', 'accepted', 'failed'])) then
+      return app.route_refuse(p_me, p_caller, p_op, 'already_sent', prev_id, k, ref);
+    end if;
+    -- 3e: a receiver that is off or over its cap: the next route for the same decision (Second Look, then a person).
+    -- 3h (review 2): only after the checks above, so a reroute never skips "you can only forward what you accepted".
+    if not app.route_ready(dest) then
+      perform app.route_off_alert(p_me, dest);
+      select r.to_component into alt from app.route_routes r
+       where r.from_component = p_me and r.decision = dec and r.to_component = any (array['second_look', 'human']) and r.to_component <> dest
+         and app.route_ready(r.to_component)
+       order by case r.to_component when 'second_look' then 1 else 2 end limit 1;
+      if alt is null then
+        -- 3h (review 3): parked, and tried again once a day by the tick; nothing waits on a person to notice.
+        insert into app.route_parked (item_kind, item_ref, content_hash, sender, receiver, decision, prev_pass, why)
+          select k, ref, h, p_me, dest, dec, prev_id, 'receiver_off'
+           where not exists (select 1 from app.route_parked y where y.item_kind = k and y.item_ref = ref and y.sender = p_me and y.receiver = dest and y.decision = dec);
+        perform app.route_log_add('unrouted', null, k, ref, p_me, jsonb_build_object('why', dest || ' is off or over its cap; parked for the daily retry', 'decision', dec));
+        return jsonb_build_object('ok', false, 'reason', 'receiver_off');
+      end if;
+      perform app.route_log_add('rerouted', null, k, ref, p_me, jsonb_build_object('from_receiver', dest, 'to', alt, 'decision', dec));
+      dest := alt;
+      select * into them from app.route_components c where c.name = dest;
+      -- Several receivers rerouted to the same one from the same accepted pass: one pass, not a refusal.
+      select x.id into dup from app.route_passes x
+       where x.item_kind = k and x.item_ref = ref and x.sender = p_me and x.receiver = dest and x.status <> 'returned'
+         and x.prev_pass is not distinct from prev_id limit 1;
+      if dup is not null then return jsonb_build_object('ok', true, 'pass', dup, 'rerouted', true); end if;
     end if;
     -- Sent already: the same item, from the same pass, to the same receiver, with the same decision.
     if prev_id is not null
@@ -672,6 +709,8 @@ declare
   n_ret integer := 0;
   n_retry integer := 0;
   n_note integer := 0;
+  n_park integer := 0;
+  pk record;
   dest text;
 begin
   if app.actor_kind() <> all (array['anon', 'system']) then
@@ -713,6 +752,36 @@ begin
     perform app.route_log_add('retry', pid, p.item_kind, p.item_ref, p.sender, jsonb_build_object('to', dest, 'failed', p.id));
     n_retry := n_retry + 1;
   end loop;
+  -- 3h (review 3): parked items, once a day: to the receiver if it is ready now, else the next route for the decision.
+  for pk in select * from app.route_parked r where r.tried_at <= now() - interval '1 day' order by r.tried_at limit 200 for update skip locked loop
+    dest := case when app.route_ready(pk.receiver) then pk.receiver end;
+    if dest is null then
+      select r.to_component into dest from app.route_routes r
+       where r.from_component = pk.sender and r.decision = pk.decision and r.to_component = any (array['second_look', 'human'])
+         and r.to_component <> pk.receiver and app.route_ready(r.to_component)
+       order by case r.to_component when 'second_look' then 1 else 2 end limit 1;
+    end if;
+    if dest is null then
+      update app.route_parked r set tried_at = now() where r.id = pk.id;
+      perform app.route_off_alert(pk.sender, pk.receiver);
+      continue;
+    end if;
+    select * into them from app.route_components c where c.name = dest;
+    pid := app.uuid_v7();
+    exp := date_trunc('milliseconds', now()) + make_interval(secs => coalesce(them.pass_seconds, s.pass_seconds));
+    insert into app.route_passes (id, item_kind, item_ref, content_hash, sender, receiver, decision, prev_pass, attempt, expires_at, sender_mac)
+      values (pid, pk.item_kind, pk.item_ref, pk.content_hash, pk.sender, dest, pk.decision, pk.prev_pass, 0, exp,
+              app.route_mac(pk.sender, app.route_payload(pid, pk.item_kind, pk.item_ref, pk.content_hash, pk.sender, dest, pk.decision, pk.prev_pass, 0, exp)));
+    perform app.route_log_add('reannounce', pid, pk.item_kind, pk.item_ref, pk.sender, jsonb_build_object('to', dest, 'parked', pk.why, 'since', pk.created_at));
+    delete from app.route_parked r where r.id = pk.id;
+    n_park := n_park + 1;
+  end loop;
+  -- 3h (review 4): the route log's size, against its trigger level (1,000,000 entries), once a day.
+  if (select c.reltuples from pg_class c where c.oid = 'app.route_log'::regclass) > 1000000 then
+    perform app.notify(null, 'alert', 'The route log passed 1,000,000 entries',
+      'Every route event takes one lock to join the chain (RISKS.md RK168). Past this size, plan the next step: a chain per component, or periodic checkpoints.',
+      '/admin/review', 'route', null, 'route:log_size:' || to_char(now() at time zone 'UTC', 'YYYYMMDD'));
+  end if;
   -- 3e: notices to members and agents leave through egress: one held for an item still on its route is released once
   -- egress has accepted that item's final pass (or after 24 hours, so none is lost).
   for x in select jsonb_build_object('id', o.id, 'kind', o.subject_kind, 'ref', o.subject_id, 'late', o.created_at < now() - interval '24 hours') from app.notices o
@@ -740,6 +809,8 @@ begin
       n_re := n_re + 1;
     else
       update app.route_passes r set status = 'returned' where r.id = p.id;
+      insert into app.route_parked (item_kind, item_ref, content_hash, sender, receiver, decision, prev_pass, why)
+        values (p.item_kind, p.item_ref, p.content_hash, p.sender, p.receiver, p.decision, p.prev_pass, 'returned');
       perform app.route_log_add('return', p.id, p.item_kind, p.item_ref, p.sender, jsonb_build_object('to', p.receiver, 'attempts', p.attempt + 1));
       insert into app.route_alerts (addressed_to, kind, about, pass_id, detail)
         values (p.sender, 'stalled', p.receiver, p.id, jsonb_build_object('from', p.sender, 'to', p.receiver, 'decision', p.decision, 'kind', p.item_kind));
@@ -750,7 +821,7 @@ begin
       n_ret := n_ret + 1;
     end if;
   end loop;
-  return jsonb_build_object('out', n_out, 'healer', n_heal, 'reannounced', n_re, 'returned', n_ret, 'retried', n_retry, 'notices', n_note);
+  return jsonb_build_object('out', n_out, 'healer', n_heal, 'reannounced', n_re, 'returned', n_ret, 'retried', n_retry, 'notices', n_note, 'parked_retried', n_park);
 end $$;
 
 -- An item's whole route, going in and coming back out: every pass and every event on the chain, oldest first.
@@ -1654,6 +1725,7 @@ create trigger route_on_incident_new after insert on app.heal_incidents for each
 create function app.route_anchor(p_incident uuid) returns uuid
 language sql stable set search_path = pg_catalog as $$
   select x.id from app.route_passes x where x.item_kind = 'heal_incident' and x.item_ref = p_incident and x.receiver = 'healer' and x.status = 'accepted'
+     and x.sender = 'wall' and x.decision = 'confirmed'
    order by x.accepted_at desc limit 1
 $$;
 revoke execute on function app.route_anchor(uuid) from public;

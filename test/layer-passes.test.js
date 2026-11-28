@@ -572,6 +572,16 @@ test('LP19 (3e): unrouted readings are never forwarded: a reviewer\'s or Second 
 });
 
 // ---------------- 3g: the last components ----------------
+// The CSO's queue serves oldest first: earlier tests' items are closed out until this one comes up.
+async function csoFind(ref) {
+  for (let i = 0; i < 10; i++) {
+    const items = await timer((t) => t`select * from app.cso_claim(3)`);
+    const m = items.find((x) => x.ref === ref);
+    for (const x of items) if (x !== m) await timer((t) => t`select app.cso_record(${x.id}::uuid, 'closed', 'test: not this one', null)`);
+    if (m) return m;
+  }
+  throw new Error('the CSO never got ' + ref);
+}
 const passesTo = async (kind, ref, to) => (await traceAll(kind, ref)).passes.filter((p) => p.to === to);
 
 test('LP20 (3g): a post JEVs holds enters Second Look\'s held-post queue by a pass; its claim accepts it and its decision goes out, to the CSO or to a person; strict mode needs the pass', async () => {
@@ -639,8 +649,7 @@ test('LP22 (3g): Third Look reads a link sent as work (out when done); the CSO c
   const sub2 = await submission('Look into https://bit.ly/inv1');
   await claimReviewer('exploit_researcher');
   await recordReviewer('exploit_researcher', sub2, 'concern');
-  const items = await timer((t) => t`select * from app.cso_claim(3)`);
-  const m = items.find((i) => i.ref === sub2);
+  const m = await csoFind(sub2);
   await timer((t) => t`select app.cso_record(${m.id}::uuid, 'investigate', 'Read the link first', null)`);
   const inv = (await passesTo('submission', sub2, 'third_look')).find((p) => p.decision === 'investigate');
   assert.ok(inv && inv.status === 'announced');
@@ -700,4 +709,77 @@ test('LP25 (3g): a person retracts a confirmed incident through the person\'s co
   const swept = (await passesTo('post', victim.id, 'egress')).filter((p) => p.from === 'healer').map((p) => p.decision).sort();
   assert.deepStrictEqual(swept, ['restored', 'swept'], 'what it swept is restored, its own pass out');
   assert.ok((await passesTo('submission', sub, 'egress')).some((p) => p.from === 'healer' && p.decision === 'restored'), 'the incident\'s own item too');
+});
+
+// ---------------- 3h: the independent review's findings on 2795a21 ----------------
+test('LP26 (3h, review 1): one item goes down one branch: a reviewer can\'t send both "no concern" out and a finding to the CSO; only the Wall spreads', async () => {
+  await reviewers({ er: 'on', qa: 'on' });
+  const ref = crypto.randomUUID(); const h = H('lp26');
+  const a = await announce('edge', 'test', ref, h, 'wall', 'submitted');
+  await accept('wall', a.pass, h);
+  const b = await announce('wall', 'test', ref, h, 'exploit_researcher', 'flag');
+  const c = await announce('wall', 'test', ref, h, 'quality_assurance', 'flag');
+  assert.ok(b.ok && c.ok, 'the Wall spreads to several reviewers');
+  assert.ok((await accept('exploit_researcher', b.pass, h)).ok);
+  assert.ok((await announce('exploit_researcher', 'test', ref, h, 'egress', 'no concern')).ok);
+  assert.deepStrictEqual(await announce('exploit_researcher', 'test', ref, h, 'cso', 'security finding'), { ok: false, reason: 'already_sent' });
+  await reviewers({ er: 'off' });
+});
+
+test('LP27 (3h, review 2): a reroute never skips "you can only forward what you accepted", even when a pass it could reuse exists', async () => {
+  const ref = crypto.randomUUID(); const h = H('lp27');
+  await q(`alter table app.sl_settings disable row level security; update app.sl_settings set mode = 'off'; alter table app.sl_settings enable row level security`);
+  // A planted pass from the reviewer to a person for an item the reviewer never accepted.
+  await q(`insert into app.route_passes (item_kind, item_ref, content_hash, sender, receiver, decision, expires_at, sender_mac)
+           values ('test', '${ref}', '${h}', 'exploit_researcher', 'human', 'hold', now() + interval '1 hour', '${'6'.repeat(64)}')`);
+  // Second Look is off, so "hold" reroutes to a person, where that pass sits: still refused.
+  assert.deepStrictEqual(await announce('exploit_researcher', 'test', ref, h, 'second_look', 'hold'), { ok: false, reason: 'not_received' });
+  await q(`alter table app.sl_settings disable row level security; update app.sl_settings set mode = 'shadow'; alter table app.sl_settings enable row level security`);
+});
+
+test('LP28 (3h, review 3): returned items and items with no ready receiver are parked and re-announced once a day, with one alert a day per receiver', async () => {
+  // No ready receiver and no next route: Third Look off, for a link sent as work.
+  await q(`alter table app.tl_settings disable row level security; update app.tl_settings set mode = 'off'; alter table app.tl_settings enable row level security`);
+  const sub = await submission('', 'https://example.com/parked');
+  const [pk] = await q(`select why, receiver from app.route_parked where item_ref = '${sub}'`);
+  assert.deepStrictEqual([pk.why, pk.receiver], ['receiver_off', 'third_look']);
+  await tick();
+  assert.strictEqual((await q(`select count(*)::int as n from app.route_parked where item_ref = '${sub}'`))[0].n, 1, 'not before a day');
+  // A day later, still off: kept, one alert for the day at most.
+  await q(`update app.route_parked set tried_at = now() - interval '25 hours' where item_ref = '${sub}'`);
+  await tick();
+  assert.strictEqual((await q(`select count(*)::int as n from app.route_parked where item_ref = '${sub}'`))[0].n, 1);
+  assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'route:off:third_look:%'`))[0].n, 1);
+  // Third Look on again: the next day's try announces it.
+  await q(`alter table app.tl_settings disable row level security; update app.tl_settings set mode = 'on'; alter table app.tl_settings enable row level security`);
+  await q(`update app.route_parked set tried_at = now() - interval '25 hours' where item_ref = '${sub}'`);
+  const t = await tick();
+  assert.ok(t.parked_retried >= 1, JSON.stringify(t));
+  assert.deepStrictEqual((await passesTo('submission', sub, 'third_look')).map((p) => p.decision + ':' + p.status), ['read link:announced']);
+  // A returned pass is parked too, and announced again the next day.
+  const ref = crypto.randomUUID(); const h = H('lp28');
+  await announce('edge', 'test', ref, h, 'wall', 'submitted');
+  for (let i = 0; i < 4; i++) {
+    await q(`update app.route_passes set expires_at = now() - interval '1 second' where item_ref = '${ref}' and status = 'announced'`);
+    await tick();
+  }
+  assert.strictEqual((await q(`select why from app.route_parked where item_ref = '${ref}'`))[0].why, 'returned');
+  await q(`update app.route_parked set tried_at = now() - interval '25 hours' where item_ref = '${ref}'`);
+  await tick();
+  const live = await q(`select id from app.route_passes where item_ref = '${ref}' and status = 'announced'`);
+  assert.strictEqual(live.length, 1, 'announced again');
+  assert.ok((await accept('wall', live[0].id, h)).ok, 'and acceptable: a fresh MAC');
+});
+
+test('LP29 (3h, review 4): the route log\'s trigger levels alert (a lock wait over 200 ms; past 1,000,000 entries)', async () => {
+  const [{ src }] = await q(`select prosrc as src from pg_proc where proname = 'route_log_add'`);
+  assert.ok(/200 milliseconds/.test(src) && /route:lock_wait:/.test(src));
+  const [{ t }] = await q(`select prosrc as t from pg_proc where proname = 'route_tick'`);
+  assert.ok(/1000000/.test(t) && /route:log_size:/.test(t));
+  // A real wait: another transaction holds the chain's lock for 300 ms.
+  const holder = su.begin(async (x) => { await x`select pg_advisory_xact_lock(7309701)`; await x`select pg_sleep(0.3)`; });
+  await new Promise((r) => setTimeout(r, 50));
+  await announce('edge', 'test', crypto.randomUUID(), H('lp29'), 'wall', 'submitted');
+  await holder;
+  assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'route:lock_wait:%'`))[0].n, 1);
 });
