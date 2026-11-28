@@ -633,7 +633,21 @@ const DEFINERS = {
   'app.route_human_inbox()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.route_human_decide(text, uuid, text)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.cso_claim(integer)': 'dog_work',
-  'app.cso_record(uuid, text, text, text)': 'dog_work'
+  'app.cso_record(uuid, text, text, text)': 'dog_work',
+  // 097 3e: the triggers that route posts, Third Look's readings, healer appeals and a person-confirmed incident's
+  // outcome, and the one that holds a member's notice until egress releases it; the healer's take of what a person
+  // confirmed (the route tick calls it).
+  'app.route_on_post()': { owner: 'dog_owner', callers: '' },
+  'app.route_on_tl()': { owner: 'dog_owner', callers: '' },
+  'app.route_on_appeal()': { owner: 'dog_owner', callers: '' },
+  'app.route_on_incident()': { owner: 'dog_owner', callers: '' },
+  'app.route_notice_hold()': { owner: 'dog_owner', callers: '' },
+  'app.heal_route_take()': { owner: 'dog_heal', callers: 'dog_owner' },
+  // 097 3e: what the route's content hash and readiness check need of members' words (a post's facts, an appeal's), and
+  // the two looks' claims today, from the roles that already read them; the owner role can't read those tables.
+  'app.route_post_facts(uuid)': { owner: 'dog_heal', callers: 'dog_owner' },
+  'app.route_looks_today(text)': { owner: 'dog_work', callers: 'dog_owner' },
+  'app.heal_appeal_facts(uuid)': { owner: 'dog_heal', callers: 'dog_owner' }
 };
 // 097: per component, its entry point (only its own role may run it) and its own functions (owned by its role,
 // called by the owner's trigger and tick and by the work role's claim and record functions).
