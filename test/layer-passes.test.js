@@ -34,7 +34,7 @@ const H = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 
 // One component, as its own database role.
 const ROLE = { edge: 'dog_rt_edge', wall: 'dog_rt_wall', exploit_researcher: 'dog_rt_reviewer_exploit_researcher',
-  quality_assurance: 'dog_rt_reviewer_quality_assurance', second_look: 'dog_rt_second_look', third_look: 'dog_rt_third_look',
+  quality_assurance: 'dog_rt_reviewer_quality_assurance', solution_architect: 'dog_rt_reviewer_solution_architect', second_look: 'dog_rt_second_look', third_look: 'dog_rt_third_look',
   cso: 'dog_rt_cso', egress: 'dog_rt_egress', human: 'dog_rt_human', healer: 'dog_heal' };
 const as = (who, fn) => su.begin(async (t) => { await t.unsafe('set local role ' + ROLE[who]); return fn(t); });
 const announce = async (who, kind, ref, hash, to, decision) =>
@@ -221,24 +221,26 @@ test('LP5: an expired pass is re-announced 3 times, then returned to its sender 
   assert.deepStrictEqual(kinds, ['announce', 'expire', 'reannounce', 'expire', 'reannounce', 'expire', 'reannounce', 'return']);
 });
 
-test('LP6: three refusals for one component in 10 minutes raise one lateral-movement alert, addressed to the CSO, which its queue takes in', async () => {
+test('LP6: three refusals for one component in 10 minutes raise one lateral-movement alert, to the person while the CSO is off and to the CSO (its queue) when on', async () => {
   for (let i = 0; i < 4; i++) {
     const r = await accept('third_look', crypto.randomUUID(), H('x'));
     assert.strictEqual(r.reason, 'no_such_pass');
   }
+  // 3j: the CSO's model is off, so the alert goes to the person's inbox, not to a CSO that can't decide it.
   const al = await q(`select addressed_to, kind from app.route_alerts where about = 'third_look'`);
-  assert.deepStrictEqual(al.map((a) => a.addressed_to + ':' + a.kind), ['cso:lateral'], 'one alert, not one per refusal');
+  assert.deepStrictEqual(al.map((a) => a.addressed_to + ':' + a.kind), ['human:lateral'], 'one alert, not one per refusal');
   const [{ n }] = await q(`select count(*)::int as n from app.notices where dedupe_key like 'route:lateral:third_look:%'`);
   assert.strictEqual(n, 1);
-  assert.ok((await inbox('cso')).alerts.some((a) => a.about === 'third_look' && a.kind === 'lateral'));
-  // The CSO's model is off: its queue still takes the alert in (nothing stalls), and the administrators are told.
+  assert.ok((await inbox('human')).alerts.some((a) => a.about === 'third_look' && a.kind === 'lateral'));
+  // With the CSO's model on, a lateral alert is addressed to the CSO, and its queue takes it in.
+  await reviewers({ er: 'off', cso: 'on' });
+  for (let i = 0; i < 3; i++) await accept('solution_architect', crypto.randomUUID(), H('x'));
+  assert.deepStrictEqual((await q(`select addressed_to from app.route_alerts where about = 'solution_architect' and kind = 'lateral'`)).map((a) => a.addressed_to), ['cso']);
   await timer((t) => t`select * from app.cso_claim(3)`);
-  // (LP4's forged and changed passes rightly raised the Wall's and the way out's alerts too: test kinds have no content hash.)
-  const items = await q(`select kind, from_component, status from app.cso_items where kind = 'route_alert' and from_component = 'third_look'`);
-  assert.deepStrictEqual(items.map((x) => x.from_component + ':' + x.status), ['third_look:waiting']);
+  assert.ok((await q(`select 1 from app.cso_items where kind = 'route_alert' and from_component = 'solution_architect'`)).length >= 1);
   // Settled here, so the CSO's model in the tests below reads the routed work.
   await q(`update app.cso_items set status = 'decided', verdict = 'closed' where kind = 'route_alert'`);
-  assert.ok((await q(`select 1 from app.notices where dedupe_key like 'cso:off:%'`)).length === 1);
+  await reviewers({ er: 'off' });
   // Nobody is locked out: the third look can still accept a real pass sent to it (none exists, but its inbox answers).
   assert.ok((await inbox('third_look')).ok);
 });
@@ -403,6 +405,7 @@ async function classifier(mode) {
 }
 
 test('LP12 (3e): posts go edge to Wall, then out, or to the classifier, whose concern goes to the CSO; the classifier off, to Second Look with one alert a day', async () => {
+  await reviewers({ er: 'off', cso: 'on' });  // 3j: the CSO's model on, so findings go to it
   await promote(su, worker.id);
   const clean = await post(worker, 'A plain note about the docs.');
   assert.deepStrictEqual(hops(await trace('post', clean.id)), ['edge>wall:accepted', 'wall>egress:announced']);
@@ -435,6 +438,7 @@ test('LP12 (3e): posts go edge to Wall, then out, or to the classifier, whose co
 });
 
 test('LP13 (3e): a pull request\'s files go from the Wall to Third Look, which answers done (out) or a finding (the CSO)', async () => {
+  await reviewers({ er: 'off', cso: 'on' });  // 3j: the CSO's model on, so findings go to it
   async function prWork(number) {
     const sub = await submission('A pull request', 'https://github.com/MyChiefOS/start-of-something-great/pull/' + number);
     await q(`update app.work_submissions set artifact_kind = 'pr', pr_number = ${number} where id = '${sub}'`);
@@ -457,6 +461,7 @@ test('LP13 (3e): a pull request\'s files go from the Wall to Third Look, which a
 });
 
 test('LP14 (3e): a healer appeal comes in through the edge to the healer; a refusal only goes to a person, others to Second Look; each decision goes out', async () => {
+  await reviewers({ er: 'off' });
   const [inc] = await q(`insert into app.heal_incidents (source, source_key, ref_kind, rule_area) values ('post_removed', 'fixture:lp14', 'post', 'post') returning id`);
   async function appeal(code, who) {
     const [f] = await q(`insert into app.heal_fingerprints (code, kind, value, incident_id, status) values ('${code}', 'text', 'v${code}', '${inc.id}', 'active') returning id`);
@@ -585,6 +590,7 @@ async function csoFind(ref) {
 const passesTo = async (kind, ref, to) => (await traceAll(kind, ref)).passes.filter((p) => p.to === to);
 
 test('LP20 (3g): a post JEVs holds enters Second Look\'s held-post queue by a pass; its claim accepts it and its decision goes out, to the CSO or to a person; strict mode needs the pass', async () => {
+  await reviewers({ er: 'off', cso: 'on' });  // 3j: the CSO's model on, so findings go to it
   await promote(su, worker.id);
   for (const [decision, to, as] of [['clear', 'egress', 'clear'], ['reject', 'cso', 'security'], ['leave', 'human', 'unsure']]) {
     const p = await post(worker, 'A post JEVs held for ' + decision);
@@ -614,6 +620,7 @@ test('LP20 (3g): a post JEVs holds enters Second Look\'s held-post queue by a pa
 });
 
 test('LP21 (3g): every healer incident enters as an anchor; each sweep, refusal and restore of matching content is its own pass out, chained to it', async () => {
+  await reviewers({ er: 'off' });
   await promote(su, worker.id);
   const victim = await post(worker, 'Content a fingerprint will sweep');
   const [inc] = await q(`insert into app.heal_incidents (source, source_key, ref_kind, rule_area) values ('post_removed', 'fixture:lp21', 'post', 'post') returning id`);
@@ -855,7 +862,7 @@ test('LP33 (3i, review 4): with the routes off, a person\'s retraction is done a
 });
 
 test('LP34 (3i, review 5): a parked copy is dropped, not sent a second way, when the item went on after it was parked', async () => {
-  await reviewers({ er: 'on' });
+  await reviewers({ er: 'on', cso: 'on' });
   const ref = crypto.randomUUID(); const h = H('lp34');
   const a = await announce('edge', 'test', ref, h, 'wall', 'submitted');
   await accept('wall', a.pass, h);
@@ -873,4 +880,62 @@ test('LP34 (3i, review 5): a parked copy is dropped, not sent a second way, when
   assert.deepStrictEqual(out.map((p) => p.to), ['cso'], 'one branch only');
   assert.strictEqual((await q(`select count(*)::int as n from app.route_parked where item_ref = '${ref}'`))[0].n, 0, 'the parked copy is gone');
   await reviewers({ er: 'off' });
+});
+
+// ---------------- 3j: the CSO only when it can decide; the person's inbox ----------------
+const work = require('../db/work');
+test('LP35 (3j): with the CSO\'s model off, a reviewer\'s security finding goes to the person\'s inbox (one alert a day), never to a CSO that can\'t decide', async () => {
+  await reviewers({ er: 'on', cso: 'off' });
+  const sub = await submission('Finding https://bit.ly/cso-off');
+  await claimReviewer('exploit_researcher');
+  await recordReviewer('exploit_researcher', sub, 'concern');
+  const tr = await trace('submission', sub);
+  assert.deepStrictEqual([tr.passes.at(-1).from, tr.passes.at(-1).to, tr.passes.at(-1).decision], ['exploit_researcher', 'human', 'security finding']);
+  assert.ok(tr.events.some((e) => e.kind === 'rerouted' && e.detail.from_receiver === 'cso'));
+  assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'route:off:cso:%'`))[0].n, 1);
+  const box = await db.tx(web, admin.ctx, (t) => work.personInbox(t));
+  const it = box.items.find((i) => i.ref === sub);
+  assert.deepStrictEqual([it.from, it.decision, it.may], ['exploit_researcher', 'security finding', ['egress', 'healer']]);
+  assert.ok(it.age_minutes >= 0 && it.age_minutes < 5);
+  // One notice a day while anything waits there.
+  await tick();
+  await tick();
+  assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'route:person:%'`))[0].n, 1);
+  await reviewers({ er: 'off' });
+});
+
+test('LP36 (3j): the person\'s inbox: an administrator lists and decides, only the allowed decisions; anyone else is refused', async () => {
+  await reviewers({ er: 'on', cso: 'off' });
+  const sub = await submission('Decide me https://bit.ly/person1');
+  await claimReviewer('exploit_researcher');
+  await recordReviewer('exploit_researcher', sub, 'concern');
+  // Not an administrator: refused in the database, whatever the page does.
+  await assert.rejects(asMember(worker, (t) => work.personInbox(t)), /only an administrator/i);
+  await assert.rejects(asMember(worker, (t) => work.personDecide(t, { kind: 'submission', ref: sub, to: 'egress' })), /only an administrator/i);
+  // Not an allowed decision.
+  await assert.rejects(db.tx(web, admin.ctx, (t) => work.personDecide(t, { kind: 'submission', ref: sub, to: 'cso' })), /to/);
+  await assert.rejects(db.tx(web, admin.ctx, (t) => work.personDecide(t, { kind: 'heal_refusal', ref: sub, to: 'healer' })), /healer only for a post/);
+  await assert.rejects(db.tx(web, admin.ctx, (t) => t`select app.route_human_decide('heal_appeal', ${sub}::uuid, 'egress')`), /heal\/decide/);
+  // Allowed: out.
+  const r = await db.tx(web, admin.ctx, (t) => work.personDecide(t, { kind: 'submission', ref: sub, to: 'egress' }));
+  assert.deepStrictEqual(r, { result: 'sent to egress' });
+  await tick();
+  assert.strictEqual((await trace('submission', sub)).out, true);
+  assert.ok(!(await db.tx(web, admin.ctx, (t) => work.personInbox(t))).items.some((i) => i.ref === sub), 'gone from the inbox');
+  assert.ok((await q(`select 1 from app.audit_log where action = 'admin.read' and detail ->> 'area' = 'person_inbox'`)).length >= 1, 'the read is logged');
+  await reviewers({ er: 'off' });
+});
+
+test('LP37 (3j): the API routes are an administrator\'s, on our own pages; the review page lists the inbox with its decisions', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'api', 'work.js'), 'utf8');
+  assert.match(src, /'person\/decide': \{ keys: \['kind', 'ref', 'to'\], fn: \(t, b\) => work\.personDecide\(t, b\), adminOnly: true \}/);
+  assert.match(src, /\(route === 'admin' \|\| route === 'person'\) && !who\.admin/);
+  assert.match(src, /route === 'console' \|\| route === 'person'\) && !agentkey/);
+  const html = fs.readFileSync(path.join(__dirname, '..', 'admin', 'review.html'), 'utf8');
+  assert.ok(html.includes('id="person"') && html.includes('id="person-list"') && html.includes('id="person-tpl"'));
+  const js = fs.readFileSync(path.join(__dirname, '..', 'admin', 'work.js'), 'utf8');
+  assert.ok(js.includes("'/api/work/person'") && js.includes("'/api/work/person/decide'"));
+  assert.ok(!/innerHTML/.test(js), 'every word drawn as text');
 });

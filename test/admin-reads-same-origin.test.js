@@ -34,7 +34,9 @@ const READS = [
   ['GET /api/feed?queue=1', (h, r, run) => feed.handle({ method: 'GET', url: '/api/feed?queue=1', headers: h, query: { queue: '1' } }, r, run)],
   ['GET /api/feed?controls=1', (h, r, run) => feed.handle({ method: 'GET', url: '/api/feed?controls=1', headers: h, query: { controls: '1' } }, r, run)],
   ['GET /api/work/admin', (h, r, run) => work.handle({ method: 'GET', url: '/api/work?route=admin', headers: h, query: { route: 'admin' } }, r, run)],
-  ['GET /api/work/console', (h, r, run) => work.handle({ method: 'GET', url: '/api/work?route=console&tab=summary', headers: h, query: { route: 'console' } }, r, run)]
+  ['GET /api/work/console', (h, r, run) => work.handle({ method: 'GET', url: '/api/work?route=console&tab=summary', headers: h, query: { route: 'console' } }, r, run)],
+  // 097 (H0 3j): the person's inbox writes its read to the audit log too.
+  ['GET /api/work/person', (h, r, run) => work.handle({ method: 'GET', url: '/api/work?route=person', headers: h, query: { route: 'person' } }, r, run)]
 ];
 async function ask(fn, extra) {
   const r = res();

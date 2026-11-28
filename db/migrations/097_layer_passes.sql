@@ -121,6 +121,8 @@ insert into app.route_routes (from_component, decision, to_component)
     ('edge', 'confirmed', 'wall'), ('wall', 'confirmed', 'healer'),
     ('wall', 'read link', 'third_look'), ('cso', 'investigate', 'third_look'),
     ('human', 'retract', 'healer'),
+    -- 3j: when the CSO's model is off or over its cap, a security finding goes to a person instead of waiting.
+    ('second_look', 'security', 'human'), ('third_look', 'finding', 'human'),
     ('wall', 'flag', 'second_look'), ('wall', 'hold', 'second_look'), ('wall', 'flag', 'human'), ('wall', 'hold', 'human'),
     ('healer', 'refused', 'egress'), ('healer', 'swept', 'egress'), ('healer', 'restored', 'egress'),
     ('healer', 'refusal-only appeal', 'human'),
@@ -130,7 +132,7 @@ insert into app.route_routes (from_component, decision, to_component)
     unnest(array['classifier', 'exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect']) r
   union all
   select r, d, t from unnest(array['classifier', 'exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect']) r,
-    (values ('no concern', 'egress'), ('hold', 'second_look'), ('hold', 'human'), ('security finding', 'cso')) v (d, t);
+    (values ('no concern', 'egress'), ('hold', 'second_look'), ('hold', 'human'), ('security finding', 'cso'), ('security finding', 'human')) v (d, t);
 
 -- Component names are text, checked against the registry by the route functions (the catalog checks keep foreign keys
 -- to uuids; the names are what the rights and the MACs are bound to).
@@ -335,11 +337,13 @@ begin
    where coalesce(r.component, 'outsider:' || left(r.caller, 50)) = who and r.created_at > now() - make_interval(mins => s.lateral_minutes);
   if n >= s.lateral_refusals and not exists (select 1 from app.route_alerts a where a.kind = 'lateral' and a.about = who
                                               and a.created_at > now() - make_interval(mins => s.lateral_minutes)) then
+    -- 3j: to the CSO while its model can decide; otherwise to a person.
     insert into app.route_alerts (addressed_to, kind, about, detail)
-      values ('cso', 'lateral', who, jsonb_build_object('refusals', n, 'minutes', s.lateral_minutes, 'last_reason', p_reason));
+      values (case when app.route_ready('cso') then 'cso' else 'human' end, 'lateral', who,
+              jsonb_build_object('refusals', n, 'minutes', s.lateral_minutes, 'last_reason', p_reason));
     perform app.route_log_add('lateral_alert', p_pass, left(p_kind, 40), p_ref, who, jsonb_build_object('refusals', n));
     perform app.notify(null, 'alert', 'Possible lateral movement: ' || left(who, 60),
-      n || ' route refusals for ' || who || ' in ' || s.lateral_minutes || ' minutes (last: ' || p_reason || '). Addressed to the CSO; nothing was blocked beyond the refused calls.',
+      n || ' route refusals for ' || who || ' in ' || s.lateral_minutes || ' minutes (last: ' || p_reason || '). Addressed to the CSO, or to the person''s inbox while the CSO is off; nothing was blocked beyond the refused calls.',
       '/admin/review', 'route', p_pass, 'route:lateral:' || who || ':' || to_char(now() at time zone 'UTC', 'YYYYMMDDHH24MI'));
   end if;
   return jsonb_build_object('ok', false, 'reason', p_reason);
@@ -351,7 +355,8 @@ create function app.route_ready(p_c text) returns boolean
 language plpgsql stable set search_path = pg_catalog as $$
 declare r record; s record; n integer; day timestamptz := date_trunc('day', now() at time zone 'UTC') at time zone 'UTC';
 begin
-  if p_c = any (array['classifier', 'exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect']) then
+  -- 3j: the CSO is ready only while its model role is on and under its caps, so nothing waits for a decision it can't make.
+  if p_c = any (array['classifier', 'exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect', 'cso']) then
     select * into r from app.oversight_roles x where x.role = p_c;
     select * into s from app.oversight_settings x where x.singleton;
     if r.id is null or r.mode <> 'on' or s.monthly_cap_cents = 0 then return false; end if;
@@ -520,7 +525,7 @@ begin
   elsif p_op = 'inbox' then
     return jsonb_build_object('ok', true, 'component', p_me,
       'passes', coalesce((select jsonb_agg(jsonb_build_object('pass', x.id, 'kind', x.item_kind, 'ref', x.item_ref, 'from', x.sender,
-                    'decision', x.decision, 'hash', x.content_hash, 'expires_at', x.expires_at) order by x.created_at, x.id)
+                    'decision', x.decision, 'hash', x.content_hash, 'expires_at', x.expires_at, 'at', x.created_at) order by x.created_at, x.id)
                   from (select * from app.route_passes y where y.receiver = p_me and y.status = 'announced' and y.expires_at > now()
                           and (k is null or y.item_kind = k) order by y.created_at, y.id limit lim) x), '[]'::jsonb),
       'returned', coalesce((select jsonb_agg(jsonb_build_object('pass', x.id, 'kind', x.item_kind, 'ref', x.item_ref, 'to', x.receiver,
@@ -792,6 +797,13 @@ begin
     delete from app.route_parked r where r.id = pk.id;
     n_park := n_park + 1;
   end loop;
+  -- 3j: one notice a day while the person's inbox has anything in it.
+  if exists (select 1 from app.route_passes r where r.receiver = 'human' and r.status = 'announced' and r.expires_at > now())
+     or exists (select 1 from app.route_alerts a where a.addressed_to = 'human' and a.created_at > now() - interval '1 day') then
+    perform app.notify(null, 'alert', 'Items wait in the person''s inbox',
+      'Routed items wait for a person''s decision on /admin/review (the person''s inbox). One notice a day while any wait.',
+      '/admin/review#person', 'route', null, 'route:person:' || to_char(now() at time zone 'UTC', 'YYYYMMDD'));
+  end if;
   -- 3h (review 4): the route log's size, against its trigger level (1,000,000 entries), once a day.
   if (select c.reltuples from pg_class c where c.oid = 'app.route_log'::regclass) > 1000000 then
     perform app.notify(null, 'alert', 'The route log passed 1,000,000 entries',
@@ -1035,6 +1047,12 @@ declare t jsonb;
 begin
   if app.actor_kind() <> 'admin' then raise exception 'only an administrator decides for the person' using errcode = '42501'; end if;
   if p_to is null or p_to <> all (array['egress', 'healer']) then raise exception 'bad destination' using errcode = '22023'; end if;
+  -- 3j: an appeal is decided by 096's own appeal decision (heal/decide), which takes it out; the healer takes only a post,
+  -- a submission or a task (it makes the person's confirmation an incident).
+  if p_kind = 'heal_appeal' then raise exception 'decide an appeal with heal/decide' using errcode = '22023'; end if;
+  if p_to = 'healer' and p_kind <> all (array['post', 'submission', 'task']) then
+    raise exception 'only a post, a submission or a task goes to the healer' using errcode = '22023';
+  end if;
   t := app.rt_human('take', jsonb_build_object('kind', p_kind, 'ref', p_ref));
   if jsonb_array_length(coalesce(t -> 'taken', '[]'::jsonb)) = 0
      and not coalesce((app.rt_human('held', jsonb_build_object('kind', p_kind, 'ref', p_ref)) ->> 'held')::boolean, false) then
@@ -1912,3 +1930,21 @@ as $$
 $$;
 reset role;
 revoke create on schema app from dog_jevs;
+
+-- ================= 3j: the CSO only when it can decide; the person's inbox =================
+-- Any CSO item waiting with no model to decide it goes to a person (none exist on a fresh build; kept for safety).
+set local role dog_work;
+do $cso_move$
+declare c record;
+begin
+  if exists (select 1 from app.oversight_roles r where r.role = 'cso' and r.mode = 'on') then return; end if;
+  for c in select * from app.cso_items x where x.status = 'waiting' loop
+    update app.cso_items x set status = 'decided', verdict = 'exception', reason = 'Moved to the person''s inbox: the CSO''s model is off (3j).', decided_at = now()
+     where x.id = c.id;
+    if c.kind <> 'route_alert' then
+      perform app.rt_cso('send', jsonb_build_object('kind', c.kind, 'ref', c.ref, 'to', 'human', 'decision', 'exception'));
+    end if;
+  end loop;
+end
+$cso_move$;
+reset role;

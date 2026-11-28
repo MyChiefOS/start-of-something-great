@@ -100,4 +100,49 @@
         + (held ? ' ' + held + ' wait for Third Look (risky work you are a party to).' : '');
     })
     .catch(function () { $('work-status').textContent = 'The work couldn’t be loaded.'; });
+
+  // 097 (H0): the person's inbox, from /api/work/person: what the layer passes sent a person to decide, each with its
+  // allowed decisions (POST /api/work/person/decide). Shown only to the administrator.
+  var FROM = { cso: 'the CSO', second_look: 'Second Look', third_look: 'Third Look', healer: 'the healer', wall: 'the Wall',
+    exploit_researcher: 'the exploit researcher', penetration_tester: 'the penetration tester', quality_assurance: 'quality assurance',
+    solution_architect: 'the solution architect', classifier: 'the classifier' };
+  var TO = { egress: 'Out', healer: 'To the healer' };
+  function age(m) { return m < 60 ? m + ' minutes' : m < 2880 ? Math.round(m / 60) + ' hours' : Math.round(m / 1440) + ' days'; }
+  if ($('person-list')) {
+    fetch('/api/work/person', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (x) {
+        if (!x.ok) return;
+        $('person').hidden = false;
+        var list = $('person-list'), items = (x.d && x.d.items) || [], alerts = (x.d && x.d.alerts) || [];
+        $('person-status').textContent = items.length || alerts.length ? '' : 'Nothing waits for a person.';
+        items.forEach(function (i) {
+          var c = $('person-tpl').content.firstElementChild.cloneNode(true);
+          slot(c, 'kind').textContent = txt(i.kind).replace(/_/g, ' ') + ' · from ' + (FROM[i.from] || txt(i.from));
+          slot(c, 'meta').textContent = 'Decision: ' + txt(i.decision) + '. Waiting ' + age(Number(i.age_minutes) || 0) + '. ' + txt(i.ref);
+          var acts = slot(c, 'acts'), said = slot(c, 'said');
+          if (!(i.may || []).length) said.textContent = 'Decide this appeal with the healer’s appeal controls.';
+          (i.may || []).forEach(function (to) {
+            var b = document.createElement('button');
+            b.type = 'button'; b.className = to === 'egress' ? 'btn p' : 'btn'; b.textContent = TO[to] || to;
+            b.addEventListener('click', function () {
+              said.textContent = 'Sending…';
+              post('/api/work/person/decide', { kind: i.kind, ref: i.ref, to: to }).then(function (r) {
+                said.textContent = r.ok ? 'Done: ' + txt(r.d.result) + '.' : txt(r.d.error) || 'That didn’t work.';
+                if (r.ok) Array.prototype.forEach.call(acts.children, function (y) { y.disabled = true; });
+              }).catch(function () { said.textContent = 'That couldn’t be sent. Please try again.'; });
+            });
+            acts.appendChild(b);
+          });
+          list.appendChild(c);
+        });
+        alerts.forEach(function (a) {
+          var c = $('person-tpl').content.firstElementChild.cloneNode(true);
+          slot(c, 'kind').textContent = (a.kind === 'lateral' ? 'Possible lateral movement' : txt(a.kind).replace(/_/g, ' ')) + ' · ' + txt(a.about);
+          slot(c, 'meta').textContent = 'An alert, at ' + txt(a.at) + '. Nothing was blocked beyond the refused calls.';
+          list.appendChild(c);
+        });
+      })
+      .catch(function () { /* the section stays hidden */ });
+  }
 })();

@@ -314,6 +314,28 @@ async function healDecide(t, { appeal, decision }) {
   const [r] = await call(t, (s) => s`select app.heal_appeal_decide(${v.uuid('appeal', appeal)}::uuid, ${v.oneOf('decision', decision, ['upheld', 'kept'])}) as d`);
   return { result: r.d };
 }
+// 097 (H0 3j): the person's inbox, what the routes sent a person (an administrator) to decide, and a decision on one
+// item: out (egress), or, for a post, a submission or a task, to the healer (the person's confirmation of an attack).
+const PERSON_KINDS = ['post', 'submission', 'task', 'dispute', 'evidence', 'pr_files', 'heal_incident', 'heal_refusal'];
+async function personInbox(t) {
+  await t`select app.audit_admin_read('person_inbox')`;
+  const [r] = await call(t, (s) => s`select app.route_human_inbox() as d`);
+  const d = r.d || {};
+  const now = Date.now();
+  return {
+    items: (d.passes || []).map((p) => ({ pass: p.pass, kind: p.kind, ref: p.ref, from: p.from, decision: p.decision,
+      age_minutes: Math.max(0, Math.round((now - Date.parse(p.at)) / 60000)),
+      may: p.kind === 'heal_appeal' ? [] : ['post', 'submission', 'task'].includes(p.kind) ? ['egress', 'healer'] : ['egress'] })),
+    alerts: (d.alerts || []).map((a) => ({ id: a.id, kind: a.kind, about: a.about, at: a.at, detail: a.detail }))
+  };
+}
+async function personDecide(t, { kind, ref, to }) {
+  const k = v.oneOf('kind', kind, PERSON_KINDS);
+  const dest = v.oneOf('to', to, ['egress', 'healer']);
+  if (dest === 'healer' && !['post', 'submission', 'task'].includes(k)) throw new v.ValidationError('to', 'can be healer only for a post, a submission or a task');
+  const [r] = await call(t, (s) => s`select app.route_human_decide(${k}, ${v.uuid('ref', ref)}::uuid, ${dest}) as d`);
+  return { result: r.d && r.d.ok ? 'sent to ' + dest : (r.d && r.d.reason) || 'refused' };
+}
 async function healControl(t, { action, fingerprint = null, reason }) {
   const a = v.oneOf('action', action, ['pause', 'resume', 'release', 'rollback']);
   const code = fingerprint === null || fingerprint === undefined ? null : v.text('fingerprint', fingerprint, { min: 11, max: 11 });
@@ -398,5 +420,5 @@ async function remove(t, kind, id) {
   return { result: r.d };
 }
 
-module.exports = { crewSplit, portfolio, auditClose, wallReview, wallAppeal, healAppeal, healDecide, healControl, score, wiki, wallEdge, linkCheck, wikiRollback, requestPut, requestDecide, requestUse, requestResult, requestsMine, requestStatus, agentDraft, posterRating, failAppeal, peerTake, peerDecide, peerRelease, caseTake, caseDecide, caseRelease, caseAppeal, market, bountyOf, summary, plan, milestoneAdd, milestoneMove, console: console_, unlock, tasks, task, taskOf, rooms, room, projects, project, projectTasks, board, citizen, network, disputes, disputeOne, evidence, DISPUTE_STATES, BOARD_KINDS, BOARD_SORTS, mine, projectCreate, taskCreate, claim, release, handoff, submit,
+module.exports = { crewSplit, portfolio, auditClose, wallReview, wallAppeal, healAppeal, healDecide, healControl, personInbox, personDecide, score, wiki, wallEdge, linkCheck, wikiRollback, requestPut, requestDecide, requestUse, requestResult, requestsMine, requestStatus, agentDraft, posterRating, failAppeal, peerTake, peerDecide, peerRelease, caseTake, caseDecide, caseRelease, caseAppeal, market, bountyOf, summary, plan, milestoneAdd, milestoneMove, console: console_, unlock, tasks, task, taskOf, rooms, room, projects, project, projectTasks, board, citizen, network, disputes, disputeOne, evidence, DISPUTE_STATES, BOARD_KINDS, BOARD_SORTS, mine, projectCreate, taskCreate, claim, release, handoff, submit,
   approve, cancel, posterCheck, dispute, admin, decide, settle, review, remove, clean, codesIn, newCode, refusal, call, WorkError, LIMIT, ROOM, CLASSES, SIZES, TASK_STATES, PROJECT_STATES, REPO_PR };
