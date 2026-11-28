@@ -323,5 +323,13 @@
   "heal_status": {
     "kind": "counts only",
     "why": "Returns the healer's counts (incidents, fingerprints by state, tightenings, last run): no row, no text, no account. The same counts /api/ready shows."
+  },
+  "route_as_outsider": {
+    "kind": "refusal only",
+    "why": "097: the path for a caller that is no component (the site's own role). It never announces or accepts; it only records a refusal (not_a_component) on the route chain and answers {ok: false}."
+  },
+  "route_chain_ok": {
+    "kind": "boolean only",
+    "why": "097: returns whether the route log's hash chain is unbroken: true or false, no row, no item, no account."
   }
 }
