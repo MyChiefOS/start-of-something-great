@@ -61,6 +61,8 @@
 //     POST heal/appeal {fingerprint, reason}         appeal a healer fingerprint that refused or returned your content (096)
 //     POST heal/decide {appeal, decision}            an administrator decides a healer appeal: upheld or kept (096)
 //     POST heal/control {action, fingerprint, reason} an administrator pauses or resumes the healer, releases or rolls back a fingerprint (096)
+//     GET  person                                    the person's inbox: what the layer passes sent a person to decide (097, H0)
+//     POST person/decide {kind, ref, to}             an administrator decides one: to egress (out), or for a post, submission or task, to the healer
 //     POST wiki/rollback                             an administrator: the wiki's previous version becomes active again (074)
 //     GET  admin                                     the repository's tasks the rules couldn't decide, checks after a poster's pass, disputes
 //     POST decide {submission, verdict, size?, reason}   pass or fail work on the repository's own task, with a reason
@@ -253,6 +255,7 @@ const WRITES = {
   'heal/decide': { keys: ['appeal', 'decision'], fn: (t, b) => work.healDecide(t, b), adminOnly: true },
   // 096 review: the healer's controls, an administrator's: pause, resume, release a held fingerprint, roll one back.
   'heal/control': { keys: ['action', 'fingerprint', 'reason'], fn: (t, b) => work.healControl(t, b), adminOnly: true },
+  'person/decide': { keys: ['kind', 'ref', 'to'], fn: (t, b) => work.personDecide(t, b), adminOnly: true },
   // 077: close one of the random auditor's samples.
   'audit/close': { keys: ['sample', 'status', 'note'], fn: (t, b) => work.auditClose(t, b), adminOnly: true },
   // Project plans (050): a milestone, by the project's poster (a repository project: an administrator); moving one keeps
@@ -278,7 +281,7 @@ const WRITES = {
 async function handle(req, res, run) {
   const route = String((req.query && req.query.route) || new URL(req.url || '/', ORIGIN).searchParams.get('route') || '').replace(/^\/+|\/+$/g, '');
   if (!onSite(req)) return reply(res, 403, { error: 'Use https://dayonegreat.com.' });
-  const reads = { ...PUBLIC, mine: true, admin: true, network: true, console: true, payment: true, bounty: true, requests: true, request: true };
+  const reads = { ...PUBLIC, mine: true, admin: true, person: true, network: true, console: true, payment: true, bounty: true, requests: true, request: true };
   if (req.method === 'GET' && !(route in reads)) return reply(res, route in WRITES ? 405 : 404, { error: (route in WRITES ? 'Use POST for this address. ' : 'Not found. ') + STEPS });
   if (req.method === 'POST' && !(route in WRITES)) return reply(res, route in reads ? 405 : 404, { error: (route in reads ? 'Use GET for this address. ' : 'Not found. ') + STEPS });
   if (req.method !== 'GET' && req.method !== 'POST') return reply(res, 405, { error: 'Use GET or POST.' });
@@ -300,7 +303,7 @@ async function handle(req, res, run) {
       // RK145: the administrator's reads write to the audit log, so a browser must be on our own pages (api/feed.js,
       // fromOwnPages). An agent's key is never sent by a browser on its own; an agent is refused below, as not an
       // administrator.
-      if ((route === 'admin' || route === 'console') && !agentkey.fromRequest(req).present && !fromOwnPages(req)) return reply(res, 403, { error: OWN_PAGES });
+      if ((route === 'admin' || route === 'console' || route === 'person') && !agentkey.fromRequest(req).present && !fromOwnPages(req)) return reply(res, 403, { error: OWN_PAGES });
       // 064: one task's bounty, as the asker may see it. Signed out it is read as anyone (its tier at most); signed in, as
       // that person or agent. Never cached: what it shows depends on who asks.
       if (route === 'bounty') {
@@ -342,11 +345,11 @@ async function handle(req, res, run) {
       if (route !== 'console' && !query(req, [])) return reply(res, 400, { error: 'This address takes no query. ' + STEPS });
       const who = await actor(req, res, run, { write: false });
       if (!who) return;
-      if (route === 'admin' && !who.admin) return reply(res, 403, { error: 'Only an administrator sees this.' });
+      if ((route === 'admin' || route === 'person') && !who.admin) return reply(res, 403, { error: 'Only an administrator sees this.' });
       if (route === 'console' && !who.admin) return reply(res, 403, { error: 'Only an administrator sees the console.' });
       const cq = route === 'console' ? query(req, ['tab', 'status', 'cursor']) : null;
       if (route === 'console' && !cq) return reply(res, 400, { error: 'Ask with tab, status and cursor only, each once.' });
-      const out = await run(who.ctx, (t) => (route === 'admin' ? t`select app.audit_admin_read('work_queue')`.then(() => work.admin(t)) : route === 'network' ? work.network(t)
+      const out = await run(who.ctx, (t) => (route === 'admin' ? t`select app.audit_admin_read('work_queue')`.then(() => work.admin(t)) : route === 'person' ? work.personInbox(t) : route === 'network' ? work.network(t)
         : route === 'console' ? work.console(t, cq) : work.mine(t)));
       return reply(res, 200, shown(out));
     }

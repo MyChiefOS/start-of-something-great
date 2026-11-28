@@ -383,6 +383,10 @@
     {
       "version": "096_self_heal",
       "sha256": "fc796ef3bf767ff463413790b76028ddc9d876cb02ea194925296f9f87a2bf73"
+    },
+    {
+      "version": "097_layer_passes",
+      "sha256": "4ffedb04420cd5bc252c962912e283c716ab3e546d9e7a6b6c88d9af3f788400"
     }
   ]
 }

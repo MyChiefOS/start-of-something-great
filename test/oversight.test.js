@@ -132,7 +132,7 @@ test('OV3: the random auditor samples by hash; the report is facts only, once a 
   assert.strictEqual(reports[0].facts.wall_chain_ok, true);
   assert.strictEqual(reports[0].facts.submissions_last_day.passed, 40);
   const o = (await run({ ...ctxOf(admin), actor: 'admin' }, (t) => t`select app.oversight_admin() as o`))[0].o;
-  assert.ok(o.reports.length === 1 && o.roles.length === 7);
+  assert.ok(o.reports.length === 1 && o.roles.length === 8); // 097 added the CSO's role
   await assert.rejects(run(ctxOf(poster), (t) => t`select app.oversight_admin()`), /only an administrator/);
   if (o.samples.length) {
     assert.strictEqual((await run({ ...ctxOf(admin), actor: 'admin' }, (t) => t`select app.audit_sample_close(${o.samples[0].id}::uuid, 'looked', null) as r`))[0].r, 'looked');
