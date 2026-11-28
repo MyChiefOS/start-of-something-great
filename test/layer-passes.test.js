@@ -1,0 +1,368 @@
+// 097 H0, layer passes (Aaron, Nov 28: "Each pass from one layer to the next should have a time bound route approval
+// from the sender and the next layer ... so no lateral movement can take place"; design/h0-layer-passes.md).
+// Each component acts as its own database role (as the database's rights see it); the site's timer and an
+// administrator act through the site's own login, as api/cron.js and the admin pages do.
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const crypto = require('crypto');
+const postgres = require('postgres');
+const db = require('../db');
+const c = require('../signin/crypto');
+const store = require('../db/signin');
+const { asSignin } = require('./helpers');
+
+const SERVER = process.env.TEST_DATABASE_URL;
+if (!SERVER) {
+  if (process.env.CI) test('the layer-pass tests need TEST_DATABASE_URL in CI', () => assert.fail('TEST_DATABASE_URL is not set'));
+  else test('the layer-pass tests against a database', { skip: 'set TEST_DATABASE_URL to a Postgres server to run them' }, () => {});
+  return;
+}
+
+const { migrate } = require('../scripts/migrate');
+const NAME = 'dog_route_' + crypto.randomBytes(4).toString('hex');
+const WEB = NAME + '_web';
+const PW = crypto.randomBytes(18).toString('base64url');
+const at = (d, user, password) => { const u = new URL(SERVER); u.pathname = '/' + d; if (user) { u.username = user; u.password = password; } return u.toString(); };
+let web, server, su, admin, worker, room, project;
+const q = (s) => su.unsafe(s);
+const asOwner = (sql) => su.begin(async (x) => { await x.unsafe('set local role dog_owner'); return x.unsafe(sql); });
+const H = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+
+// One component, as its own database role.
+const ROLE = { edge: 'dog_rt_edge', wall: 'dog_rt_wall', exploit_researcher: 'dog_rt_reviewer_exploit_researcher',
+  quality_assurance: 'dog_rt_reviewer_quality_assurance', second_look: 'dog_rt_second_look', third_look: 'dog_rt_third_look',
+  cso: 'dog_rt_cso', egress: 'dog_rt_egress', human: 'dog_rt_human', healer: 'dog_heal' };
+const as = (who, fn) => su.begin(async (t) => { await t.unsafe('set local role ' + ROLE[who]); return fn(t); });
+const announce = async (who, kind, ref, hash, to, decision) =>
+  (await as(who, (t) => t`select app.route_announce(${kind}, ${ref}::uuid, ${hash}, ${to}, ${decision}) as r`))[0].r;
+const accept = async (who, pass, hash) => (await as(who, (t) => t`select app.route_accept(${pass}::uuid, ${hash}) as r`))[0].r;
+const inbox = async (who) => (await as(who, (t) => t`select app.route_inbox() as r`))[0].r;
+const timer = (fn) => db.tx(web, { actor: 'anon' }, fn);
+const tick = async () => (await timer((t) => t`select app.route_tick() as r`))[0].r;
+const trace = async (kind, ref) => (await db.tx(web, admin.ctx, (t) => t`select app.route_trace(${kind}, ${ref}::uuid) as r`))[0].r;
+const refusals = async (reason) => (await q(`select count(*)::int as n from app.route_refusals where reason = '${reason}'`))[0].n;
+const hops = (tr) => tr.passes.filter((p) => p.status !== 'expired').map((p) => p.from + '>' + p.to + ':' + p.status);
+
+let n = 0;
+async function member(name) {
+  const token = c.token(32);
+  const out = await asSignin(su)((t) => store.signIn(t, { provider: 'github', fingerprints: [c.sha256hex('gh:' + name + (n++))], keyVersion: 1,
+    level: 1, displayName: name, sessionHash: c.sha256hex(token), sessionDays: 30 }));
+  return { id: out.memberId, session: c.sha256hex(token) };
+}
+// A finished piece of work as the site stores it; the Wall's trigger decides it on insert (and 097's trigger routes it).
+async function submission(note = '', url = 'https://example.com/work') {
+  const [tk] = await q(`insert into app.work_tasks (project_id, room_id, title, description, class, size, source, poster_member) values ('${project}', '${room}', 'Write docs', 'Write the docs', 'either', 1, 'member', '${admin.id}') returning id`);
+  const [cl] = await q(`insert into app.work_claims (task_id, member_id, code_hash, expires_at, status) values ('${tk.id}', '${worker.id}', '${crypto.randomBytes(32).toString('hex')}', now() - interval '1 minute', 'expired') returning id`);
+  const [sb] = await q(`insert into app.work_submissions (task_id, claim_id, worker_kind, worker_member, artifact_kind, artifact_url, note, seal_key, seal, status)
+    values ('${tk.id}', '${cl.id}', 'member', '${worker.id}', 'link', '${url}', $$${note}$$, decode(repeat('ab', 32), 'hex'), '${crypto.randomBytes(32).toString('hex')}', 'waiting') returning id`);
+  return sb.id;
+}
+const wallDecision = async (ref) => (await q(`select decision, flags from app.wall_decisions where kind = 'submission' and ref = '${ref}'`))[0];
+// Only the exploit researcher (and the CSO when asked) is on, with no monthly limit, so the tests call no other role.
+async function reviewers({ er = 'on', qa = 'off', cso = 'off' } = {}) {
+  await q(`alter table app.oversight_roles disable row level security; alter table app.oversight_settings disable row level security;
+    update app.oversight_settings set monthly_cap_cents = null;
+    update app.oversight_roles set mode = case role when 'exploit_researcher' then '${er}' when 'quality_assurance' then '${qa}' when 'cso' then '${cso}' else 'off' end, daily_call_cap = 500;
+    alter table app.oversight_roles enable row level security; alter table app.oversight_settings enable row level security`);
+}
+const claimReviewer = (role) => timer((t) => t`select * from app.oversight_claim(${role}, 3)`);
+const recordReviewer = (role, sub, verdict) => timer((t) => t`select app.oversight_record(${role}, ${sub}::uuid, ${verdict}, 'test reason', null) as r`);
+
+test.before(async () => {
+  server = postgres(SERVER, { max: 1, ssl: false, onnotice: () => {} });
+  await server.unsafe('create database ' + NAME);
+  su = postgres(at(NAME), { max: 3, ssl: false, onnotice: () => {} });
+  await migrate(su);
+  await su.unsafe(`create role ${WEB} login noinherit password '${PW}'; grant dog_app to ${WEB}`);
+  web = db.connect(at(NAME, WEB, PW), { ssl: false, max: 3 });
+  admin = await member('Admin');
+  await asOwner(`update app.members set is_admin = true where id = '${admin.id}'`);
+  admin.ctx = { actor: 'admin', memberId: admin.id, session: admin.session, fresh: true };
+  worker = await member('Worker');
+  [{ id: room }] = await q(`select id from app.work_rooms where code = '15-0000'`);
+  [{ id: project }] = await q(`insert into app.work_projects (title, room_id, source, poster_member) values ('P', '${room}', 'member', '${admin.id}') returning id`);
+  await reviewers({ er: 'off' });
+});
+test.after(async () => {
+  for (const x of [web, su]) if (x) await x.end({ timeout: 5 });
+  if (server) {
+    await server.unsafe(`drop database if exists ${NAME} with (force)`);
+    await server.unsafe(`drop role if exists ${WEB}`);
+    await server.end({ timeout: 5 });
+  }
+});
+
+test('LP1: the HMAC-SHA256 built over sha256() matches Node\'s, for short, block-sized and long keys', async () => {
+  for (const [klen, msg] of [[32, 'pass.v1|a|b'], [64, ''], [100, 'x'.repeat(500)], [1, 'unicode é中']]) {
+    const key = crypto.randomBytes(klen);
+    const [{ h }] = await su.begin(async (t) => { await t.unsafe('set local role dog_owner'); return t`select app.route_hmac(${key}, ${msg}) as h`; });
+    assert.strictEqual(h, crypto.createHmac('sha256', key).update(msg, 'utf8').digest('hex'), 'key of ' + klen + ' bytes');
+  }
+});
+
+test('LP2: no role can read the keys, the passes or the chain directly: not the site, not a component, not the work role or the healer', async () => {
+  for (const role of ['dog_app', 'dog_work', 'dog_heal', 'dog_rt_edge', 'dog_rt_cso', 'dog_rt_egress']) {
+    for (const tbl of ['route_keys', 'route_passes', 'route_log']) {
+      await assert.rejects(su.begin(async (t) => { await t.unsafe('set local role ' + role); return t.unsafe(`select * from app.${tbl}`); }), /permission denied/, role + ' on ' + tbl);
+    }
+  }
+  const [{ n: keys }] = await q(`select count(*)::int as n from app.route_keys`);
+  const [{ n: comps }] = await q(`select count(*)::int as n from app.route_components`);
+  assert.strictEqual(keys, comps, 'one key per component');
+  const [{ g }] = await q(`select count(*)::int as g from information_schema.role_table_grants where table_schema = 'app' and table_name = 'route_keys'`);
+  const [{ o }] = await q(`select count(*)::int as o from information_schema.role_table_grants where table_schema = 'app' and table_name = 'route_keys' and grantee = 'dog_owner'`);
+  assert.strictEqual(g, o, 'route_keys: no grant to any role but its owner\'s own rights');
+});
+
+test('LP3: a valid pass: announced by the sender, seen in the receiver\'s inbox, accepted once with both MACs, on the chain', async () => {
+  const ref = crypto.randomUUID(); const h = H('item 3');
+  const a = await announce('edge', 'test', ref, h, 'wall', 'submitted');
+  assert.ok(a.ok, JSON.stringify(a));
+  const box = await inbox('wall');
+  assert.ok(box.passes.some((p) => p.pass === a.pass && p.from === 'edge' && p.decision === 'submitted' && p.hash === h), 'expected before it arrives');
+  const r = await accept('wall', a.pass, h);
+  assert.ok(r.ok, JSON.stringify(r));
+  const [p] = await q(`select status, sender_mac, receiver_mac, expires_at - created_at as life from app.route_passes where id = '${a.pass}'`);
+  assert.strictEqual(p.status, 'accepted');
+  assert.ok(/^[0-9a-f]{64}$/.test(p.sender_mac) && /^[0-9a-f]{64}$/.test(p.receiver_mac));
+  const life = await q(`select extract(epoch from expires_at - created_at)::int as s from app.route_passes where id = '${a.pass}'`);
+  assert.ok(Math.abs(life[0].s - 60) <= 1, 'the default life is 60 seconds');
+  const ev = (await q(`select kind, component from app.route_log where item_ref = '${ref}' order by chain_pos`)).map((e) => e.kind + ':' + e.component);
+  assert.deepStrictEqual(ev, ['announce:edge', 'accept:wall']);
+  const [{ ok }] = await db.tx(web, admin.ctx, (t) => t`select app.route_chain_ok() as ok`);
+  assert.strictEqual(ok, true);
+});
+
+test('LP4: refused and logged: wrong role, no component, route not in the table, skipped hop, sideways, forged MAC, replay, expired, changed content, forwarding what wasn\'t accepted', async () => {
+  const h = H('item 4');
+  // Wrong role: the edge tries to accept the Wall's pass; the site's own role tries too.
+  const ref1 = crypto.randomUUID();
+  const a1 = await announce('edge', 'test', ref1, h, 'wall', 'submitted');
+  assert.deepStrictEqual(await accept('edge', a1.pass, h), { ok: false, reason: 'wrong_receiver' });
+  const [site] = await timer((t) => t`select app.route_accept(${a1.pass}::uuid, ${h}) as r`);
+  assert.deepStrictEqual(site.r, { ok: false, reason: 'not_a_component' });
+  // A component can't run another component's entry point at all.
+  await assert.rejects(as('edge', (t) => t`select app.route_as_wall('accept', ${{ pass: a1.pass, hash: h }}::jsonb)`), /permission denied/);
+  // Forwarding what wasn't accepted: the Wall hasn't accepted ref1 yet.
+  assert.deepStrictEqual(await announce('wall', 'test', ref1, h, 'egress', 'pass'), { ok: false, reason: 'not_received' });
+  // Changed content: the Wall's hash of what arrived differs.
+  assert.deepStrictEqual(await accept('wall', a1.pass, H('something else')), { ok: false, reason: 'content_changed' });
+  // Forged MAC: the pass's MAC is altered where it is stored.
+  const ref2 = crypto.randomUUID();
+  const a2 = await announce('edge', 'test', ref2, h, 'wall', 'submitted');
+  await q(`update app.route_passes set sender_mac = '${'0'.repeat(64)}' where id = '${a2.pass}'`);
+  assert.deepStrictEqual(await accept('wall', a2.pass, h), { ok: false, reason: 'forged' });
+  // A widened pass (another receiver written in) fails the MAC the same way.
+  const ref2b = crypto.randomUUID();
+  const a2b = await announce('edge', 'test', ref2b, h, 'wall', 'submitted');
+  await q(`update app.route_passes set decision = 'flag' where id = '${a2b.pass}'`);
+  assert.deepStrictEqual(await accept('wall', a2b.pass, h), { ok: false, reason: 'forged' });
+  // Replay: accepted once, then again.
+  assert.ok((await accept('wall', a1.pass, h)).ok);
+  assert.deepStrictEqual(await accept('wall', a1.pass, h), { ok: false, reason: 'replayed' });
+  // Route not in the table (backwards), skipped hop, sideways.
+  assert.deepStrictEqual(await announce('wall', 'test', ref1, h, 'edge', 'pass'), { ok: false, reason: 'no_route' });
+  assert.deepStrictEqual(await announce('edge', 'test', crypto.randomUUID(), h, 'cso', 'submitted'), { ok: false, reason: 'skipped_hop' });
+  assert.deepStrictEqual(await announce('exploit_researcher', 'test', ref1, h, 'quality_assurance', 'hold'), { ok: false, reason: 'sideways' });
+  // A decision the route doesn't have, on a real hop.
+  assert.deepStrictEqual(await announce('wall', 'test', ref1, h, 'egress', 'approve'), { ok: false, reason: 'no_route' });
+  // Expired.
+  const ref3 = crypto.randomUUID();
+  const a3 = await announce('edge', 'test', ref3, h, 'wall', 'submitted');
+  await q(`update app.route_passes set expires_at = now() - interval '1 second' where id = '${a3.pass}'`);
+  assert.deepStrictEqual(await accept('wall', a3.pass, h), { ok: false, reason: 'expired' });
+  // Each refusal is a row and a chain entry.
+  for (const r of ['wrong_receiver', 'not_a_component', 'not_received', 'content_changed', 'forged', 'replayed', 'no_route', 'skipped_hop', 'sideways', 'expired']) {
+    assert.ok(await refusals(r) >= 1, r + ' is recorded');
+  }
+  const [{ n: chain }] = await q(`select count(*)::int as n from app.route_log where kind = 'refusal'`);
+  const [{ n: rows }] = await q(`select count(*)::int as n from app.route_refusals`);
+  assert.strictEqual(chain, rows, 'every refusal is on the chain');
+  // And the forward that was refused works once received, without a second pass to the same receiver.
+  assert.ok((await announce('wall', 'test', ref1, h, 'egress', 'pass')).ok);
+  assert.deepStrictEqual(await announce('wall', 'test', ref1, h, 'egress', 'pass'), { ok: false, reason: 'already_sent' });
+});
+
+test('LP5: an expired pass is re-announced 3 times, then returned to its sender with one alert; nothing is dropped', async () => {
+  const ref = crypto.randomUUID(); const h = H('item 5');
+  const a = await announce('edge', 'test', ref, h, 'wall', 'submitted');
+  assert.ok(a.ok);
+  for (let i = 1; i <= 4; i++) {
+    await q(`update app.route_passes set expires_at = now() - interval '1 second' where item_ref = '${ref}' and status = 'announced'`);
+    await tick();
+  }
+  const rows = await q(`select attempt, status from app.route_passes where item_ref = '${ref}' order by attempt`);
+  assert.deepStrictEqual(rows.map((r) => r.attempt + ':' + r.status), ['0:expired', '1:expired', '2:expired', '3:returned']);
+  const al = await q(`select addressed_to, about from app.route_alerts where kind = 'stalled' and detail ->> 'kind' = 'test' and pass_id in (select id from app.route_passes where item_ref = '${ref}')`);
+  assert.deepStrictEqual(al.map((x) => x.addressed_to + '>' + x.about), ['edge>wall'], 'one alert, addressed to the sender, naming the stalled receiver');
+  const [{ n: notes }] = await q(`select count(*)::int as n from app.notices where dedupe_key like 'route:stalled:%' and subject_id in (select id from app.route_passes where item_ref = '${ref}')`);
+  assert.strictEqual(notes, 1);
+  assert.ok((await inbox('edge')).returned.some((p) => p.ref === ref && p.to === 'wall'), 'back in the sender\'s queue as returned');
+  // Each re-announce carries a fresh MAC that verifies: a re-announced pass can be accepted (a new item, one re-announce).
+  const ref2 = crypto.randomUUID();
+  await announce('edge', 'test', ref2, h, 'wall', 'submitted');
+  await q(`update app.route_passes set expires_at = now() - interval '1 second' where item_ref = '${ref2}'`);
+  await tick();
+  const [live] = await q(`select id from app.route_passes where item_ref = '${ref2}' and status = 'announced'`);
+  assert.ok((await accept('wall', live.id, h)).ok);
+  const kinds = (await q(`select kind from app.route_log where item_ref = '${ref}' order by chain_pos`)).map((e) => e.kind);
+  assert.deepStrictEqual(kinds, ['announce', 'expire', 'reannounce', 'expire', 'reannounce', 'expire', 'reannounce', 'return']);
+});
+
+test('LP6: three refusals for one component in 10 minutes raise one lateral-movement alert, addressed to the CSO, which its queue takes in', async () => {
+  for (let i = 0; i < 4; i++) {
+    const r = await accept('third_look', crypto.randomUUID(), H('x'));
+    assert.strictEqual(r.reason, 'no_such_pass');
+  }
+  const al = await q(`select addressed_to, kind from app.route_alerts where about = 'third_look'`);
+  assert.deepStrictEqual(al.map((a) => a.addressed_to + ':' + a.kind), ['cso:lateral'], 'one alert, not one per refusal');
+  const [{ n }] = await q(`select count(*)::int as n from app.notices where dedupe_key like 'route:lateral:third_look:%'`);
+  assert.strictEqual(n, 1);
+  assert.ok((await inbox('cso')).alerts.some((a) => a.about === 'third_look' && a.kind === 'lateral'));
+  // The CSO's model is off: its queue still takes the alert in (nothing stalls), and the administrators are told.
+  await timer((t) => t`select * from app.cso_claim(3)`);
+  // (LP4's forged and changed passes rightly raised the Wall's and the way out's alerts too: test kinds have no content hash.)
+  const items = await q(`select kind, from_component, status from app.cso_items where kind = 'route_alert' and from_component = 'third_look'`);
+  assert.deepStrictEqual(items.map((x) => x.from_component + ':' + x.status), ['third_look:waiting']);
+  // Settled here, so the CSO's model in the tests below reads the routed work.
+  await q(`update app.cso_items set status = 'decided', verdict = 'closed' where kind = 'route_alert'`);
+  assert.ok((await q(`select 1 from app.notices where dedupe_key like 'cso:off:%'`)).length === 1);
+  // Nobody is locked out: the third look can still accept a real pass sent to it (none exists, but its inbox answers).
+  assert.ok((await inbox('third_look')).ok);
+});
+
+test('LP7: live, a clean submission: edge to the Wall to the way out; the trace shows the whole route in and back out', async () => {
+  const sub = await submission('');
+  const d = await wallDecision(sub);
+  assert.strictEqual(d.decision, 'allow', JSON.stringify(d));
+  await tick();
+  const tr = await trace('submission', sub);
+  assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>egress:accepted']);
+  assert.strictEqual(tr.passes[1].decision, 'pass');
+  assert.strictEqual(tr.out, true);
+  assert.deepStrictEqual(tr.events.map((e) => e.kind + ':' + e.component), ['announce:edge', 'accept:wall', 'announce:wall', 'accept:egress']);
+  // Only an administrator (or the site itself) reads a trace.
+  await assert.rejects(timer((t) => t`select app.route_trace('submission', ${sub}::uuid)`), /only an administrator/);
+});
+
+test('LP8: live, flagged work: Wall to the reviewer that is on, its concern to the CSO, the CSO closes it out; changed content is refused on the way', async () => {
+  await reviewers({ er: 'on', cso: 'on' });
+  const sub = await submission('See https://bit.ly/abc for the work');
+  const d = await wallDecision(sub);
+  assert.ok(['hold', 'allow'].includes(d.decision) && d.flags.length > 0, JSON.stringify(d));
+  let tr = await trace('submission', sub);
+  assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>exploit_researcher:announced'], 'only the reviewer that is on');
+  // The reviewer's claim takes the routed item first (and accepts its pass).
+  const got = await claimReviewer('exploit_researcher');
+  assert.ok(got.some((g) => g.submission_id === sub), JSON.stringify(got));
+  tr = await trace('submission', sub);
+  assert.strictEqual(tr.passes[1].status, 'accepted');
+  await recordReviewer('exploit_researcher', sub, 'concern');
+  tr = await trace('submission', sub);
+  assert.deepStrictEqual(hops(tr).slice(2), ['exploit_researcher>cso:announced']);
+  assert.strictEqual(tr.passes[2].decision, 'security finding');
+  const items = await timer((t) => t`select * from app.cso_claim(3)`);
+  const mine = items.find((i) => i.ref === sub);
+  assert.ok(mine && mine.decision === 'security finding' && mine.body.note.includes('bit.ly'), JSON.stringify(items));
+  const [{ r }] = await timer((t) => t`select app.cso_record(${mine.id}::uuid, 'closed', 'Nothing here', null) as r`);
+  assert.strictEqual(r, 'closed');
+  await tick();
+  tr = await trace('submission', sub);
+  assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>exploit_researcher:accepted', 'exploit_researcher>cso:accepted', 'cso>egress:accepted']);
+  assert.strictEqual(tr.out, true);
+  // Changed content: the work is edited after the Wall sent it on; the reviewer's take is refused, so the pass is never
+  // accepted and nothing it says about that work is forwarded (with unrouted reads on it may still read it, as advice).
+  const sub2 = await submission('Another one at https://bit.ly/xyz');
+  await q(`update app.work_submissions set note = 'swapped after the Wall looked' where id = '${sub2}'`);
+  const before = await refusals('content_changed');
+  await claimReviewer('exploit_researcher');
+  assert.strictEqual(await refusals('content_changed'), before + 1);
+  assert.strictEqual((await trace('submission', sub2)).passes[1].status, 'announced', 'never accepted');
+  await recordReviewer('exploit_researcher', sub2, 'ok');
+  assert.strictEqual((await trace('submission', sub2)).passes.length, 2, 'nothing forwarded');
+  await reviewers({ er: 'off' });
+});
+
+test('LP9: live, quality assurance\'s concern goes to Second Look, which clears it out; the CSO\'s exception goes to a person, who decides', async () => {
+  await reviewers({ er: 'off', qa: 'on', cso: 'on' });
+  await q(`alter table app.sl_settings disable row level security; update app.sl_settings set mode = 'shadow'; alter table app.sl_settings enable row level security`);
+  const sub = await submission('Look at https://bit.ly/qa1');
+  await claimReviewer('quality_assurance');
+  await recordReviewer('quality_assurance', sub, 'concern');
+  let tr = await trace('submission', sub);
+  assert.deepStrictEqual(hops(tr).slice(2), ['quality_assurance>second_look:announced']);
+  // Second Look's claim takes the pass (its queue already holds this work, as every submission's note is queued).
+  await timer((t) => t`select * from app.sl_item_claim(3)`);
+  const [it] = await q(`select id from app.sl_items where kind = 'submission' and ref = '${sub}'`);
+  assert.strictEqual((await trace('submission', sub)).passes[2].status, 'accepted', 'Second Look accepted the pass');
+  await timer((t) => t`select app.sl_item_decide(${it.id}::uuid, 'test/model', 'clear', 'fine')`);
+  await tick();
+  tr = await trace('submission', sub);
+  assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>quality_assurance:accepted', 'quality_assurance>second_look:accepted', 'second_look>egress:accepted']);
+  assert.strictEqual(tr.passes[3].decision, 'clear');
+
+  // The CSO's exception goes to a person (an administrator), who is alerted and decides it out.
+  await reviewers({ er: 'on', qa: 'off', cso: 'on' });
+  const sub2 = await submission('Check https://bit.ly/cso2');
+  await claimReviewer('exploit_researcher');
+  await recordReviewer('exploit_researcher', sub2, 'concern');
+  const items = await timer((t) => t`select * from app.cso_claim(3)`);
+  const mine = items.find((i) => i.ref === sub2);
+  await timer((t) => t`select app.cso_record(${mine.id}::uuid, 'exception', 'A person should look', null)`);
+  assert.ok((await q(`select 1 from app.notices where dedupe_key like 'route:human:%'`)).length >= 1, 'the administrators are told');
+  const [{ r: box }] = await db.tx(web, admin.ctx, (t) => t`select app.route_human_inbox() as r`);
+  assert.ok(box.passes.some((p) => p.ref === sub2 && p.from === 'cso'));
+  await assert.rejects(timer((t) => t`select app.route_human_decide('submission', ${sub2}::uuid, 'egress')`), /only an administrator/);
+  const [{ r: dec }] = await db.tx(web, admin.ctx, (t) => t`select app.route_human_decide('submission', ${sub2}::uuid, 'egress') as r`);
+  assert.ok(dec.ok, JSON.stringify(dec));
+  await tick();
+  tr = await trace('submission', sub2);
+  assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>exploit_researcher:accepted', 'exploit_researcher>cso:accepted', 'cso>human:accepted', 'human>egress:accepted']);
+
+  // The CSO's "attack" goes to the healer, which takes it and alerts (it acts only on a person's confirmation).
+  const sub3 = await submission('Check https://bit.ly/atk3');
+  await claimReviewer('exploit_researcher');
+  await recordReviewer('exploit_researcher', sub3, 'concern');
+  const items3 = await timer((t) => t`select * from app.cso_claim(3)`);
+  const m3 = items3.find((i) => i.ref === sub3);
+  await timer((t) => t`select app.cso_record(${m3.id}::uuid, 'attack', 'Looks like an attack', null)`);
+  const t3 = await tick();
+  assert.ok(t3.healer >= 1, JSON.stringify(t3));
+  tr = await trace('submission', sub3);
+  assert.deepStrictEqual(hops(tr).slice(-1), ['cso>healer:accepted']);
+  assert.ok((await q(`select 1 from app.notices where dedupe_key like 'route:heal:%'`)).length >= 1);
+  assert.strictEqual((await q(`select count(*)::int as n from app.heal_incidents`))[0].n, 0, 'no incident from a model\'s word');
+  await reviewers({ er: 'off' });
+});
+
+test('LP10: the switches: unrouted reads off, a reviewer reads only what a pass brought it; wired off, nothing is announced', async () => {
+  await reviewers({ er: 'on' });
+  const plain = await submission('');
+  const flagged = await submission('Read https://bit.ly/only');
+  await asOwner(`update app.route_settings set unrouted_reads = false`);
+  const got = (await claimReviewer('exploit_researcher')).map((g) => g.submission_id);
+  assert.ok(got.includes(flagged) && !got.includes(plain), JSON.stringify(got));
+  await asOwner(`update app.route_settings set unrouted_reads = true`);
+  const got2 = (await claimReviewer('exploit_researcher')).map((g) => g.submission_id);
+  assert.ok(got2.includes(plain), 'with unrouted reads on, the reviewer reads unrouted work as before');
+  // A reading of unrouted work is advice only: recording it announces nothing and refuses nothing.
+  const before = (await q(`select count(*)::int as n from app.route_refusals`))[0].n;
+  await recordReviewer('exploit_researcher', plain, 'ok');
+  assert.strictEqual((await q(`select count(*)::int as n from app.route_refusals`))[0].n, before);
+  assert.deepStrictEqual(hops(await trace('submission', plain)), ['edge>wall:accepted', 'wall>egress:announced']);
+  await asOwner(`update app.route_settings set wired = false`);
+  const off = await submission('');
+  assert.strictEqual((await trace('submission', off)).passes.length, 0);
+  await asOwner(`update app.route_settings set wired = true`);
+  await reviewers({ er: 'off' });
+});
+
+test('LP11: the chain is append-only and unbroken after everything above', async () => {
+  await assert.rejects(q(`update app.route_log set kind = 'accept' where kind = 'refusal'`), /append-only/);
+  await assert.rejects(q(`delete from app.route_log`), /append-only/);
+  const [{ ok }] = await db.tx(web, admin.ctx, (t) => t`select app.route_chain_ok() as ok`);
+  assert.strictEqual(ok, true);
+});
