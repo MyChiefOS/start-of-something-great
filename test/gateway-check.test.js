@@ -82,5 +82,5 @@ test('GC3 091: every reviewer is on a model the free tier serves (Qwen3 Coder, M
   const by = Object.fromEntries(rows.map((r) => [r.role, r.model]));
   assert.deepStrictEqual(by, { classifier: 'mistral/ministral-14b', exploit_researcher: 'mistral/ministral-14b', fable_crosscheck: 'openai/gpt-5-mini',
     fable_report: 'mistral/ministral-14b', penetration_tester: 'alibaba/qwen3-coder-30b-a3b', quality_assurance: 'mistral/ministral-14b',
-    solution_architect: 'alibaba/qwen3-coder-30b-a3b' });
+    solution_architect: 'alibaba/qwen3-coder-30b-a3b', cso: 'mistral/ministral-14b' }); // 097: the CSO, off
 });

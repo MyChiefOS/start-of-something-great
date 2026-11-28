@@ -333,7 +333,8 @@ test.before(async () => {
            values ('submission', gen_random_uuid(), '${'2'.repeat(64)}', 'edge', 'wall', 'submitted', now() + interval '1 minute', '${'3'.repeat(64)}')`);
   await q(`insert into app.route_refusals (component, caller, op, reason) values ('edge', 'dog_rt_edge', 'accept', 'no_such_pass')`);
   await q(`insert into app.route_alerts (addressed_to, kind, about) values ('cso', 'lateral', 'edge')`);
-  await q(`insert into app.route_log (kind, detail, prev_hash, hash) values ('announce', '{}', '${'0'.repeat(64)}', '${'4'.repeat(64)}')`);
+  await q(`insert into app.route_log (kind, detail, chain_pos, prev_hash, hash) values ('announce', '{}', 1000000, '${'5'.repeat(64)}', '${'4'.repeat(64)}')`);
+  await q(`insert into app.cso_items (kind, ref, from_component, decision) values ('submission', gen_random_uuid(), 'exploit_researcher', 'security finding')`);
   tables = (await q(`select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'app' and c.relkind in ('r', 'p') order by 1`)).map((r) => r.name);
 });
 test.after(async () => {

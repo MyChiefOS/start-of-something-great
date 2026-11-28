@@ -626,7 +626,14 @@ const DEFINERS = {
   'app.route_content_hash(text, uuid)': { owner: 'dog_owner', callers: Object.values(ROUTE_COMPONENTS).slice().sort().join() },
   'app.route_tick()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.route_trace(text, uuid)': { owner: 'dog_owner', callers: 'dog_app' },
-  'app.route_chain_ok()': { owner: 'dog_owner', callers: 'dog_app' }
+  'app.route_chain_ok()': { owner: 'dog_owner', callers: 'dog_app' },
+  // 097, the wiring: the Wall's decision log's trigger (edge to wall to the next hop); an administrator's person inbox
+  // and decision; the CSO's queue, claimed and recorded by the site's timer.
+  'app.route_on_wall()': { owner: 'dog_owner', callers: '' },
+  'app.route_human_inbox()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.route_human_decide(text, uuid, text)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.cso_claim(integer)': 'dog_work',
+  'app.cso_record(uuid, text, text, text)': 'dog_work'
 };
 // 097: per component, its entry point (only its own role may run it) and its own functions (owned by its role,
 // called by the owner's trigger and tick and by the work role's claim and record functions).
