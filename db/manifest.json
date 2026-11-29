@@ -391,6 +391,18 @@
     {
       "version": "098_cso_on",
       "sha256": "0ad607382d2c358cd9a9402d13489d568cfa4b5619e9eb78958e424ff3527f4f"
+    },
+    {
+      "version": "099_wall_on_posts",
+      "sha256": "d2449881da4aab469483aac1f7457265d228353c1b3267ba1b35a813b0e1c274"
+    },
+    {
+      "version": "100_resilience",
+      "sha256": "3f49bdcb96e7fa44fba21ac60605e21aaf52776ad120dfe2c6a6f97dabb34bc6"
+    },
+    {
+      "version": "101_reviewer_trust",
+      "sha256": "b95928594cab62b6aefb8d743e0eee2b7584c83895f13b5d8f7d6a47a50398bd"
     }
   ]
 }

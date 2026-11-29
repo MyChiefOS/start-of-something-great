@@ -155,8 +155,10 @@ function requestOf(req) {
   const mapped = ip.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i);
   if (mapped) ip = mapped[1];
   if (!/^(\d{1,3}(\.\d{1,3}){3}|[0-9a-fA-F:]{2,45})$/.test(ip)) ip = '';
+  // 100: the firewall let this request through unchecked (middleware.js sets this and removes a visitor's copy).
+  const unchecked = ['error', 'body_timeout', 'body_error'].includes(h['x-wall-unchecked']) ? h['x-wall-unchecked'] : '';
   return { ip, ua: cut(h['user-agent'], 512), referer: cut(origPath(h.referer || h.referrer), 512), method: cut(req.method, 10),
-    path: cut(String(req.url || '').split('?')[0], 300), host: cut(h.host, 100) };
+    path: cut(String(req.url || '').split('?')[0], 300), host: cut(h.host, 100), unchecked, noted: false };
 }
 const withRequest = (req, fn) => requests.run(requestOf(req), fn);
 // An API route's entry, run inside its request (its other exports, such as handle, are kept on it).
@@ -177,7 +179,8 @@ async function tx(sql, ctx, fn) {
     const r = requests.getStore() || {};
     await t`select set_config('app.req_ip', ${r.ip || ''}, true), set_config('app.req_ua', ${r.ua || ''}, true),
                    set_config('app.req_referer', ${r.referer || ''}, true), set_config('app.req_method', ${r.method || ''}, true),
-                   set_config('app.req_path', ${r.path || ''}, true), set_config('app.req_host', ${r.host || ''}, true)`;
+                   set_config('app.req_path', ${r.path || ''}, true), set_config('app.req_host', ${r.host || ''}, true),
+                   set_config('app.req_unchecked', ${r.unchecked || ''}, true)`;
     await t`select set_config('app.note', ${c.note}, true),
                    set_config('app.stamp', '', true),
                    set_config('search_path', 'pg_catalog', true),
@@ -185,6 +188,12 @@ async function tx(sql, ctx, fn) {
                    pg_advisory_unlock_all()`;
     await t`select app.act_as(${c.actor}, ${c.memberId || null}::uuid, ${c.agentId || null}::uuid, ${c.fresh === '1'},
                               ${c.session || null}, ${c.keyHash || null}, ${secret || null})`;
+    // 100: a fail-open is counted once a request (its reason only, never its body), in its own savepoint so it can't
+    // fail the request.
+    if (r.unchecked && !r.noted) {
+      r.noted = true;
+      try { await t.savepoint((sp) => sp`select app.wall_failopen_note(${r.unchecked})`); } catch { /* the count is best effort */ }
+    }
     return fn(t);
   });
 }

@@ -1,0 +1,35 @@
+# 100 (Resilience): the backup scheduler (scripts/backup-timer.js). Every 10 minutes: if the site is open and Vercel's
+# timer hasn't finished for 5 minutes, call /api/cron (the address Vercel Cron calls; no secret, by design) and alert on
+# the "backup-timer" issue. Nothing from any event is read, nothing is checked out but main, and the only write is that
+# issue. GitHub runs schedules when it can, not to the minute.
+name: Backup timer
+
+on:
+  schedule:
+    - cron: '3,13,23,33,43,53 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: backup-timer
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository_id == 1418125608 && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+      - name: Take over if Vercel's timer is stale
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/backup-timer.js

@@ -273,6 +273,49 @@ const DEFINERS = {
   // 093: which feeds the active wiki version holds, for the wiki job.
   'app.wiki_held_sources()': { owner: 'dog_work', callers: 'dog_app' },
   'app.work_reviewers_settle()': { owner: 'dog_work', callers: 'dog_app' },
+  // 100 (Resilience): a role's ranked models and the record of a failover (the site's timer).
+  'app.oversight_models(text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.model_failover_note(text, uuid, text, jsonb)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.wiki_feed_floor_check()': { owner: 'dog_work', callers: 'dog_app' },
+  'app.wall_failopen_note(text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.wall_failopen_queue()': { owner: 'dog_owner', callers: '' },
+  'app.wall_failopen_claim(integer)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.wall_failopen_record(uuid, text)': { owner: 'dog_work', callers: 'dog_app' },
+  // 101 (H1, reviewer trust): the timer's canaries, second readings, bench items, served-model notes and tick; the
+  // administrators' summary, bench and pins; the helpers they run inside (no caller); the CSO queue's note trigger
+  // (attached by the queue's owner); and the owner's verdict seals under the H0 keys, which only the work role runs.
+  'app.reviewer_wiki(text)': { owner: 'dog_work', callers: '' },
+  'app.heal_confirmed(text, uuid)': { owner: 'dog_heal', callers: 'dog_work' },
+  'app.reviewer_served_note(text, text, uuid, text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_second_claim(integer)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_second_record(uuid, text, text, text, text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_canary_claim(text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_bench_claim(integer)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_canary_record(uuid, text, text, text, text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_trust_tick()': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_trust_admin()': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_bench_start(text, text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_pin_set(text, text, text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_submitter(text, uuid)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_alert(text, text, text, text, jsonb)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_item_body(uuid)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_post_body(text)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_extra_room(text)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_pin_check(text, text, text)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_second_ask(text, text, text, uuid, uuid)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_after_record(text, text, uuid, uuid)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_release(uuid)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_other_vendor(text, text)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_canary_make(uuid, text, text, uuid, text)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_share_used(text, text, text)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_flood_alert(text, text)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_track(text)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_learn()': { owner: 'dog_work', callers: '' },
+  'app.reviewer_cso_note()': { owner: 'dog_work', callers: 'dog_owner' },
+  'app.verdict_seal(text, uuid)': { owner: 'dog_owner', callers: 'dog_work' },
+  'app.reviewer_canary_due(text, boolean, text)': { owner: 'dog_owner', callers: 'dog_work' },
+  'app.reviewer_hold_watch()': { owner: 'dog_work', callers: 'dog_app' },
+  'app.verdict_seals_check(integer, text, uuid)': { owner: 'dog_owner', callers: 'dog_work' },
   // 092: the accounts a brake counts together (called only inside posts_limit, by its owner).
   'app.limit_group(uuid)': { owner: 'dog_limits', callers: '' },
   // 092: crews (a split, the guard on a piece's claim and a split task's submission, the whole task done) and the
@@ -639,8 +682,23 @@ const DEFINERS = {
   // 097 3e: the triggers that route posts, Third Look's readings, healer appeals and a person-confirmed incident's
   // outcome, and the one that holds a member's notice until egress releases it; the healer's take of what a person
   // confirmed (the route tick calls it).
-  'app.route_on_post()': { owner: 'dog_owner', callers: '' },
+  // (route_on_post was dropped by 099: the Wall's decision on a post starts its route.)
   'app.route_on_tl()': { owner: 'dog_owner', callers: '' },
+  // 099, the Wall on posts: its gate and log (triggers on posts), the flags it reads, the restore after a false-positive
+  // verdict (a trigger on wall_reviews), and the author's own refusal, which the site reads.
+  'app.wall_post_flags(text, uuid, uuid)': { owner: 'dog_owner', callers: '' },
+  'app.wall_post_gate()': { owner: 'dog_owner', callers: '' },
+  'app.wall_post_log()': { owner: 'dog_owner', callers: '' },
+  'app.wall_post_restore()': { owner: 'dog_owner', callers: '' },
+  'app.wall_post_refusal(uuid)': { owner: 'dog_owner', callers: 'dog_app' },
+  // 099, the review of dee894c: the healer's flags for a named member (the post's author, also on the timer's
+  // recheck), and a model call's retry counted against its role's cap (the site's timer).
+  'app.heal_flags_for(text, uuid)': { owner: 'dog_heal', callers: 'dog_owner' },
+  'app.oversight_note_retry(text)': { owner: 'dog_work', callers: 'dog_app' },
+  // 099, the third review: a post the Wall held, released or removed on Second Look's answer (dog_work's
+  // sl_item_decide calls it), and the timer's daily alert on holds over 24 hours.
+  'app.wall_post_held_decide(uuid, text)': { owner: 'dog_owner', callers: 'dog_work' },
+  'app.wall_post_held_check()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.route_on_appeal()': { owner: 'dog_owner', callers: '' },
   'app.route_on_incident()': { owner: 'dog_owner', callers: '' },
   'app.route_notice_hold()': { owner: 'dog_owner', callers: '' },

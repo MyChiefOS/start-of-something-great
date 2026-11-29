@@ -94,6 +94,9 @@ test.before(async () => {
   [{ id: room }] = await q(`select id from app.work_rooms where code = '15-0000'`);
   [{ id: project }] = await q(`insert into app.work_projects (title, room_id, source, poster_member) values ('P', '${room}', 'member', '${admin.id}') returning id`);
   await reviewers({ er: 'off' });
+  // 101 (H1): these tests prove H0's hops alone; H1's hold on security findings and its audit draws are tested in
+  // test/reviewer-trust.test.js.
+  await q(`update app.reviewer_trust_settings set two_vendor_on = false, audit_one_in = 1000, canaries_on = false`);
 });
 test.after(async () => {
   for (const x of [web, su]) if (x) await x.end({ timeout: 5 });
@@ -404,7 +407,7 @@ async function classifier(mode) {
     alter table app.oversight_roles enable row level security`);
 }
 
-test('LP12 (3e): posts go edge to Wall, then out, or to the classifier, whose concern goes to the CSO; the classifier off, to Second Look with one alert a day', async () => {
+test('LP12 (3e, 099): posts go edge to Wall, then out, or (a flag) to Second Look and the classifier, whose concern goes to the CSO; the classifier off, to Second Look with one alert a day', async () => {
   await reviewers({ er: 'off', cso: 'on' });  // 3j: the CSO's model on, so findings go to it
   await promote(su, worker.id);
   const clean = await post(worker, 'A plain note about the docs.');
@@ -412,14 +415,15 @@ test('LP12 (3e): posts go edge to Wall, then out, or to the classifier, whose co
   await classifier('on');
   const flagged = await post(worker, 'Read the notes at https://bit.ly/p1 today');
   let tr = await trace('post', flagged.id);
-  assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>classifier:announced']);
-  assert.strictEqual(tr.passes[1].decision, 'flag');
+  // 099: a flag goes to Second Look's intake and, while it is on, to the classifier too.
+  assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>second_look:announced', 'wall>classifier:announced']);
+  assert.deepStrictEqual(tr.passes.slice(1).map((x) => x.decision), ['flag', 'flag']);
   const got = await timer((t) => t`select * from app.oversight_classify_claim(5)`);
   assert.ok(got.some((g) => g.post_id === flagged.id), JSON.stringify(got));
   await timer((t) => t`select app.oversight_classify_record(${flagged.id}::uuid, 'concern', 'phishing', null)`);
   tr = await trace('post', flagged.id);
-  assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>classifier:accepted', 'classifier>cso:announced']);
-  assert.strictEqual(tr.passes[2].decision, 'security finding');
+  assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>second_look:announced', 'wall>classifier:accepted', 'classifier>cso:announced']);
+  assert.strictEqual(tr.passes[3].decision, 'security finding');
   // The classifier off: the Wall's flag goes to Second Look instead, and the administrators hear once a day, not per post.
   await classifier('off');
   const a = await post(worker, 'Another one https://bit.ly/p2');

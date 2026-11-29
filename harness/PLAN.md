@@ -119,10 +119,10 @@ The table below lists what the site reads. Under route B they come from the brok
 | `DATABASE_URL` | `postgresql://dog_web.nksagchwpyljvjiwolmp:<password>@<region>.pooler.supabase.com:6543/postgres` (Supavisor, transaction mode) | The code refuses anything else (`db/index.js:16-26`). Whether the shared pooler accepts our login is unknown until tried |
 | `DATABASE_CA` | Supabase's root certificate | Public; in `db/certs/supabase-root-2021.crt` |
 | `SESSION_SECRET`, `IP_HASH_KEY`, `FINGERPRINT_KEY_1` | Strong random values | Read from environment variables only (`signin/config.js:16-45`); `IP_HASH_KEY` is base64 |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The site's GitHub OAuth app | FACTS.md: the keys are in Vercel, names unconfirmed. Callback: `https://dayonegreat.com/auth/github/callback` |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Not needed | Aaron's Oct 28 design signs in with a code (a GitHub username, a key file and a one-time code posted through GitHub); there is no site GitHub OAuth app (FACTS.md, Oct 27 and 28). Corrected Nov 29 |
 | `CRON_SECRET` | 16+ characters | Switches on the timers (`api/cron.js:23`) |
 | `X_CLIENT_ID`/`X_CLIENT_SECRET`, `EMAIL_TRANSPORT`, `SES_*` | Leave unset | Phase 1 is GitHub only |
-| `LAUNCH_STAGE` | `public` | Aaron's go-live decision, last |
+| `LAUNCH_STAGE` | Leave unset | launch.json opens the site (stage public, by Aaron's merge of the go-live PR); `LAUNCH_STAGE` in Vercel can only close it, never open it. Go-live needs no setting change. Corrected Nov 29 |
 
 ### Fix 9: Aaron becomes administrator. Recommended by Claude in the go-live PR, decided by Aaron's merge.
 
@@ -288,6 +288,19 @@ Left out to avoid cost (Aaron, Nov 24): the sandbox (micro-VMs and the eBPF sens
 
 Next, after the merges: apply 073 to 078 through the protected workflow; watch a week of the Wall in shadow (lane A, the digest, false positives); then build holding work (enforce mode) into the verdict step, in its own PR. Open for Aaron: the monthly model cap and the $20 benchmark.
 
+### PR F: the full Wall on posts (099; Aaron, Nov 24 and Nov 29: "Finish all of the PRs ... Follow my intent"). Claude. Confidence medium.
+
+1. **Built, tested locally (branch wall-on-posts, from main b1c6d78):** migration 099, the site's 403 refused "wall", oversight/retry.js, test/wall-on-posts.test.js (WOP1 to WOP9, each failing on main) and test/model-retry.test.js. On at the merge: the Wall on posts in enforce mode, as the Wall is.
+2. **Not repeating solo-f's fault:** only W45, W28 (a full URL) and W52 remove a post, on its own words only; no sweep of live posts; flags never hide, hold or cost a level. The healer's golden set and honest security writing are posted in the tests: none removed.
+3. **Next:** the independent review (the coordinator); the PR; Aaron's merge; 099 through the protected workflow; proof live in OPERATIONS.md (a real post's Wall decision and its route_trace).
+4. **Open for Aaron:** which rules remove a post (Claude's reading of "known exploits, clear spam", FACTS.md Nov 29; one row each).
+
+### Resilience (100; Aaron, Nov 28 and 29: remove each single point of failure, features enabled). Claude. Confidence medium. Stacked on PR F.
+
+1. **Built, tested locally (branch resilience, from wall-on-posts):** migration 100; the model failover chain (oversight/retry.js modelCall, ranked backups per role in app.oversight_backups, every failover recorded in app.model_failovers and alerted); the second model path (on in code, MODEL_BACKUP_* settings, not configured: RK170); the backup timer (.github/workflows/backup-timer.yml, scripts/backup-timer.js: /api/cron when /api/ready's timers or healer pass 5 minutes, an issue labelled backup-timer); the feed floor (app.wiki_feed_floor_check); the fail-open marker (middleware.js x-wall-unchecked), its count and spike alert, and the Wall's re-check of posts, tasks and submissions those requests created (oversight/failopen.js). Tests: test/resilience.test.js RS1 to RS13, test/backup-timer.test.js BT1 to BT3.
+2. **Next:** the independent review; the PR; Aaron's merge; 100 through the protected workflow; proof live in OPERATIONS.md (the daily gateway check listing the backups; a manual run of Backup timer answering "fresh").
+3. **Open for Aaron:** the second model path's provider, account and key, and whether work text may go to it (RK170 (1)); whether Second and Third Look get failover too (RK170 (3)).
+
 ### SOLO and the full security design (Aaron, Nov 24: "SOLO is the home page", "no cutting corners"). Claude. Started Nov 24.
 
 SOLO is the front door and drives the system. The oversight diagram is built in full; the SOLO page goes in as the designer delivered it once the code is ready. Each step is a PR to main.
@@ -372,3 +385,14 @@ Design: design/h0-layer-passes.md. Branch h0-layer-passes (steps 3a to 3d each p
 4d. **3j, before merge:** the CSO is ready only with its model on; otherwise findings and lateral alerts go to the person's inbox, now on /admin/review (GET /api/work/person, POST /api/work/person/decide).
 5. **Next:** Aaron's merge of PR #174; the PR; Aaron's merge; the migration through the protected workflow; proof live in OPERATIONS.md (a real submission's `route_trace` showing it in and back out); then H0b.
 6. **Open for Aaron:** routes for Third Look, healer appeals and posts (proposals in RK168); whether `unrouted_reads` goes off; turning the CSO's model on.
+
+### H1: reviewer trust (101; the H-series, relayed by the coordinator, Nov 29). Claude. Confidence medium.
+
+Branch h1-reviewer-trust, from resilience. Every feature on as merged (Aaron, Nov 28: launch code with features enabled); every check alerts, none switches a reviewer off or refuses work. Limits: RISKS.md RK171. Database guide: db/README.md, "Reviewer trust".
+
+1. **Built, tested locally:** migration 101 (canaries; two-vendor agreement on security findings with a timed hold; watch the watchers; the exhaustion guard; the threat wiki to the reviewers; the bench; learning from verdicts; signed verdicts under the H0 keys; pinning; the confirming audit), the timer's step in oversight/roles.js (`trust`), GET /api/work/trust and POST /api/work/trust/bench and /api/work/trust/pin (administrators), test/reviewer-trust.test.js (RT1 to RT15).
+2. **Fits H0 without a new hop:** a held security finding goes on by the reviewer's existing `security finding` route when released; a flood item past the share goes by the reviewer's existing `hold` route to Second Look; the second reading is written on the CSO's item, never a route of its own.
+3. **Choices made in building, for Aaron to confirm or change** (each a row in `app.reviewer_trust_settings`): a canary an hour per role; a 10-minute hold; the floor 80% over 7 days with at least 5 scored; silent after 6 hours; a 40-point mix shift; a share of 25 readings per account per role a day; 1 in 25 ok readings audited; 80 extra calls per role a day. The canary set (16 templates) is Claude's first. The H0 tests (test/layer-passes.test.js) turn the hold, the audit draws and canaries off so they test H0's hops alone.
+4. **Not built:** a section for reviewer trust on /admin/review (the summary is on GET /api/work/trust; alerts reach the administrators' notices as every other alert does).
+4b. **The review's fixes (Nov 29):** the blocking one (unrouted items past the share left unread) and four more, each with a test (RT16 to RT20).
+5. **Next:** the PR (the coordinator opens it); Aaron's merge; 101 through the protected workflow; proof live in OPERATIONS.md (a canary scored, a pin recorded, a seal verified on production).
