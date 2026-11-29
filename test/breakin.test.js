@@ -367,6 +367,11 @@ test.before(async () => {
   await q(`insert into app.sec_audits (item_kind, item_ref, day, draw, chosen) values ('post', gen_random_uuid(), current_date, 1, true)`);
   await q(`insert into app.sec_pen_runs (item_kind, item_ref, outcome, variants) values ('post', gen_random_uuid(), 'unreproduced', 6)`);
   await q(`insert into app.sandbox_test_items (run_id, variant, body) values (gen_random_uuid(), 'original', 'fixture test data')`);
+  // 103, filters and memory: an output-filter finding on A's notice, and A in the threat graph with an edge.
+  await q(`insert into app.egress_findings (notice_kind, member_id, redacted, kinds) values ('alert', '${A.id}', 1, '["github-token"]')`);
+  await q(`with a as (insert into app.threat_nodes (kind, key, member_id) values ('member', 'member:${A.id}', '${A.id}') returning id),
+           i as (insert into app.threat_nodes (kind, key) values ('item', 'post:fixture') returning id)
+           insert into app.threat_edges (src, dst, kind) select a.id, i.id, 'acted' from a, i`);
   tables = (await q(`select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'app' and c.relkind in ('r', 'p') order by 1`)).map((r) => r.name);
 });
 test.after(async () => {

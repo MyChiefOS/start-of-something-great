@@ -407,6 +407,10 @@
     {
       "version": "102_security_agents",
       "sha256": "b8afe51ce868288ef8a754a8058d54283190a17fd02a53ed99b636aa84110ce2"
+    },
+    {
+      "version": "103_filters_memory",
+      "sha256": "a0df438f8912d3d51068cf54927260c9be88d939c39ca13f3ffe76cf7fe53788"
     }
   ]
 }

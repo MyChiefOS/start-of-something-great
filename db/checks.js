@@ -705,6 +705,14 @@ const DEFINERS = {
   'app.route_on_appeal()': { owner: 'dog_owner', callers: '' },
   'app.route_on_incident()': { owner: 'dog_owner', callers: '' },
   'app.route_notice_hold()': { owner: 'dog_owner', callers: '' },
+  // 103 (H3): the threat graph's writers (triggers on the Wall's log, the route refusals and the healer's fingerprints),
+  // the output filter on every notice, the causal check on every CSO item, and an administrator's threat view.
+  'app.threat_on_wall()': { owner: 'dog_owner', callers: '' },
+  'app.threat_on_refusal()': { owner: 'dog_owner', callers: '' },
+  'app.threat_on_fingerprint()': { owner: 'dog_owner', callers: '' },
+  'app.egress_filter_notice()': { owner: 'dog_owner', callers: '' },
+  'app.causal_on_cso()': { owner: 'dog_owner', callers: '' },
+  'app.threat_view()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.heal_route_take()': { owner: 'dog_heal', callers: 'dog_owner' },
   // 097 3e: what the route's content hash and readiness check need of members' words (a post's facts, an appeal's), and
   // the two looks' claims today, from the roles that already read them; the owner role can't read those tables.
