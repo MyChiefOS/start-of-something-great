@@ -331,5 +331,9 @@
   "route_chain_ok": {
     "kind": "boolean only",
     "why": "097: returns whether the route log's hash chain is unbroken: true or false, no row, no item, no account."
+  },
+  "wall_failopen_note": {
+    "kind": "any actor, by design",
+    "why": "100: it runs inside any request the firewall let through unchecked, whoever is acting, and records only the reason and the time (no actor, no body); a call is capped at 5,000 an hour and can only raise the fail-open spike alert, never block."
   }
 }

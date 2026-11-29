@@ -142,7 +142,7 @@ test.after(async () => {
 });
 
 test('RS8: every role has a ranked chain of tier models, its own first; the cross-check never falls to the report\'s maker', async () => {
-  const rows = await q('select role, model, backup_models from app.oversight_roles order by role');
+  const rows = await q(`select r.role, r.model, coalesce((select array_agg(b.model order by b.rank) from app.oversight_backups b where b.role_id = r.id), '{}') as backup_models from app.oversight_roles r order by r.role`);
   assert.ok(rows.length >= 8);
   const tier = new Set(CHAIN);
   for (const r of rows) {

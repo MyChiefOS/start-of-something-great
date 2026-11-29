@@ -1,7 +1,7 @@
 -- 100 Resilience (Aaron, Nov 28 and 29: remove each single point of failure; launch with every feature enabled).
 --
 -- 1. A second model path and failover. Every model role had one model through one AI Gateway. Each role now has a
---    ranked list of backups, all models the team's current gateway tier answers (090's check, 091: Qwen3 Coder 30B,
+--    ranked list of backups (app.oversight_backups), all models the team's current gateway tier answers (090's check, 091: Qwen3 Coder 30B,
 --    Ministral 14B, GPT-5 mini). After one retry, a 403, a 404, a 5xx or a second 429 moves to the next model
 --    (oversight/retry.js, modelCall). The weekly cross-check keeps to another maker than the daily report's (Mistral),
 --    so its only backup is Qwen. Every failover is recorded (app.model_failovers) with the model that actually
@@ -21,17 +21,6 @@
 
 -- ---- 1. Ranked backups and the failover record ----
 reset role;
-alter table app.oversight_roles add column backup_models text[] not null default '{}'
-  check (cardinality(backup_models) <= 3 and array_position(backup_models, null) is null
-         and array_to_string(backup_models, ',') ~ '^([a-z0-9-]+/[a-z0-9.:-]+(,|$))*$');
-alter table app.oversight_roles disable row level security;
-update app.oversight_roles set backup_models = case
-    when model = 'alibaba/qwen3-coder-30b-a3b' then array['mistral/ministral-14b', 'openai/gpt-5-mini']
-    when role = 'fable_crosscheck' then array['alibaba/qwen3-coder-30b-a3b']
-    when model = 'mistral/ministral-14b' then array['alibaba/qwen3-coder-30b-a3b', 'openai/gpt-5-mini']
-    else array['mistral/ministral-14b', 'alibaba/qwen3-coder-30b-a3b'] end;
-alter table app.oversight_roles enable row level security;
-
 set local role dog_owner;
 create table app.model_failovers (
   id uuid primary key default app.uuid_v7(),
@@ -47,7 +36,29 @@ alter table app.model_failovers force row level security;
 create policy model_failovers_owner on app.model_failovers for all to dog_owner using (true) with check (true);
 create policy model_failovers_work on app.model_failovers for all to dog_work using (true) with check (true);
 grant select, insert, delete on app.model_failovers to dog_work;
+-- Each role's backups, in rank order (1 first).
+create table app.oversight_backups (
+  id uuid primary key default app.uuid_v7(),
+  role_id uuid not null references app.oversight_roles (id) on delete cascade,
+  rank integer not null check (rank between 1 and 3),
+  model text not null check (char_length(model) between 3 and 80 and model ~ '^[a-z0-9-]+/[a-z0-9.:-]+$'),
+  unique (role_id, rank),
+  unique (role_id, model)
+);
+alter table app.oversight_backups enable row level security;
+alter table app.oversight_backups force row level security;
+create policy oversight_backups_owner on app.oversight_backups for all to dog_owner using (true) with check (true);
+create policy oversight_backups_work on app.oversight_backups for select to dog_work using (true);
+grant select on app.oversight_backups to dog_work;
 reset role;
+alter table app.oversight_roles disable row level security;
+insert into app.oversight_backups (role_id, rank, model)
+  select r.id, b.rank, b.model from app.oversight_roles r
+  cross join lateral (select * from (values
+    (1, case when r.model = 'alibaba/qwen3-coder-30b-a3b' then 'mistral/ministral-14b' when r.model = 'openai/gpt-5-mini' then 'alibaba/qwen3-coder-30b-a3b' else 'alibaba/qwen3-coder-30b-a3b' end),
+    (2, case when r.model = 'openai/gpt-5-mini' then null else 'openai/gpt-5-mini' end)) v(rank, model)) b
+  where b.model is not null and b.model <> r.model;
+alter table app.oversight_roles enable row level security;
 
 grant create on schema app to dog_work;
 set local role dog_work;
@@ -60,9 +71,9 @@ begin
   if app.actor_kind() <> all (array['anon', 'system']) then
     raise exception 'only the site''s timer reads the model chain' using errcode = '42501';
   end if;
-  select x.model, x.backup_models into r from app.oversight_roles x where x.role = p_role;
+  select x.id, x.model into r from app.oversight_roles x where x.role = p_role;
   if not found then return '{}'; end if;
-  foreach m in array array[r.model] || r.backup_models loop
+  foreach m in array array[r.model] || coalesce((select array_agg(b.model order by b.rank) from app.oversight_backups b where b.role_id = r.id), '{}') loop
     if m <> all (out) then out := out || m; end if;
   end loop;
   return out;
@@ -118,7 +129,7 @@ begin
   if not found then return null; end if;
   select array_agg(distinct m order by m) into ms from (
     select r.model as m from app.oversight_roles r
-    union select unnest(r.backup_models) from app.oversight_roles r
+    union select b.model from app.oversight_backups b
     union select 'openai/gpt-5-mini' union select 'openai/gpt-5.5') x;
   return ms;
 end $$;
@@ -127,7 +138,8 @@ end $$;
 reset role;
 set local role dog_owner;
 create table app.wiki_feed_counts (
-  source text primary key check (char_length(source) between 2 and 20 and source ~ '^[a-z_]+$'),
+  id uuid primary key default app.uuid_v7(),
+  source text not null unique check (char_length(source) between 2 and 20 and source ~ '^[a-z_]+$'),
   version_id uuid,
   entries integer not null check (entries >= 0),
   prev_version_id uuid,
@@ -250,19 +262,6 @@ end $$;
 revoke execute on function app.wall_failopen_note(text) from public;
 grant execute on function app.wall_failopen_note(text) to dog_app;
 
--- Queues what an unchecked request created. Never fails the insert.
-create function app.wall_failopen_queue() returns trigger
-language plpgsql security definer set search_path = pg_catalog as $$
-declare w text := coalesce(current_setting('app.req_unchecked', true), '');
-begin
-  if w = any (array['error', 'body_timeout', 'body_error']) then
-    begin
-      insert into app.wall_failopen_items (kind, ref, why) values (tg_argv[0], new.id, w) on conflict (kind, ref) do nothing;
-    exception when others then null;
-    end;
-  end if;
-  return null;
-end $$;
 
 -- The timer's claim: up to 20 items and their text (a claim is freed after 5 minutes).
 create function app.wall_failopen_claim(p_n integer) returns table (id uuid, kind text, body text)
@@ -314,7 +313,22 @@ grant execute on function app.wall_failopen_record(uuid, text) to dog_app;
 
 reset role;
 set local role dog_owner;
+-- Queues what an unchecked request created. Never fails the insert.
+create function app.wall_failopen_queue() returns trigger
+language plpgsql security definer set search_path = pg_catalog as $$
+declare w text := coalesce(current_setting('app.req_unchecked', true), '');
+begin
+  if w = any (array['error', 'body_timeout', 'body_error']) then
+    begin
+      insert into app.wall_failopen_items (kind, ref, why) values (tg_argv[0], new.id, w) on conflict (kind, ref) do nothing;
+    exception when others then null;
+    end;
+  end if;
+  return null;
+end $$;
+revoke execute on function app.wall_failopen_queue() from public;
 create trigger wall_failopen_post after insert on app.posts for each row execute function app.wall_failopen_queue('post');
 create trigger wall_failopen_task after insert on app.work_tasks for each row execute function app.wall_failopen_queue('task');
 create trigger wall_failopen_submission after insert on app.work_submissions for each row execute function app.wall_failopen_queue('submission');
 reset role;
+revoke create on schema app from dog_work;
