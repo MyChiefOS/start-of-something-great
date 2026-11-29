@@ -359,6 +359,14 @@ test.before(async () => {
   await q(`insert into app.reviewer_pins (role, model, served, source) values ('classifier', 'mistral/ministral-14b', 'ministral-14b-fixture', 'first_seen')`);
   await q(`insert into app.reviewer_pin_events (role, model, to_served, kind) values ('classifier', 'mistral/ministral-14b', 'ministral-14b-fixture', 'set')`);
   await q(`insert into app.reviewer_watch (role, kind) values ('classifier', 'silent')`);
+  // 102, the security agents: a run, a finding on A's item, a case, a draw, a pen run and a sandbox row (test data;
+  // the agents' records name rules, signatures and items, never A's words).
+  await q(`insert into app.sec_runs (component, item_kind, item_ref, outcome) values ('jev_exploit', 'post', gen_random_uuid(), 'none')`);
+  await q(`insert into app.sec_findings (component, item_kind, item_ref, owner_member, rule, severity, sig_hash, what) values ('jev_exploit', 'post', gen_random_uuid(), '${A.id}', 'JX01', 'high', '${'8'.repeat(64)}', 'A reverse shell')`);
+  await q(`insert into app.sec_cases (source, kind, dedupe, severity, summary) values ('blue_team', 'repeat_findings', 'fixture:a', 'high', 'A fixture case')`);
+  await q(`insert into app.sec_audits (item_kind, item_ref, day, draw, chosen) values ('post', gen_random_uuid(), current_date, 1, true)`);
+  await q(`insert into app.sec_pen_runs (item_kind, item_ref, outcome, variants) values ('post', gen_random_uuid(), 'unreproduced', 6)`);
+  await q(`insert into app.sandbox_test_items (run_id, variant, body) values (gen_random_uuid(), 'original', 'fixture test data')`);
   tables = (await q(`select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'app' and c.relkind in ('r', 'p') order by 1`)).map((r) => r.name);
 });
 test.after(async () => {

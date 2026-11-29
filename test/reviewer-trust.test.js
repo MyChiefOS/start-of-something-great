@@ -179,8 +179,17 @@ test('RT4: a security finding is held for another maker\'s reading, then goes to
   const { r } = await one((t) => t`select app.reviewer_second_record(${mine.id}::uuid, 'concern', 'agreed', null, null) as r`);
   assert.strictEqual(r, 'agreed');
   assert.strictEqual(await toCso(sub), true, 'released to the CSO on agreement');
-  const items = await timer((t) => t`select * from app.cso_claim(3)`);
+  // 102 (H2): the CSO's triage gives a security finding not yet reproduced to the pen tester first (push-down: it reads
+  // the payload against the Wall's rules on test data, then sends the result back); the agreement stays on the item.
+  let items = await timer((t) => t`select * from app.cso_claim(3)`);
+  assert.ok(!items.some((i) => i.ref === sub), 'triage sent it to the pen tester before the model');
+  const [first] = await q(`select verdict, body from app.cso_items where ref = '${sub}' order by created_at limit 1`);
+  assert.strictEqual(first.verdict, 'reproduce');
+  assert.strictEqual(first.body.reviewer_trust.second_reading, 'another maker agreed');
+  await timer((t) => t`select app.sec_run()`);
+  items = await timer((t) => t`select * from app.cso_claim(3)`);
   const it = items.find((i) => i.ref === sub);
+  assert.ok(it && it.from_component === 'pen_tester', JSON.stringify(items));
   assert.strictEqual(it.body.reviewer_trust.second_reading, 'another maker agreed');
   assert.ok(it.body.reviewer_trust.track && it.body.reviewer_trust.track.role === 'exploit_researcher');
   await timer((t) => t`select app.cso_record(${it.id}::uuid, 'closed', 'ok', null)`);
