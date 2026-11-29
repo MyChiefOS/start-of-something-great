@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const sl = require('../secondlook/v1');
 const { maskContacts } = require('../api/_proposals');
 const { maskSecrets } = require('../api/_secrets');
-const { gatewayCall } = require('./retry');
+const { modelCall } = require('./retry');
 
 const ROLES = {
   exploit_researcher: 'You look for exploits in finished work, to stop them: code or text that would steal keys, reach internal addresses, run hidden commands, install something on use, or attack the people who use the site.',
@@ -42,18 +42,16 @@ function parse(content) {
 }
 
 // One review; never throws. Returns { verdict, reason } or { error }.
-async function review({ role, text, token, model, fetchImpl = fetch, onRetry = null }) {
+async function review({ role, text, token, model, models, note, fetchImpl = fetch, onRetry = null, env }) {
   if (!Object.hasOwn(ROLES, role) && role !== 'classifier') return { error: 'unknown role' };
   if (typeof token !== 'string' || token.length < 20) return { error: 'no identity token' };
   const w = sl.wrap(maskContacts(maskSecrets(String(text == null ? '' : text)).text), crypto.randomBytes(6).toString('hex').toUpperCase(), MAX_READ);
-  // 094, widened by 099: one retry after a short wait for a dropped connection, a 429 or a 5xx, never more (the next
-  // minute's run picks up anything still waiting).
-  const got = await gatewayCall(fetchImpl, sl.GATEWAY, {
-    method: 'POST', redirect: 'error',
-    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-    body: JSON.stringify({ model, temperature: 0, max_tokens: 200, response_format: { type: 'json_object' },
-      messages: [{ role: 'system', content: system(role) }, { role: 'user', content: 'The work is between ' + w.begin + ' and ' + w.end + '.\n\n' + w.block }] })
-  }, TIMEOUT_MS, { waitMs: RETRY_MS, onRetry });
+  // 094, widened by 099: one retry for a dropped connection, a 429 or a 5xx. 100: then the role's ranked backups and
+  // the second path (oversight/retry.js, modelCall); every extra call is counted (onRetry).
+  const got = await modelCall(fetchImpl, { models: models || [model], token, timeoutMs: TIMEOUT_MS, waitMs: RETRY_MS, env, onRetry,
+    payload: (m) => ({ model: m, temperature: 0, max_tokens: 200, response_format: { type: 'json_object' },
+      messages: [{ role: 'system', content: system(role) }, { role: 'user', content: 'The work is between ' + w.begin + ' and ' + w.end + '.\n\n' + w.block }] }) });
+  if (note && got.tried.length) { try { await note({ used: got.used, tried: got.tried }); } catch { /* the reading still stands */ } }
   if (got.error) return { error: got.error };
   const r = got.r;
   if (r.status !== 200) return { error: 'gateway ' + r.status };
@@ -62,6 +60,17 @@ async function review({ role, text, token, model, fetchImpl = fetch, onRetry = n
   const content = body && body.choices && body.choices[0] && body.choices[0].message && body.choices[0].message.content;
   return parse(content) || { error: 'bad answer' };
 }
+
+// 100: a role's ranked models (its own first) and the record of a failover. Neither ever stops the run.
+async function chainOf(runTx, role, primary) {
+  try {
+    const [row] = await runTx({ actor: 'anon' }, (t) => t`select app.oversight_models(${role}) as m`);
+    const m = row && Array.isArray(row.m) ? row.m : [];
+    return [primary, ...m.filter((x) => x !== primary)];
+  } catch { return [primary]; }
+}
+const noteFor = (runTx, role, ref) => ({ used, tried }) => runTx({ actor: 'anon' },
+  (t) => t`select app.model_failover_note(${role}, ${ref || null}::uuid, ${used || null}, ${JSON.stringify(tried.slice(0, 5))}::text::jsonb)`);
 
 // 099: a retry counts against the role's daily call cap and the month's spend.
 const retryNote = (runTx, role) => () => runTx({ actor: 'anon' }, (t) => t`select app.oversight_note_retry(${role})`);
@@ -81,7 +90,7 @@ async function run(runTx, token, { fetchImpl } = {}) {
         const [row] = await runTx({ actor: 'anon' }, (t) => t`select app.oversight_item(${role}, ${it.submission_id}::uuid) as d`);
         if (row && row.d) text = JSON.stringify(row.d);
       } catch { text = ''; }
-      const out = text ? await review({ role, text, token, model: it.model, fetchImpl, onRetry: retryNote(runTx, role) }) : { error: 'no work text' };
+      const out = text ? await review({ role, text, token, model: it.model, models: await chainOf(runTx, role, it.model), note: noteFor(runTx, role, it.submission_id), fetchImpl, onRetry: retryNote(runTx, role) }) : { error: 'no work text' };
       calls++;
       try { await runTx({ actor: 'anon' }, (t) => t`select app.oversight_record(${role}, ${it.submission_id}::uuid, ${out.verdict || null}, ${out.reason || null}, ${out.error || null})`); } catch { /* stays pending */ }
     }
@@ -90,7 +99,7 @@ async function run(runTx, token, { fetchImpl } = {}) {
   let posts = [];
   try { posts = await runTx({ actor: 'anon' }, (t) => t`select * from app.oversight_classify_claim(5)`); } catch { posts = []; }
   for (const p of posts) {
-    const out = p.body ? await review({ role: 'classifier', text: p.body, token, model: p.model, fetchImpl, onRetry: retryNote(runTx, 'classifier') }) : { error: 'no text' };
+    const out = p.body ? await review({ role: 'classifier', text: p.body, token, model: p.model, models: await chainOf(runTx, 'classifier', p.model), note: noteFor(runTx, 'classifier', null), fetchImpl, onRetry: retryNote(runTx, 'classifier') }) : { error: 'no text' };
     calls++;
     try { await runTx({ actor: 'anon' }, (t) => t`select app.oversight_classify_record(${p.post_id}::uuid, ${out.verdict || null}, ${out.reason || null}, ${out.error || null})`); } catch { /* stays pending */ }
   }
@@ -126,7 +135,7 @@ async function cso(runTx, token, fetchImpl) {
   for (const it of items) {
     const w = sl.wrap(maskContacts(maskSecrets(JSON.stringify({ kind: it.kind, from: it.from_component, decision: it.decision, item: it.body })).text),
       crypto.randomBytes(6).toString('hex').toUpperCase(), MAX_READ);
-    const out = await ask({ token, model: it.model, system: CSO, user: 'The item is between ' + w.begin + ' and ' + w.end + '.\n\n' + w.block, maxTokens: 200, json: true, fetchImpl, onRetry: retryNote(runTx, 'cso') });
+    const out = await ask({ token, model: it.model, models: await chainOf(runTx, 'cso', it.model), note: noteFor(runTx, 'cso', null), system: CSO, user: 'The item is between ' + w.begin + ' and ' + w.end + '.\n\n' + w.block, maxTokens: 200, json: true, fetchImpl, onRetry: retryNote(runTx, 'cso') });
     const v = out.content ? parseCso(out.content) : null;
     const err = out.error || (v ? null : 'bad answer');
     n++;
@@ -136,12 +145,12 @@ async function cso(runTx, token, fetchImpl) {
 }
 
 // One model call with the site's identity token through the AI Gateway; never throws. Returns { content } or { error }.
-async function ask({ token, model, system: sys, user, maxTokens, json, fetchImpl = fetch, onRetry = null }) {
-  // 099: one retry for a dropped connection, a 429 or a 5xx (oversight/retry.js).
-  const got = await gatewayCall(fetchImpl, sl.GATEWAY, { method: 'POST', redirect: 'error',
-    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-    body: JSON.stringify({ model, temperature: 0, max_tokens: maxTokens, ...(json ? { response_format: { type: 'json_object' } } : {}),
-      messages: [{ role: 'system', content: sys }, { role: 'user', content: user }] }) }, 60000, { waitMs: RETRY_MS, onRetry });
+async function ask({ token, model, models, note, system: sys, user, maxTokens, json, fetchImpl = fetch, onRetry = null, env }) {
+  // 099: one retry for a dropped connection, a 429 or a 5xx; 100: then the ranked backups and the second path.
+  const got = await modelCall(fetchImpl, { models: models || [model], token, timeoutMs: 60000, waitMs: RETRY_MS, env, onRetry,
+    payload: (m) => ({ model: m, temperature: 0, max_tokens: maxTokens, ...(json ? { response_format: { type: 'json_object' } } : {}),
+      messages: [{ role: 'system', content: sys }, { role: 'user', content: user }] }) });
+  if (note && got.tried.length) { try { await note({ used: got.used, tried: got.tried }); } catch { /* the answer still stands */ } }
   if (got.error) return { error: got.error };
   const r = got.r;
   if (r.status !== 200) return { error: 'gateway ' + r.status };
@@ -163,7 +172,7 @@ async function report(runTx, token, fetchImpl) {
   try { [item] = await runTx({ actor: 'anon' }, (t) => t`select * from app.oversight_report_claim()`); } catch { item = null; }
   if (!item) return 0;
   const w = sl.wrap(JSON.stringify(item.facts), crypto.randomBytes(6).toString('hex').toUpperCase(), 20000);
-  const out = await ask({ token, model: item.model, system: REPORT, user: 'The facts for ' + String(item.day).slice(0, 10) + ' are between ' + w.begin + ' and ' + w.end + '.\n\n' + w.block, maxTokens: 900, fetchImpl, onRetry: retryNote(runTx, 'fable_report') });
+  const out = await ask({ token, model: item.model, models: await chainOf(runTx, 'fable_report', item.model), note: noteFor(runTx, 'fable_report', null), system: REPORT, user: 'The facts for ' + String(item.day).slice(0, 10) + ' are between ' + w.begin + ' and ' + w.end + '.\n\n' + w.block, maxTokens: 900, fetchImpl, onRetry: retryNote(runTx, 'fable_report') });
   try { await runTx({ actor: 'anon' }, (t) => t`select app.oversight_report_record(${item.day}::date, ${out.content ? out.content.slice(0, 4000) : null}, ${out.error || null})`); } catch { /* stays pending */ }
   return 1;
 }
@@ -179,7 +188,7 @@ async function crosscheck(runTx, token, fetchImpl) {
   try { [item] = await runTx({ actor: 'anon' }, (t) => t`select * from app.oversight_crosscheck_claim()`); } catch { item = null; }
   if (!item) return 0;
   const w = sl.wrap(JSON.stringify(item.reports), crypto.randomBytes(6).toString('hex').toUpperCase(), 60000);
-  const out = await ask({ token, model: item.model, system: CROSSCHECK, user: 'The week\'s reports and facts are between ' + w.begin + ' and ' + w.end + '.\n\n' + w.block, maxTokens: 200, json: true, fetchImpl, onRetry: retryNote(runTx, 'fable_crosscheck') });
+  const out = await ask({ token, model: item.model, models: await chainOf(runTx, 'fable_crosscheck', item.model), note: noteFor(runTx, 'fable_crosscheck', null), system: CROSSCHECK, user: 'The week\'s reports and facts are between ' + w.begin + ' and ' + w.end + '.\n\n' + w.block, maxTokens: 200, json: true, fetchImpl, onRetry: retryNote(runTx, 'fable_crosscheck') });
   const v = out.content ? parse(out.content) : null;
   const err = out.error || (v ? null : 'bad answer');
   try { await runTx({ actor: 'anon' }, (t) => t`select app.oversight_crosscheck_record(${item.week}::date, ${v ? v.verdict : null}, ${v ? v.reason : null}, ${err})`); } catch { /* stays pending */ }
@@ -217,4 +226,4 @@ async function gatewayCheck(runTx, token, fetchImpl = fetch) {
   return { checked: results.length, results };
 }
 
-module.exports = { gatewayCheck, review, run, parse, parseCso, system, ask, report, crosscheck, cso, ROLES, CLASSIFIER, REPORT, CROSSCHECK, CSO };
+module.exports = { chainOf, noteFor, gatewayCheck, review, run, parse, parseCso, system, ask, report, crosscheck, cso, ROLES, CLASSIFIER, REPORT, CROSSCHECK, CSO };
