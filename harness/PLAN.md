@@ -321,6 +321,14 @@ Next, after the merges: apply 073 to 078 through the protected workflow; watch a
 2. **Next:** the independent review; the PR; Aaron's merge; 100 through the protected workflow; proof live in OPERATIONS.md (the daily gateway check listing the backups; a manual run of Backup timer answering "fresh").
 3. **Open for Aaron:** the second model path's provider, account and key, and whether work text may go to it (RK170 (1)); whether Second and Third Look get failover too (RK170 (3)).
 
+### Earned Reach (104; Aaron, Nov 28: every feature on at the merge). Claude. Confidence medium. On main after 101 to 103 (Dec 18).
+
+1. **Built, tested locally (branch earned-reach, from resilience 67849d6):** migration 104 (reach tiers, the newcomer pool, the seed trust graph, Sybil defenses, the slow oracle, the self-attack engine, SIEM export), oversight/siem.js, the feed API's views and administrator reads, the timer hook, /api/ready's siem_push, test/earned-reach.test.js (ER1 to ER10). On at the merge; the SIEM push waits for SIEM_URL and SIEM_TOKEN (RK174 (4)).
+2. **Brought onto main (Dec 18, branch reach-h0b, from b32668a):** replayed on 101 to 103; its two "closed for 100" revokes dropped (100 and 101 already close them); the review's case added: one hire by a lone seed no longer reaches amplified (the damp, RK174 (6); self-attack checks lone_seed_one_hire and two_sources_amplify; ER11). Snapshot and manifest regenerated.
+3. **Next:** the independent review; the PR; Aaron's merge; proof live in OPERATIONS.md (the first tick's tiers, a self-attack batch with 9 of 9 passing, a SIEM event read at /api/feed?siem=1).
+4. **Open for Aaron:** Claude's readings in RK174 (1); the damp's 2 sources (RK174 (6)); whether to name more seeds; a SIEM and its token.
+5. **Not built:** a page for the ranked view and the newcomer pool (API only), and MCP tools for them.
+
 ### SOLO and the full security design (Aaron, Nov 24: "SOLO is the home page", "no cutting corners"). Claude. Started Nov 24.
 
 SOLO is the front door and drives the system. The oversight diagram is built in full; the SOLO page goes in as the designer delivered it once the code is ready. Each step is a PR to main.
