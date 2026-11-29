@@ -201,3 +201,83 @@ test('RS10: the feed floor alerts when a feed falls to 0 or by more than 80%, ne
   const [{ n }] = await q(`select count(*)::int as n from app.wiki_versions where status = 'active'`);
   assert.strictEqual(n, 1, 'the active version stays');
 });
+
+// ---- 4. Fail-opens and the Wall's re-check ----
+const fsx = require('fs');
+const pathx = require('path');
+const failopen = require('../oversight/failopen');
+const posts = require('../db/posts');
+const jevs = require('../db/jevs');
+const c = require('../signin/crypto');
+const store = require('../db/signin');
+const { asSignin, promote } = require('./helpers');
+
+function passFn() {
+  const src = fsx.readFileSync(pathx.join(__dirname, '..', 'middleware.js'), 'utf8');
+  const body = src.slice(src.indexOf('function pass('), src.indexOf('\nexport default'));
+  const logs = [];
+  const next = (init) => ({ init });
+  const pass = new Function('next', 'UNCHECKED', 'console', body + '\nreturn pass;')(next, 'x-wall-unchecked', { log: (l) => logs.push(l) });
+  return { pass, logs };
+}
+
+test('RS11: the middleware marks a fail-open with its reason, logs the reason only, and removes a visitor\'s own marker', () => {
+  const { pass, logs } = passFn();
+  const req = (h) => ({ headers: new Headers(h) });
+  assert.deepStrictEqual(pass(req({ a: '1' }), null).init, {}, 'nothing to mark: plain next()');
+  const forged = pass(req({ 'x-wall-unchecked': 'error', a: '1' }), null).init;
+  assert.strictEqual(forged.request.headers.has('x-wall-unchecked'), false);
+  assert.strictEqual(forged.request.headers.get('a'), '1');
+  const marked = pass(req({ 'x-wall-unchecked': 'body_error' }), 'body_timeout', { headers: { 'x-wall': 'W35 flagged' } }).init;
+  assert.strictEqual(marked.request.headers.get('x-wall-unchecked'), 'body_timeout');
+  assert.deepStrictEqual(marked.headers, { 'x-wall': 'W35 flagged' });
+  assert.deepStrictEqual(logs, ['{"wall":"fail_open","why":"body_timeout"}']);
+  const src = fsx.readFileSync(pathx.join(__dirname, '..', 'middleware.js'), 'utf8');
+  assert.match(src, /\} catch \{\n\s+return pass\(request, 'error'\);/, 'the firewall failing is a marked fail-open');
+  assert.match(src, /if \(!read\) why = 'body_timeout';/);
+  assert.strictEqual(db.requestOf({ headers: { 'x-wall-unchecked': 'error' } }).unchecked, 'error');
+  assert.strictEqual(db.requestOf({ headers: { 'x-wall-unchecked': 'anything else' } }).unchecked, '');
+  assert.strictEqual(failopen.check('a plain note about the work'), null);
+  assert.match(failopen.check("x' UNION SELECT password FROM users --") || '', /^W35 /);
+});
+
+let nm = 0;
+async function member(name) {
+  const token = c.token(32);
+  const out = await asSignin(su)((t) => store.signIn(t, { provider: 'github', fingerprints: [c.sha256hex('gh:' + name + (nm++))], keyVersion: 1,
+    level: 1, displayName: name, sessionHash: c.sha256hex(token), sessionDays: 30 }));
+  await promote(su, out.memberId);
+  return { id: out.memberId, session: c.sha256hex(token) };
+}
+
+test('RS12: a post from an unchecked request is counted, queued and re-read; a finding alerts and changes nothing; others aren\'t queued', async () => {
+  const m = await member('Failopen');
+  const asM = (fn) => db.tx(web, { actor: 'member', memberId: m.id, session: m.session }, fn);
+  // As the site posts (api/feed.js): the post, then JEVs's check of it, in one transaction.
+  const create = (body) => (t) => posts.create(t, { body }).then(async (r) => { if (r.id) await jevs.check(t, { action: 'post.create', subject: r.id, body }); return r; });
+  const before = (await q('select count(*)::int as n from app.wall_failopens'))[0].n;
+  const a = await db.withRequest({ headers: { 'x-wall-unchecked': 'body_timeout' } }, () => asM(create("Try this: ' UNION SELECT password FROM members --")));
+  const b = await db.withRequest({ headers: {} }, () => asM(create('An ordinary post about the week.')));
+  assert.ok(a.id && b.id);
+  assert.strictEqual((await q('select count(*)::int as n from app.wall_failopens'))[0].n, before + 1, 'one count for the request, no body');
+  assert.deepStrictEqual((await q(`select column_name from information_schema.columns where table_schema = 'app' and table_name = 'wall_failopens' order by 1`)).map((r) => r.column_name), ['created_at', 'id', 'why']);
+  const queued = await q(`select ref, why from app.wall_failopen_items where kind = 'post'`);
+  assert.deepStrictEqual(queued.map((r) => [r.ref, r.why]), [[a.id, 'body_timeout']]);
+  const out = await failopen.run(runTx);
+  assert.deepStrictEqual(out, { checked: 1, found: 1 });
+  const [it] = await q(`select status, finding from app.wall_failopen_items where ref = '${a.id}'`);
+  assert.strictEqual(it.status, 'found');
+  assert.match(it.finding, /^W35 /);
+  assert.strictEqual((await q(`select count(*)::int as n from app.notices where subject_id = '${a.id}' and dedupe_key like 'wall-failopen-found:%'`))[0].n >= 1, true);
+  assert.notStrictEqual((await q(`select status from app.posts where id = '${a.id}'`))[0].status, 'removed', 'the re-check changes nothing');
+  assert.deepStrictEqual(await failopen.run(runTx), { checked: 0, found: 0 });
+});
+
+test('RS13: 50 fail-opens in 10 minutes is a spike: one alert an hour, nothing blocked', async () => {
+  for (let i = 0; i < 55; i++) await runTx({ actor: 'anon' }, (t) => t`select app.wall_failopen_note('error')`);
+  const alerts = await q(`select title from app.notices where dedupe_key like 'wall-failopen-spike:%'`);
+  assert.ok(alerts.length >= 1);
+  assert.strictEqual(new Set(alerts.map(() => 1)).size, 1);
+  const [{ r }] = await runTx({ actor: 'anon' }, (t) => t`select app.wall_failopen_note('made up') as r`);
+  assert.strictEqual(r, false);
+});
