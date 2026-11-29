@@ -125,12 +125,25 @@ begin
 end $$;
 revoke execute on function app.wall_post_own_words(text) from public;
 
--- A warning about spam, not spam (the review of dee894c): it says so (warning, PSA, scam, fraud, beware, do not send,
--- report it) and carries no way to reach anyone of its own (a contact handle, a phone number, a wallet address, a link).
+-- A warning about spam, not spam (the reviews of dee894c and aa8325b): it says so (warning, PSA, scam, fraud, beware,
+-- do not send, report it), never in negated form ("not a scam", "no scam", "100% legit"), and carries none of spam's
+-- own ways to reach or push anyone: a contact handle (even spaced out, "tele gram: x"), an email address, a phone
+-- number, a wallet address, a link or a bare domain, a first-person ask ("DM me", "message me", "contact us"), a
+-- messaging app named as a route ("my Telegram", "Telegram: x", "on WhatsApp @x"), urgency (now, today, hurry), or
+-- "guaranteed" outside quotation marks (a warning quotes the scam's promise; spam makes it).
 create function app.wall_post_is_warning(p_text text) returns boolean
 language sql immutable set search_path = pg_catalog as $$
-  select coalesce(p_text, '') ~* '\m(warning|psa|scam|scams|scammer|scammers|scammed|fraud|fraudulent|beware|do not send|don''t send|report (it|them|this|these))\M'
-     and coalesce(p_text, '') !~* '((^|[^[:alnum:]_.])@[a-z0-9_]{3,}|t\.me/|wa\.me/|telegram\.me/|https?://|www\.|\+?[0-9][0-9 ().-]{7,}[0-9]|\m(bc1[a-z0-9]{20,70}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[0-9a-f]{40})\M)'
+  with x as (select coalesce(p_text, '') as t,
+                    regexp_replace(coalesce(p_text, ''), '(''[^''\n]{1,120}''|"[^"\n]{1,120}"|“[^”\n]{1,120}”|‘[^’\n]{1,120}’)', ' ', 'g') as unq)
+  select t ~* '\m(warning|psa|scam|scams|scammer|scammers|scammed|fraud|fraudulent|beware|do not send|don''t send|report (it|them|this|these))\M'
+     and t !~* '(\m(not|no|never|isn''t|is not|ain''t)( a| an)? scam|100 ?% legit|\mlegit,? not\M|\mno fraud\M)'
+     and t !~* '((^|[^[:alnum:]_.])@[a-z0-9_]{3,}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|t\.me/|wa\.me/|telegram\.me/|https?://|www\.|\+?[0-9][0-9 ().-]{7,}[0-9]|\m(bc1[a-z0-9]{20,70}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[0-9a-f]{40})\M)'
+     and t !~* '\m[a-z0-9][a-z0-9-]*\.(io|com|net|org|xyz|co|me|app|link|site|online|biz|info|ru|cc|top|club|vip|gg|ly|to)\M'
+     and t !~* '\m(dm|message|msg|contact|text|call|write|reach|ping|whatsapp|telegram|join|add) (me|us)\M'
+     and t !~* '(\m(my|our) (tele ?gram|whats ?app|signal|discord|wechat|line)\M|\m(tele ?gram|whats ?app|t\.me|signal|discord|wechat)\M[[:space:]]*(:|=|@|id\M|handle\M|is\M))'
+     and t !~* '\m(now|today|tonight|hurry|asap|limited time|act fast)\M'
+     and unq !~* '\mguarantee(d|s)?\M'
+  from x
 $$;
 revoke execute on function app.wall_post_is_warning(text) from public;
 

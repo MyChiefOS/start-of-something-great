@@ -2402,7 +2402,7 @@ function app.wall_log(p_limit integer) owner=dog_work execute=dog_work,dog_app l
 function app.wall_metadata_address(p_lower text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=d44431450f5444b896ff74cc7c1a0ec9
 function app.wall_post_flags(p_text text, p_member uuid, p_agent uuid) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=8738458bcec34f5463c6e0db2adb076d
 function app.wall_post_gate() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=abaa16e9aaef2cce1f73d69de3582331
-function app.wall_post_is_warning(p_text text) owner=dog_owner execute=dog_owner language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=fe7204899bd4db54aac850f2c102787a
+function app.wall_post_is_warning(p_text text) owner=dog_owner execute=dog_owner language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=91ce82bee5fe69d742dc982485ccce79
 function app.wall_post_log() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=49ae0d9ac06defdefb86b8c360baea28
 function app.wall_post_own_words(p_text text) owner=dog_owner execute=dog_owner language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=d568787a44f10941284080913a44936b
 function app.wall_post_refusal(p_post uuid) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=322f025d7ea8368ba432f19001862557
