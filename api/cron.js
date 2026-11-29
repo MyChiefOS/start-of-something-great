@@ -49,6 +49,8 @@ async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } 
   const clock = oidc ? 'signed' : 'other';
   if (now() - lastAsked[clock] < SKIP_MS) return reply(res, 200, { ok: true });
   lastAsked[clock] = now();
+  // 099: no model call starts after about 240 s of this run (Vercel stops the function at 300 s).
+  require('../oversight/retry').startRun();
   let out;
   try {
     out = await run({ actor: 'anon' }, (t) => store.timerSlot(t, fromCron(req)));
@@ -110,8 +112,12 @@ async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } 
   // 088: the wiki's health (24 hours without a good run, a feed empty, a feed's own newest entry more than 7 days old):
   // in-app alerts to the administrators, once a day each. Alerts only.
   try { await run({ actor: 'anon' }, (t) => t`select app.wiki_health_check()`); } catch { /* logs nothing (027) */ }
+  // 100: the feed floor: an alert when a threat feed falls to 0 or by more than 80% from the version before. Alerts only.
+  try { await run({ actor: 'anon' }, (t) => t`select app.wiki_feed_floor_check()`); } catch { /* logs nothing (027) */ }
   // 089: open appeals of the Wall's blocks, rechecked under today's rules and wiki.
   try { await run({ actor: 'anon' }, (t) => t`select app.wall_recheck_run()`); } catch { /* logs nothing (027) */ }
+  // 100: what requests the firewall let through unchecked created, read again with the firewall's body check. Alerts only.
+  try { await require('../oversight/failopen').run(run); } catch { /* logs nothing (027) */ }
   // 096: the healer (confirmed incidents, fingerprints through the patch gate, the canary and health watch, sweep-back,
   // tightening, the invariants). At most once every 20 seconds; its own transaction; a failure changes nothing else.
   // Its own budget: 60 seconds for the statement (the function stops taking new incidents after 45), within the route's.
@@ -120,9 +126,18 @@ async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } 
   } catch { /* logs nothing (027) */ }
   // An alert when no healer tick has finished in 15 minutes (its own transaction, so it runs when the tick fails).
   try { await run({ actor: 'anon' }, (t) => t`select app.heal_stale_check()`); } catch { /* logs nothing (027) */ }
+  // 102 (H2): the security agents (the JEVs exploit agent, media review, the keyed random auditor, the blue team, the
+  // lead agent, the sandboxed pen tester), in the database, no model call; before the CSO's claim below, so what they
+  // send it is triaged this minute. Its own transaction; a failure changes nothing else.
+  try { await run({ actor: 'anon' }, async (t) => { await t`set local statement_timeout = '30s'`; await t`select app.sec_run()`; }); } catch { /* logs nothing (027) */ }
   // 077: the random auditor and the day's oversight report (free), then the model reviewers and (088) the AI classifier:
   // on, pay-as-you-go (Aaron, Nov 26), each under its role's daily call cap.
   try { await require('../oversight/roles').run(run, oidc, fetchImpl ? { fetchImpl } : {}); } catch { /* logs nothing (027) */ }
+  // 099: posts the Agentic Wall held for review never wait unseen (an alert a day past 24 hours).
+  try { await run({ actor: 'anon' }, (t) => t`select app.wall_post_held_check()`); } catch { /* logs nothing (027) */ }
+  // 101 (H1, review fix 3): held security findings past their window alert, on their own call, so a failing reviewer
+  // step can't hide them.
+  try { await run({ actor: 'anon' }, (t) => t`select app.reviewer_hold_watch()`); } catch { /* logs nothing (027) */ }
   // 097 (H0, layer passes): the way out and the healer take what was sent to them; expired passes are re-announced up
   // to 3 times, then returned to their sender with one alert. Its own transaction; a failure changes nothing else.
   try { await run({ actor: 'anon' }, (t) => t`select app.route_tick()`); } catch { /* logs nothing (027) */ }

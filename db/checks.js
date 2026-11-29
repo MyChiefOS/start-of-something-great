@@ -22,7 +22,10 @@ const ROUTE_COMPONENTS = {
   exploit_researcher: 'dog_rt_reviewer_exploit_researcher', penetration_tester: 'dog_rt_reviewer_penetration_tester',
   quality_assurance: 'dog_rt_reviewer_quality_assurance', solution_architect: 'dog_rt_reviewer_solution_architect',
   second_look: 'dog_rt_second_look', third_look: 'dog_rt_third_look', cso: 'dog_rt_cso', healer: 'dog_heal',
-  human: 'dog_rt_human', egress: 'dog_rt_egress'
+  human: 'dog_rt_human', egress: 'dog_rt_egress',
+  // 102 (H2): the security agents, each its own component.
+  jev_exploit: 'dog_rt_jev_exploit', media_review: 'dog_rt_media_review', random_auditor: 'dog_rt_random_auditor',
+  blue_team: 'dog_rt_blue_team', lead_agent: 'dog_rt_lead_agent', pen_tester: 'dog_rt_pen_tester'
 };
 const ROUTE_ROLES = Object.values(ROUTE_COMPONENTS).filter((r) => r !== 'dog_heal');
 // The roles that requests act as. dog_signin acts only inside the reviewed sign-in functions below.
@@ -273,6 +276,49 @@ const DEFINERS = {
   // 093: which feeds the active wiki version holds, for the wiki job.
   'app.wiki_held_sources()': { owner: 'dog_work', callers: 'dog_app' },
   'app.work_reviewers_settle()': { owner: 'dog_work', callers: 'dog_app' },
+  // 100 (Resilience): a role's ranked models and the record of a failover (the site's timer).
+  'app.oversight_models(text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.model_failover_note(text, uuid, text, jsonb)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.wiki_feed_floor_check()': { owner: 'dog_work', callers: 'dog_app' },
+  'app.wall_failopen_note(text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.wall_failopen_queue()': { owner: 'dog_owner', callers: '' },
+  'app.wall_failopen_claim(integer)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.wall_failopen_record(uuid, text)': { owner: 'dog_work', callers: 'dog_app' },
+  // 101 (H1, reviewer trust): the timer's canaries, second readings, bench items, served-model notes and tick; the
+  // administrators' summary, bench and pins; the helpers they run inside (no caller); the CSO queue's note trigger
+  // (attached by the queue's owner); and the owner's verdict seals under the H0 keys, which only the work role runs.
+  'app.reviewer_wiki(text)': { owner: 'dog_work', callers: '' },
+  'app.heal_confirmed(text, uuid)': { owner: 'dog_heal', callers: 'dog_work' },
+  'app.reviewer_served_note(text, text, uuid, text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_second_claim(integer)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_second_record(uuid, text, text, text, text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_canary_claim(text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_bench_claim(integer)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_canary_record(uuid, text, text, text, text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_trust_tick()': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_trust_admin()': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_bench_start(text, text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_pin_set(text, text, text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reviewer_submitter(text, uuid)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_alert(text, text, text, text, jsonb)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_item_body(uuid)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_post_body(text)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_extra_room(text)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_pin_check(text, text, text)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_second_ask(text, text, text, uuid, uuid)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_after_record(text, text, uuid, uuid)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_release(uuid)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_other_vendor(text, text)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_canary_make(uuid, text, text, uuid, text)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_share_used(text, text, text)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_flood_alert(text, text)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_track(text)': { owner: 'dog_work', callers: '' },
+  'app.reviewer_learn()': { owner: 'dog_work', callers: '' },
+  'app.reviewer_cso_note()': { owner: 'dog_work', callers: 'dog_owner' },
+  'app.verdict_seal(text, uuid)': { owner: 'dog_owner', callers: 'dog_work' },
+  'app.reviewer_canary_due(text, boolean, text)': { owner: 'dog_owner', callers: 'dog_work' },
+  'app.reviewer_hold_watch()': { owner: 'dog_work', callers: 'dog_app' },
+  'app.verdict_seals_check(integer, text, uuid)': { owner: 'dog_owner', callers: 'dog_work' },
   // 092: the accounts a brake counts together (called only inside posts_limit, by its owner).
   'app.limit_group(uuid)': { owner: 'dog_limits', callers: '' },
   // 092: crews (a split, the guard on a piece's claim and a split task's submission, the whole task done) and the
@@ -639,8 +685,23 @@ const DEFINERS = {
   // 097 3e: the triggers that route posts, Third Look's readings, healer appeals and a person-confirmed incident's
   // outcome, and the one that holds a member's notice until egress releases it; the healer's take of what a person
   // confirmed (the route tick calls it).
-  'app.route_on_post()': { owner: 'dog_owner', callers: '' },
+  // (route_on_post was dropped by 099: the Wall's decision on a post starts its route.)
   'app.route_on_tl()': { owner: 'dog_owner', callers: '' },
+  // 099, the Wall on posts: its gate and log (triggers on posts), the flags it reads, the restore after a false-positive
+  // verdict (a trigger on wall_reviews), and the author's own refusal, which the site reads.
+  'app.wall_post_flags(text, uuid, uuid)': { owner: 'dog_owner', callers: '' },
+  'app.wall_post_gate()': { owner: 'dog_owner', callers: '' },
+  'app.wall_post_log()': { owner: 'dog_owner', callers: '' },
+  'app.wall_post_restore()': { owner: 'dog_owner', callers: '' },
+  'app.wall_post_refusal(uuid)': { owner: 'dog_owner', callers: 'dog_app' },
+  // 099, the review of dee894c: the healer's flags for a named member (the post's author, also on the timer's
+  // recheck), and a model call's retry counted against its role's cap (the site's timer).
+  'app.heal_flags_for(text, uuid)': { owner: 'dog_heal', callers: 'dog_owner' },
+  'app.oversight_note_retry(text)': { owner: 'dog_work', callers: 'dog_app' },
+  // 099, the third review: a post the Wall held, released or removed on Second Look's answer (dog_work's
+  // sl_item_decide calls it), and the timer's daily alert on holds over 24 hours.
+  'app.wall_post_held_decide(uuid, text)': { owner: 'dog_owner', callers: 'dog_work' },
+  'app.wall_post_held_check()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.route_on_appeal()': { owner: 'dog_owner', callers: '' },
   'app.route_on_incident()': { owner: 'dog_owner', callers: '' },
   'app.route_notice_hold()': { owner: 'dog_owner', callers: '' },
@@ -665,7 +726,32 @@ const DEFINERS = {
   'app.route_on_hold()': { owner: 'dog_owner', callers: '' },
   'app.route_on_sl_post()': { owner: 'dog_owner', callers: '' },
   'app.route_human_retract(uuid)': { owner: 'dog_owner', callers: 'dog_app' },
-  'app.route_sl_post_ok(uuid)': { owner: 'dog_owner', callers: 'dog_jevs' }
+  'app.route_sl_post_ok(uuid)': { owner: 'dog_owner', callers: 'dog_jevs' },
+  // 102 (H2), the security agents: the timer's entry point and the administrators' status (each checks who is acting);
+  // the random auditor's keyed draw (its role only, and its own wrapper the owner's step calls); the two checks the
+  // pen tester's sandbox probe may run, and the probe itself (owned by the pen tester's role, so it holds only that
+  // role's rights: one test-data table); the readiness check the CSO's triage reads; the Wall's trigger to the JEVs
+  // exploit agent and media review; the agents' readers, records and alerts (called by nobody else); the CSO's triage.
+  'app.sec_run()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.sec_status()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.route_sample_random_auditor(text, uuid, date)': { owner: 'dog_owner', callers: 'dog_rt_random_auditor' },
+  'app.rt_random_auditor_draw(text, uuid, date)': { owner: 'dog_rt_random_auditor', callers: 'dog_owner' },
+  'app.sec_wall_flags(text)': { owner: 'dog_owner', callers: 'dog_rt_pen_tester' },
+  'app.jev_exploit_scan(text)': { owner: 'dog_owner', callers: 'dog_rt_pen_tester' },
+  'app.pen_probe(text)': { owner: 'dog_rt_pen_tester', callers: 'dog_owner' },
+  'app.sec_ready(text)': { owner: 'dog_owner', callers: 'dog_work' },
+  'app.route_on_wall_sec()': { owner: 'dog_owner', callers: '' },
+  'app.sec_text(text, uuid)': { owner: 'dog_owner', callers: '' },
+  'app.sec_owner_of(text, uuid)': { owner: 'dog_owner', callers: '' },
+  'app.media_review_scan(text, uuid)': { owner: 'dog_owner', callers: '' },
+  'app.sec_has_media(text, uuid)': { owner: 'dog_owner', callers: '' },
+  'app.sec_note(text, text, uuid, text, jsonb)': { owner: 'dog_owner', callers: '' },
+  'app.sec_noted(text, text, uuid, text)': { owner: 'dog_owner', callers: '' },
+  'app.sec_cap_alert(text)': { owner: 'dog_owner', callers: '' },
+  'app.sec_step_failed(text, text)': { owner: 'dog_owner', callers: '' },
+  'app.sec_record_findings(text, text, uuid, jsonb)': { owner: 'dog_owner', callers: '' },
+  'app.sec_raise(text, text, text, text, text, jsonb)': { owner: 'dog_owner', callers: '' },
+  'app.cso_triage()': { owner: 'dog_work', callers: '' }
 };
 // 097: per component, its entry point (only its own role may run it) and its own functions (owned by its role,
 // called by the owner's trigger and tick and by the work role's claim and record functions).
@@ -773,7 +859,12 @@ async function problems(sql, { snapshot } = {}) {
     where (n.nspname in ('app', 'public') or pg_get_userbyid(n.nspowner) = 'dog_owner')
       and c.relkind in ('r', 'p', 'v')
       and coalesce(r.rolname, 'PUBLIC') not in ('dog_owner', 'dog_app', 'dog_signin', 'dog_public', 'dog_limits', 'dog_erase', 'dog_delegate', 'dog_jevs', 'dog_timers', 'dog_log', 'dog_work', 'dog_pay', 'dog_heal')`;
-  for (const g of grants) add(g.name + ' grants ' + g.privilege + ' to ' + g.grantee + '; only dog_owner, dog_app and the narrow roles may hold rights (S1)');
+  // 102 (H2): the one table right a route component holds: the pen tester's sandbox, test data only. Any other right
+  // to any route role is still reported here.
+  for (const g of grants) {
+    if (g.grantee === 'dog_rt_pen_tester' && g.name === 'app.sandbox_test_items' && ['SELECT', 'INSERT', 'DELETE'].includes(g.privilege)) continue;
+    add(g.name + ' grants ' + g.privilege + ' to ' + g.grantee + '; only dog_owner, dog_app and the narrow roles may hold rights (S1)');
+  }
   // dog_signin's rights are pinned exactly by the reviewed snapshot; it holds none on the tables of later features.
 
   // Anywhere outside app: the acting roles may not write, and nothing may be granted to them by name.

@@ -662,6 +662,19 @@ async function handle(req, res, run, { oidc = null } = {}) {
       if (p.refused === 'waiting_limit') {
         return reply(res, 409, { error: 'Your first 3 posts are waiting for review. You can post again once they have been reviewed.' });
       }
+      // 099: the Agentic Wall removed it at once: a clear violation (clear spam, a known malware link, a confirmed
+      // attack's fingerprint). The words are kept for the appeal.
+      if (p.wall && p.wall.held) {
+        return say(202, { id: p.id, status: 'waiting', held: 'wall', rules: p.wall.rules,
+          message: 'Held for review: the Agentic Wall read this as spam framed as a warning (' + p.wall.rules.join(', ') + '). It is not published yet; '
+            + 'the reviewers (Second Look, then a person) will release or remove it. You can see it waiting in Your posts on /feed.' });
+      }
+      if (p.wall) {
+        return say(403, { id: p.id, status: 'removed', refused: 'wall', rules: p.wall.rules, decision: p.wall.decision,
+          error: 'Refused by the Agentic Wall: a clear breach of a published rule (' + p.wall.rules.join(', ') + '; ' + ORIGIN + '/checks). '
+            + 'Text in a code block or a quoted line is never refused. If this is a mistake, appeal with POST /api/work/wall/appeal '
+            + '{"decision": "' + p.wall.decision + '", "reason": "..."}; a cleared appeal puts the post back up by itself.' });
+      }
       const held = heldBy(p.jevs);
       // Which checks asked, by their public names, never a score (031; the UI/UX review, item 9). Best effort: the post
       // is already saved, so a failure here only leaves the names out.

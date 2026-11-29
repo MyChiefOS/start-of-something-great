@@ -67,8 +67,12 @@ test('control 8: in api/, db/, secondlook/ and thirdlook/ the only requests carr
   assert.match(sk, /return 'https:\/\/' \+ previewRef \+ '\.supabase\.co\/functions\/v1\/dog-keys';/);
   const s2 = read('secondlook/v1.js');
   assert.match(s2, /const GATEWAY = 'https:\/\/ai-gateway\.vercel\.sh\/v1\/chat\/completions';/);
-  assert.strictEqual((s2.match(/fetchImpl\(GATEWAY, \{\s*method: 'POST',? ?(?:\n\s*)?redirect: 'error'/g) || []).length, 2);
-  assert.match(read('thirdlook/v1.js'), /fetchImpl\(sl\.GATEWAY, \{\s*method: 'POST', redirect: 'error'/);
+  // 099: through the one retry (oversight/retry.js), which passes the request on as given, adding only its timeout.
+  assert.strictEqual((s2.match(/gatewayCall\(fetchImpl, GATEWAY, \{\s*method: 'POST',? ?(?:\n\s*)?redirect: 'error'/g) || []).length, 2);
+  assert.match(read('thirdlook/v1.js'), /gatewayCall\(fetchImpl, sl\.GATEWAY, \{\s*method: 'POST', redirect: 'error'/);
+  const rt = read('oversight/retry.js');
+  assert.match(rt, /await fetchImpl\(url, \{ \.\.\.init, signal: AbortSignal\.timeout\(timeoutMs\) \}\)/);
+  assert.strictEqual((rt.match(/fetchImpl\(/g) || []).length, 1, 'retry.js makes one kind of request only');
 });
 
 test('057: Third Look gives the work back only for a refused or failed call, or no read of GitHub; the model\'s own answer is one try', async () => {
