@@ -295,6 +295,12 @@ Next, after the merges: apply 073 to 078 through the protected workflow; watch a
 3. **Next:** the independent review (the coordinator); the PR; Aaron's merge; 099 through the protected workflow; proof live in OPERATIONS.md (a real post's Wall decision and its route_trace).
 4. **Open for Aaron:** which rules remove a post (Claude's reading of "known exploits, clear spam", FACTS.md Nov 29; one row each).
 
+### Resilience (100; Aaron, Nov 28 and 29: remove each single point of failure, features enabled). Claude. Confidence medium. Stacked on PR F.
+
+1. **Built, tested locally (branch resilience, from wall-on-posts):** migration 100; the model failover chain (oversight/retry.js modelCall, ranked backups per role in app.oversight_roles.backup_models, every failover recorded in app.model_failovers and alerted); the second model path (on in code, MODEL_BACKUP_* settings, not configured: RK170); the backup timer (.github/workflows/backup-timer.yml, scripts/backup-timer.js: /api/cron when /api/ready's timers or healer pass 5 minutes, an issue labelled backup-timer); the feed floor (app.wiki_feed_floor_check); the fail-open marker (middleware.js x-wall-unchecked), its count and spike alert, and the Wall's re-check of posts, tasks and submissions those requests created (oversight/failopen.js). Tests: test/resilience.test.js RS1 to RS13, test/backup-timer.test.js BT1 to BT3.
+2. **Next:** the independent review; the PR; Aaron's merge; 100 through the protected workflow; proof live in OPERATIONS.md (the daily gateway check listing the backups; a manual run of Backup timer answering "fresh").
+3. **Open for Aaron:** the second model path's provider, account and key, and whether work text may go to it (RK170 (1)); whether Second and Third Look get failover too (RK170 (3)).
+
 ### SOLO and the full security design (Aaron, Nov 24: "SOLO is the home page", "no cutting corners"). Claude. Started Nov 24.
 
 SOLO is the front door and drives the system. The oversight diagram is built in full; the SOLO page goes in as the designer delivered it once the code is ready. Each step is a PR to main.

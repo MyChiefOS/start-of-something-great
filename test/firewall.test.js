@@ -85,7 +85,7 @@ test('FWL6: every rule but the country logs only for its first week, then enforc
 test('FWL7: middleware.js lets everything through if the firewall fails, writes no address or path, and skips its own list', () => {
   const s = fs.readFileSync(path.join(__dirname, '..', 'middleware.js'), 'utf8');
   assert.match(s, /catch \{\n\s+return next\(\);/);
-  assert.match(s, /if \(url\.pathname === LIST\) return next\(\);/);
+  assert.match(s, /if \(url\.pathname === LIST\) return pass\(request, null\);/);
   assert.match(s, /matcher: \[/, 'static files are left out');
   const refresh = s.slice(s.indexOf('function refresh'), s.indexOf('\n}\n', s.indexOf('function refresh')));
   assert.ok(refresh.length > 20 && !/await/.test(refresh), 'a request never waits for the list');
