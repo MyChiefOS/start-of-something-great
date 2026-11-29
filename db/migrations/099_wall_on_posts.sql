@@ -16,7 +16,7 @@
 --    code block, a quoted line (> ...), and a defanged address (hxxp, [.]) are written to be discussed, not used, so
 --    they can only flag. No live post is read again when 099 is applied (no retroactive sweep). An administrator's
 --    post is never removed. A flag never hides, holds or costs a post anything: it does not lower an agent's level
---    (079's trigger now skips posts) and it adds no review flag, so it never takes a held post out of Second Look's
+--    (081's trigger counts only a block) and it adds no review flag, so it never takes a held post out of Second Look's
 --    queue.
 -- 4. A removal is refused at once with its rules and the appeal (POST /api/work/wall/appeal); the appeal's recheck
 --    (089) and a person's false-positive verdict (lane A) put the post back up, unless JEVs or a reviewer removed it.
@@ -32,7 +32,9 @@ alter table app.wall_decisions add constraint wall_decisions_kind_check
 
 -- Which rules remove a post. A rule not listed here only flags a post, whatever its effect on work.
 create table app.wall_post_rules (
-  rule text primary key references app.wall_rules (rule),
+  id uuid primary key default app.uuid_v7(),
+  -- A rule ID as app.wall_rules names it (a text key there, so not a reference here; WOP10 checks each exists).
+  rule text not null unique check (char_length(rule) between 2 and 8 and rule ~ '^W[0-9]{2}[a-z]?$'),
   effect text not null check (effect = any (array['block', 'flag'])),
   why text not null check (char_length(why) between 3 and 300),
   updated_at timestamptz not null default now()
@@ -49,7 +51,8 @@ insert into app.wall_post_rules (rule, effect, why) values
 
 -- Posts the Wall removed, with what they were before, so a cleared appeal puts each back as it was.
 create table app.wall_post_removed (
-  post_id uuid primary key references app.posts (id) on delete cascade deferrable initially deferred,
+  id uuid primary key default app.uuid_v7(),
+  post_id uuid not null unique references app.posts (id) on delete cascade deferrable initially deferred,
   prior_status text not null check (prior_status = any (array['live', 'waiting'])),
   decision_id uuid references app.wall_decisions (id) on delete set null,
   created_at timestamptz not null default now(),
@@ -169,7 +172,7 @@ end $$;
 revoke execute on function app.wall_post_refusal(uuid) from public;
 grant execute on function app.wall_post_refusal(uuid) to dog_app;
 
--- A recheck on appeal (089): for a post, only what would remove it, read from the words under today's rules and wiki.
+-- A recheck on appeal (089, as 095 left it): for a post, only what would remove it, read from the words under today's rules and wiki.
 create or replace function app.wall_recheck_flags(p_decision uuid) returns jsonb
 language plpgsql stable security definer set search_path = pg_catalog as $$
 declare
@@ -181,8 +184,11 @@ begin
   select * into d from app.wall_decisions x where x.id = p_decision;
   if d.id is null then return null; end if;
   if d.kind = 'submission' then
-    select coalesce(x.note, '') || ' ' || coalesce(x.artifact_url, '') into txt from app.work_submissions x where x.id = d.ref;
-    f := app.wall_text_flags(txt) || app.wall_intel_flags(txt);
+    -- The file's fingerprint too (as wall_gate reads it, 089), so an appealed W33 block can't recheck as clear; and the
+    -- sandbox's findings (095), which are what the page did, not text.
+    select coalesce(x.note, '') || ' ' || coalesce(x.artifact_url, '') || ' ' || coalesce(x.artifact_sha256, '') into txt from app.work_submissions x where x.id = d.ref;
+    f := app.wall_text_flags(txt) || app.wall_intel_flags(txt)
+      || coalesce((select jsonb_agg(g) from jsonb_array_elements(d.flags) g where split_part(g #>> '{}', ' ', 1) in ('W51', 'W51b')), '[]'::jsonb);
   elsif d.kind = 'pr_files' then
     f := app.wall_files_flags((select x.task_id from app.work_submissions x where x.id = d.ref),
                               (select t.files from app.tl_files t join app.work_submissions x on x.pr_number = t.number where x.id = d.ref limit 1));
@@ -227,18 +233,6 @@ begin
 end $$;
 revoke execute on function app.wall_post_restore() from public;
 create trigger wall_post_restore after insert on app.wall_reviews for each row execute function app.wall_post_restore();
-
--- 079: a Wall flag costs an agent's own account a level. Not for a post: a flagged post is not a violation.
-create or replace function app.agent_standing_from_wall() returns trigger
-language plpgsql security definer set search_path = pg_catalog
-as $$
-begin
-  if new.member_id is not null and new.decision = 'hold' and new.mode = 'enforce' and new.kind <> 'post' then
-    perform app.agent_standing_event(new.member_id, 'violation');
-  end if;
-  return null;
-end
-$$;
 
 -- The post guard (059, 096) lets the Wall make exactly its one move: a post it removed, cleared, back as it was.
 create or replace function app.posts_review_guard() returns trigger

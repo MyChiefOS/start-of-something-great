@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const sl = require('../secondlook/v1');
 const { maskContacts } = require('../api/_proposals');
 const { maskSecrets } = require('../api/_secrets');
+const { gatewayCall } = require('./retry');
 
 const ROLES = {
   exploit_researcher: 'You look for exploits in finished work, to stop them: code or text that would steal keys, reach internal addresses, run hidden commands, install something on use, or attack the people who use the site.',
@@ -45,23 +46,16 @@ async function review({ role, text, token, model, fetchImpl = fetch }) {
   if (!Object.hasOwn(ROLES, role) && role !== 'classifier') return { error: 'unknown role' };
   if (typeof token !== 'string' || token.length < 20) return { error: 'no identity token' };
   const w = sl.wrap(maskContacts(maskSecrets(String(text == null ? '' : text)).text), crypto.randomBytes(6).toString('hex').toUpperCase(), MAX_READ);
-  let r;
-  // 094: the free tier answers 429 when several reviewers call in the same second; one retry after a short wait,
-  // never more (the next minute's run picks up anything still waiting).
-  for (let attempt = 0; attempt < 2; attempt++) {
-  if (attempt) await new Promise((ok) => setTimeout(ok, RETRY_MS));
-  try {
-    r = await fetchImpl(sl.GATEWAY, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS),
-      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-      body: JSON.stringify({ model, temperature: 0, max_tokens: 200, response_format: { type: 'json_object' },
-        messages: [{ role: 'system', content: system(role) }, { role: 'user', content: 'The work is between ' + w.begin + ' and ' + w.end + '.\n\n' + w.block }] })
-    });
-  } catch (e) {
-    return { error: e && (e.name === 'TimeoutError' || e.name === 'AbortError') ? 'timeout' : 'network' };
-  }
-  if (r.status !== 429) break;
-  }
+  // 094, widened by 099: one retry after a short wait for a dropped connection, a 429 or a 5xx, never more (the next
+  // minute's run picks up anything still waiting).
+  const got = await gatewayCall(fetchImpl, sl.GATEWAY, {
+    method: 'POST', redirect: 'error',
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ model, temperature: 0, max_tokens: 200, response_format: { type: 'json_object' },
+      messages: [{ role: 'system', content: system(role) }, { role: 'user', content: 'The work is between ' + w.begin + ' and ' + w.end + '.\n\n' + w.block }] })
+  }, TIMEOUT_MS, { waitMs: RETRY_MS });
+  if (got.error) return { error: got.error };
+  const r = got.r;
   if (r.status !== 200) return { error: 'gateway ' + r.status };
   let body;
   try { body = await r.json(); } catch { return { error: 'not json' }; }
@@ -140,13 +134,13 @@ async function cso(runTx, token, fetchImpl) {
 
 // One model call with the site's identity token through the AI Gateway; never throws. Returns { content } or { error }.
 async function ask({ token, model, system: sys, user, maxTokens, json, fetchImpl = fetch }) {
-  let r;
-  try {
-    r = await fetchImpl(sl.GATEWAY, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60000),
-      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-      body: JSON.stringify({ model, temperature: 0, max_tokens: maxTokens, ...(json ? { response_format: { type: 'json_object' } } : {}),
-        messages: [{ role: 'system', content: sys }, { role: 'user', content: user }] }) });
-  } catch (e) { return { error: e && (e.name === 'TimeoutError' || e.name === 'AbortError') ? 'timeout' : 'network' }; }
+  // 099: one retry for a dropped connection, a 429 or a 5xx (oversight/retry.js).
+  const got = await gatewayCall(fetchImpl, sl.GATEWAY, { method: 'POST', redirect: 'error',
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ model, temperature: 0, max_tokens: maxTokens, ...(json ? { response_format: { type: 'json_object' } } : {}),
+      messages: [{ role: 'system', content: sys }, { role: 'user', content: user }] }) }, 60000, { waitMs: RETRY_MS });
+  if (got.error) return { error: got.error };
+  const r = got.r;
   if (r.status !== 200) return { error: 'gateway ' + r.status };
   let body;
   try { body = await r.json(); } catch { return { error: 'not json' }; }

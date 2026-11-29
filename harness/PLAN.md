@@ -119,10 +119,10 @@ The table below lists what the site reads. Under route B they come from the brok
 | `DATABASE_URL` | `postgresql://dog_web.nksagchwpyljvjiwolmp:<password>@<region>.pooler.supabase.com:6543/postgres` (Supavisor, transaction mode) | The code refuses anything else (`db/index.js:16-26`). Whether the shared pooler accepts our login is unknown until tried |
 | `DATABASE_CA` | Supabase's root certificate | Public; in `db/certs/supabase-root-2021.crt` |
 | `SESSION_SECRET`, `IP_HASH_KEY`, `FINGERPRINT_KEY_1` | Strong random values | Read from environment variables only (`signin/config.js:16-45`); `IP_HASH_KEY` is base64 |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The site's GitHub OAuth app | FACTS.md: the keys are in Vercel, names unconfirmed. Callback: `https://dayonegreat.com/auth/github/callback` |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Not needed | Aaron's Oct 28 design signs in with a code (a GitHub username, a key file and a one-time code posted through GitHub); there is no site GitHub OAuth app (FACTS.md, Oct 27 and 28). Corrected Nov 29 |
 | `CRON_SECRET` | 16+ characters | Switches on the timers (`api/cron.js:23`) |
 | `X_CLIENT_ID`/`X_CLIENT_SECRET`, `EMAIL_TRANSPORT`, `SES_*` | Leave unset | Phase 1 is GitHub only |
-| `LAUNCH_STAGE` | `public` | Aaron's go-live decision, last |
+| `LAUNCH_STAGE` | Leave unset | launch.json opens the site (stage public, by Aaron's merge of the go-live PR); `LAUNCH_STAGE` in Vercel can only close it, never open it. Go-live needs no setting change. Corrected Nov 29 |
 
 ### Fix 9: Aaron becomes administrator. Recommended by Claude in the go-live PR, decided by Aaron's merge.
 
@@ -287,6 +287,13 @@ Each step is a pull request to main; new checks start in shadow mode (they log w
 Left out to avoid cost (Aaron, Nov 24): the sandbox (micro-VMs and the eBPF sensor), until Aaron approves its cost.
 
 Next, after the merges: apply 073 to 078 through the protected workflow; watch a week of the Wall in shadow (lane A, the digest, false positives); then build holding work (enforce mode) into the verdict step, in its own PR. Open for Aaron: the monthly model cap and the $20 benchmark.
+
+### PR F: the full Wall on posts (099; Aaron, Nov 24 and Nov 29: "Finish all of the PRs ... Follow my intent"). Claude. Confidence medium.
+
+1. **Built, tested locally (branch wall-on-posts, from main b1c6d78):** migration 099, the site's 403 refused "wall", oversight/retry.js, test/wall-on-posts.test.js (WOP1 to WOP9, each failing on main) and test/model-retry.test.js. On at the merge: the Wall on posts in enforce mode, as the Wall is.
+2. **Not repeating solo-f's fault:** only W45, W28 (a full URL) and W52 remove a post, on its own words only; no sweep of live posts; flags never hide, hold or cost a level. The healer's golden set and honest security writing are posted in the tests: none removed.
+3. **Next:** the independent review (the coordinator); the PR; Aaron's merge; 099 through the protected workflow; proof live in OPERATIONS.md (a real post's Wall decision and its route_trace).
+4. **Open for Aaron:** which rules remove a post (Claude's reading of "known exploits, clear spam", FACTS.md Nov 29; one row each).
 
 ### SOLO and the full security design (Aaron, Nov 24: "SOLO is the home page", "no cutting corners"). Claude. Started Nov 24.
 

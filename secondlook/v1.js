@@ -23,6 +23,7 @@
 const { maskSecrets } = require('../api/_secrets');
 const { hasContactInfo, maskContacts, stripHidden } = require('../api/_proposals');
 const { decodeTags } = require('../db/validate');
+const { gatewayCall } = require('../oversight/retry');
 
 const VERSION = 'v1';
 const GATEWAY = 'https://ai-gateway.vercel.sh/v1/chat/completions';
@@ -198,19 +199,16 @@ async function ask({ text, held, accountDays, signIn, token, model, fetchImpl = 
   const w = wrap(maskContacts(text));
   const user = 'The post is between ' + w.begin + ' and ' + w.end + '.\nHeld by these checks: ' + (held.length ? held.join(', ') : 'none')
     + '\nAccount age in days: ' + accountDays + '\nSign-in: ' + signIn + '\n\n' + w.block;
-  let r;
-  try {
-    r = await fetchImpl(GATEWAY, {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-      body: JSON.stringify({ model, temperature: 0, max_tokens: 300, response_format: { type: 'json_object' },
-        messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }] })
-    });
-  } catch (e) {
-    return { error: e && (e.name === 'TimeoutError' || e.name === 'AbortError') ? 'timeout' : 'network' };
-  }
+  // 099: one retry for a dropped connection, a 429 or a 5xx (oversight/retry.js).
+  const got = await gatewayCall(fetchImpl, GATEWAY, {
+    method: 'POST',
+    redirect: 'error',
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ model, temperature: 0, max_tokens: 300, response_format: { type: 'json_object' },
+      messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }] })
+  }, TIMEOUT_MS);
+  if (got.error) return { error: got.error };
+  const r = got.r;
   if (r.status !== 200) return { error: 'gateway ' + r.status };
   let body;
   try { body = await r.json(); } catch { return { error: 'not json' }; }
@@ -255,17 +253,14 @@ async function askQuestion({ question, context = '', token, model = QA_MODELS[0]
   if (String(context).length > 4000) return { error: 'context of at most 4,000 characters' };
   if (!QA_MODELS.includes(model)) return { error: 'model not allowed' };
   if (typeof token !== 'string' || token.length < 20) return { error: 'no identity token' };
-  let r;
-  try {
-    r = await fetchImpl(GATEWAY, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(QA_TIMEOUT_MS),
-      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-      body: JSON.stringify({ model, temperature: 0.2, max_tokens: 900, messages: [{ role: 'system', content: QA_SYSTEM },
-        { role: 'user', content: context ? 'Context:\n' + maskContacts(String(context)) + '\n\nQuestion: ' + maskContacts(q) : maskContacts(q) }] })
-    });
-  } catch (e) {
-    return { error: e && (e.name === 'TimeoutError' || e.name === 'AbortError') ? 'timeout' : 'network' };
-  }
+  const got = await gatewayCall(fetchImpl, GATEWAY, {
+    method: 'POST', redirect: 'error',
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ model, temperature: 0.2, max_tokens: 900, messages: [{ role: 'system', content: QA_SYSTEM },
+      { role: 'user', content: context ? 'Context:\n' + maskContacts(String(context)) + '\n\nQuestion: ' + maskContacts(q) : maskContacts(q) }] })
+  }, QA_TIMEOUT_MS);
+  if (got.error) return { error: got.error };
+  const r = got.r;
   if (r.status !== 200) return { error: 'gateway ' + r.status };
   let body;
   try { body = await r.json(); } catch { return { error: 'not json' }; }

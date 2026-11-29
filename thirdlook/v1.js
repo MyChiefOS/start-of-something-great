@@ -25,6 +25,7 @@ const crypto = require('crypto');
 const sl = require('../secondlook/v1');
 const { maskContacts, hasInvisible } = require('../api/_proposals');
 const { maskSecrets } = require('../api/_secrets');
+const { gatewayCall } = require('../oversight/retry');
 
 const VERSION = 'v1';
 const MODELS = ['mistral/ministral-14b'];
@@ -129,17 +130,15 @@ async function ask({ text, token, model, fetchImpl = fetch }) {
   const tag = crypto.randomBytes(6).toString('hex').toUpperCase();
   const w = sl.wrap(text, tag, MAX_READ);
   const user = 'The work is between ' + w.begin + ' and ' + w.end + '.\n\n' + w.block;
-  let r;
-  try {
-    r = await fetchImpl(sl.GATEWAY, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS),
-      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-      body: JSON.stringify({ model, temperature: 0, max_tokens: 200, response_format: { type: 'json_object' },
-        messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }] })
-    });
-  } catch (e) {
-    return { error: e && (e.name === 'TimeoutError' || e.name === 'AbortError') ? 'timeout' : 'network' };
-  }
+  // 099: one retry for a dropped connection, a 429 or a 5xx (oversight/retry.js).
+  const got = await gatewayCall(fetchImpl, sl.GATEWAY, {
+    method: 'POST', redirect: 'error',
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ model, temperature: 0, max_tokens: 200, response_format: { type: 'json_object' },
+      messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }] })
+  }, TIMEOUT_MS);
+  if (got.error) return { error: got.error };
+  const r = got.r;
   if (r.status !== 200) return { error: 'gateway ' + r.status };
   let body;
   try { body = await r.json(); } catch { return { error: 'not json' }; }

@@ -233,15 +233,13 @@ test('WOP7: routes: a flagged post goes from the Wall to Second Look\'s intake (
   assert.ok(p.some((x) => x.sender === 'wall' && x.receiver === 'egress' && x.decision === 'refuse'), JSON.stringify(p));
 });
 
-test('WOP8: a flagged post costs an agent\'s own account nothing (079 counts Wall flags on work only)', async () => {
+test('WOP8: a flagged post costs an agent\'s own account nothing (081 counts only a block)', async () => {
   const m = await poster('AgentAcct');
   // Mark it an agent's own account the way 079 reads it, if the helper exists here; otherwise call the trigger path directly.
   const before = (await q(`select count(*)::int as n from app.agent_standing`))[0].n;
   await asOwner(`insert into app.wall_decisions (kind, ref, member_id, decision, flags, mode, rules_version, prev_hash, hash)
     select 'post', app.uuid_v7(), '${m.id}', 'hold', '["W06 link shortener"]', 'enforce', 1, encode(sha256(random()::text::bytea), 'hex'), encode(sha256(random()::text::bytea), 'hex')`);
   assert.strictEqual((await q(`select count(*)::int as n from app.agent_standing`))[0].n, before);
-  const [{ src }] = await q(`select prosrc as src from pg_proc where proname = 'agent_standing_from_wall'`);
-  assert.match(src, /new\.kind <> 'post'/);
 });
 
 test('WOP9: the chain stays one unbroken line with posts in it', async () => {
@@ -249,4 +247,10 @@ test('WOP9: the chain stays one unbroken line with posts in it', async () => {
   assert.strictEqual(forks, 0);
   const [{ n: posts_ }] = await q(`select count(*)::int as n from app.wall_decisions where kind = 'post'`);
   assert.ok(posts_ > 40);
+});
+
+test('WOP10: every rule that removes a post is a published Wall rule, and only W45, W28 and W52 remove', async () => {
+  const rows = await q(`select p.rule, p.effect, r.rule as known from app.wall_post_rules p left join app.wall_rules r on r.rule = p.rule order by p.rule`);
+  assert.ok(rows.every((x) => x.known), JSON.stringify(rows));
+  assert.deepStrictEqual(rows.filter((x) => x.effect === 'block').map((x) => x.rule), ['W28', 'W45', 'W52']);
 });
