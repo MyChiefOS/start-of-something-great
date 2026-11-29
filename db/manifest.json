@@ -415,6 +415,10 @@
     {
       "version": "104_earned_reach",
       "sha256": "d9e090f6429364a235e369f7324138d7b145d659940cf7722cea9e42296c114c"
+    },
+    {
+      "version": "105_component_functions",
+      "sha256": "d61efbf9ffdfb0478e4f452f66fc9f8105d506149f5544b2fc0dbcb013d2df4f"
     }
   ]
 }

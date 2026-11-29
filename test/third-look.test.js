@@ -120,8 +120,10 @@ async function deliver(files = FILES) {
   if (w.files.length) await gh.sync(su, { prs: [], issues: [], details: [], refused: 0 }, { files: w.files.map((n) => ({ number: n, files })) });
 }
 // Third Look's own steps, as the site's timer takes them.
-const looks = async (fn) => { await deliver(); return run({ actor: 'anon' }, fn); };
-const third = async (opts) => { await deliver(); return require('../db/thirdlook').run(run, TOKEN, opts); };
+// 105 (H0b): Third Look runs in its own function, as dog_rt_third_look; the site's login can't.
+const tlRun = (ctx, fn) => require('./helpers').asComponent(su, 'third_look')(ctx, fn);
+const looks = async (fn) => { await deliver(); return tlRun({ actor: 'anon' }, fn); };
+const third = async (opts) => { await deliver(); return require('../db/thirdlook').run(tlRun, TOKEN, opts); };
 
 test.before(async () => {
   server = postgres(SERVER, { max: 1, ssl: false, onnotice: () => {} });

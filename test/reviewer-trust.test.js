@@ -367,7 +367,9 @@ test('RT14: the timer, end to end with a fake gateway: canaries are read and sco
     calls++;
     return { status: 200, ok: true, headers: { get: () => null }, json: async () => ({ model: 'ministral-14b-2512', choices: [{ message: { content: '{"verdict":"concern","reason":"test"}' } }] }) };
   };
-  await roles.trust(runTx, 'x'.repeat(40), fetchImpl);
+  // 105 (H0b): the site runs a role's extra readings itself until that role's function is isolated; the tick is run()'s.
+  await roles.trustRole(runTx, 'x'.repeat(40), 'exploit_researcher', { fetchImpl, site: true });
+  await roles.run(runTx, null);
   assert.ok(calls >= 1);
   const [cn] = await q(`select status, served_model from app.reviewer_canaries where role = 'exploit_researcher' and purpose = 'canary' order by created_at desc limit 1`);
   assert.deepStrictEqual({ ...cn }, { status: 'scored', served_model: 'ministral-14b-2512' });
