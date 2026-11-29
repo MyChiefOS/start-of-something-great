@@ -262,7 +262,7 @@ create index reviewer_outcomes_role on app.reviewer_outcomes (role, created_at);
 create table app.reviewer_watch (
   id uuid primary key default app.uuid_v7(),
   role text not null check (char_length(role) between 2 and 40 and role ~ '^[a-z_]+$'),
-  kind text not null check (kind = any (array['drift', 'silent', 'mix', 'served', 'seal', 'learned_miss', 'flood', 'no_vendor', 'unbenched'])),
+  kind text not null check (kind = any (array['drift', 'silent', 'mix', 'served', 'seal', 'learned_miss', 'flood', 'no_vendor', 'unbenched', 'overdue_hold'])),
   detail jsonb not null default '{}'::jsonb check (jsonb_typeof(detail) = 'object' and octet_length(detail::text) <= 2000),
   created_at timestamptz not null default now()
 );
@@ -281,7 +281,45 @@ begin
   end loop;
 end
 $rls$;
-revoke insert on app.reviewer_trust_settings, app.reviewer_role_state from dog_work;
+-- (Review fix 2) The settings and the roles' state are the owner's to change; the work role only reads them, and a
+-- canary is made due only through app.reviewer_canary_due (below, the owner's).
+revoke insert, update on app.reviewer_trust_settings, app.reviewer_role_state from dog_work;
+drop policy reviewer_trust_settings_work on app.reviewer_trust_settings;
+drop policy reviewer_role_state_work on app.reviewer_role_state;
+create policy reviewer_trust_settings_work on app.reviewer_trust_settings for select to dog_work using (true);
+create policy reviewer_role_state_work on app.reviewer_role_state for select to dog_work using (true);
+
+-- (Review fix 2) Making a role's canary due, or clearing it once given: the one change the work role's functions make
+-- to a role's state.
+create function app.reviewer_canary_due(p_role text, p_due boolean, p_why text) returns void
+language sql security definer set search_path = pg_catalog as $$
+  update app.reviewer_role_state x set canary_due = coalesce(p_due, false), due_why = case when p_due then left(p_why, 80) end where x.role = p_role
+$$;
+revoke execute on function app.reviewer_canary_due(text, boolean, text) from public;
+grant execute on function app.reviewer_canary_due(text, boolean, text) to dog_work;
+
+-- (Review fix 5) 097's readiness counts a reviewer's real readings against its daily cap, not H1's canaries, second
+-- readings, audits or bench items (they have their own limit).
+create or replace function app.route_ready(p_c text) returns boolean
+language plpgsql stable set search_path = pg_catalog as $$
+declare r record; s record; n integer; day timestamptz := date_trunc('day', now() at time zone 'UTC') at time zone 'UTC';
+begin
+  if p_c = any (array['classifier', 'exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect', 'cso']) then
+    select * into r from app.oversight_roles x where x.role = p_c;
+    select * into s from app.oversight_settings x where x.singleton;
+    if r.id is null or r.mode <> 'on' or s.monthly_cap_cents = 0 then return false; end if;
+    select count(*) into n from app.oversight_calls c where c.role = p_c and c.purpose = 'review' and c.created_at >= day;
+    return n < r.daily_call_cap;
+  elsif p_c = 'second_look' then
+    if not coalesce((select x.mode <> 'off' from app.sl_settings x where x.singleton), false) then return false; end if;
+    return app.route_looks_today('second_look') < 200;
+  elsif p_c = 'third_look' then
+    select * into s from app.tl_settings x where x.singleton;
+    if s.mode is null or s.mode = 'off' then return false; end if;
+    return app.route_looks_today('third_look') < s.daily_call_cap;
+  end if;
+  return true;
+end $$;
 
 -- Signed verdicts. Only the owner's seal functions write here; append-only, like the route log.
 create table app.verdict_seals (
@@ -356,7 +394,8 @@ end $$;
 -- A model's maker: the part of its gateway ID before the slash.
 create function app.model_vendor(p_model text) returns text
 language sql immutable set search_path = pg_catalog as $$
-  select nullif(split_part(coalesce(p_model, ''), '/', 1), '')
+  -- (Review fix 4) No maker prefix: unknown, never counted as another maker.
+  select case when strpos(coalesce(p_model, ''), '/') > 1 then split_part(p_model, '/', 1) end
 $$;
 revoke execute on function app.model_vendor(text) from public;
 grant execute on function app.model_vendor(text) to dog_work;
@@ -517,7 +556,7 @@ begin
                      and e.created_at > now() - interval '1 day') then
       insert into app.reviewer_pin_events (role, model, from_served, to_served, kind) values (p_role, pin.model, pin.served, s, 'changed');
     end if;
-    update app.reviewer_role_state x set canary_due = true, due_why = 'model changed' where x.role = p_role;
+    perform app.reviewer_canary_due(p_role, true, 'model changed');
     perform app.reviewer_alert(p_role, 'served', 'The model behind the ' || p_role || ' changed',
       'Asked for ' || pin.model || ', pinned to ' || pin.served || ', answered by ' || s || '. A canary is due now; run the bench or set the pin on /api/work/trust.',
       jsonb_build_object('model', pin.model, 'pinned', pin.served, 'served', s));
@@ -599,11 +638,13 @@ language plpgsql stable security definer set search_path = pg_catalog as $$
 declare m text; r record;
 begin
   select x.model, x.backup_models into r from app.oversight_roles x where x.role = p_role;
+  -- A first reading by a model of unknown maker can't be confirmed by "another" maker.
+  if app.model_vendor(p_first) is null then return null; end if;
   foreach m in array coalesce(array[r.model] || r.backup_models, '{}') loop
-    if app.model_vendor(m) is distinct from app.model_vendor(p_first) then return m; end if;
+    if app.model_vendor(m) is not null and app.model_vendor(m) <> app.model_vendor(p_first) then return m; end if;
   end loop;
   select z.m into m from (select x.model as m, x.role from app.oversight_roles x union all select unnest(x.backup_models), x.role from app.oversight_roles x) z
-   where app.model_vendor(z.m) is distinct from app.model_vendor(p_first) order by z.role, z.m limit 1;
+   where app.model_vendor(z.m) is not null and app.model_vendor(z.m) <> app.model_vendor(p_first) order by z.role, z.m limit 1;
   return m;
 end $$;
 
@@ -709,7 +750,7 @@ begin
   end if;
   select * into ts from app.reviewer_trust_settings x where x.singleton;
   select * into r from app.oversight_roles x where x.role = p_role;
-  select * into st from app.reviewer_role_state x where x.role = p_role for update;
+  select * into st from app.reviewer_role_state x where x.role = p_role;
   if not ts.canaries_on or r.id is null or r.mode = 'off' or st.id is null then return; end if;
   if not st.canary_due and exists (select 1 from app.reviewer_canaries c where c.role = p_role and c.purpose = 'canary'
                                      and c.created_at > now() - make_interval(mins => ts.canary_every_minutes)) then return; end if;
@@ -722,7 +763,7 @@ begin
   i := app.reviewer_canary_make(tid, p_role, 'canary', null, r.model);
   insert into app.oversight_calls (role, model, centi_cents, error, purpose) values (p_role, r.model, r.call_price_centi_cents, 'pending', 'canary') returning oversight_calls.id into cid;
   update app.reviewer_canaries c set status = 'claimed', claimed_at = now(), call_id = cid where c.id = i;
-  update app.reviewer_role_state x set canary_due = false, due_why = null where x.role = p_role;
+  perform app.reviewer_canary_due(p_role, false, null);
   return query select c.id, c.model, c.body from app.reviewer_canaries c where c.id = i;
 end $$;
 
@@ -878,10 +919,12 @@ begin
        order by (x.status = 'review' and x.route = 'admin') desc, x.created_at limit 200),
     ranked as (
       select cand.*, row_number() over (partition by cand.who order by (cand.status = 'review' and cand.route = 'admin') desc, cand.created_at) as nth from cand),
+    -- (Review fix 1) Past an account's share an unrouted item is read after everyone else's, never left unread.
+    over as (
+      select ranked.*, (ranked.who is not null and app.reviewer_share_used(p_role, 'submission', ranked.who) + ranked.nth > ts.member_daily_share) as past from ranked),
     picked as (
-      select ranked.id from ranked
-       where ranked.who is null or app.reviewer_share_used(p_role, 'submission', ranked.who) + ranked.nth <= ts.member_daily_share
-       order by (ranked.status = 'review' and ranked.route = 'admin') desc, ranked.created_at limit k),
+      select over.id from over
+       order by over.past, (over.status = 'review' and over.route = 'admin') desc, over.created_at limit k),
     booked as (insert into app.oversight_calls (role, submission_id, model, centi_cents, error)
                select p_role, picked.id, r.model, r.call_price_centi_cents, 'pending' from picked returning oversight_calls.submission_id)
     select b.submission_id, r.model from booked b;
@@ -995,10 +1038,11 @@ begin
          and not exists (select 1 from app.oversight_calls c where c.post_id = p.id and c.role = 'classifier')
        order by p.created_at limit 200),
     ranked as (select cand.*, row_number() over (partition by cand.who order by cand.created_at) as nth from cand),
+    -- (Review fix 1) Past an author's share a post is read after everyone else's, never left unread.
+    over as (
+      select ranked.*, (app.reviewer_share_used('classifier', 'post', ranked.who) + ranked.nth > ts.member_daily_share) as past from ranked),
     picked as (
-      select ranked.id, ranked.body from ranked
-       where app.reviewer_share_used('classifier', 'post', ranked.who) + ranked.nth <= ts.member_daily_share
-       order by ranked.created_at limit k),
+      select over.id, over.body from over order by over.past, over.created_at limit k),
     booked as (insert into app.oversight_calls (role, post_id, model, centi_cents, error)
                select 'classifier', picked.id, r.model, r.call_price_centi_cents, 'pending' from picked returning oversight_calls.post_id)
     select b.post_id, r.model, (select app.reviewer_post_body(picked.body) from picked where picked.id = b.post_id) from booked b;
@@ -1111,7 +1155,7 @@ begin
     n := n + 1;
     if c.verdict = 'ok' and o = 'bad' then
       -- A miss: test this role again at once.
-      update app.reviewer_role_state x set canary_due = true, due_why = 'missed a settled item' where x.role = c.role;
+      perform app.reviewer_canary_due(c.role, true, 'missed a settled item');
       perform app.reviewer_alert(c.role, 'learned_miss', 'The ' || c.role || ' passed something later found bad',
         'It said ok on a ' || case when c.post_id is not null then 'post' else 'submission' end || ' later settled as bad (' || src || '). A canary is due now.',
         jsonb_build_object('call', c.id, 'source', src));
@@ -1202,6 +1246,25 @@ begin
   return jsonb_build_object('released', released, 'learned', learned, 'seals', coalesce(sc -> 'checked', '0'::jsonb));
 end $$;
 
+-- (Review fix 3) A security finding still held 5 minutes past its window means the reviewer-trust tick isn't
+-- releasing it (the tick fails or the timer stopped): one alert. The timer calls this on its own, apart from the tick.
+create function app.reviewer_hold_watch() returns integer
+language plpgsql security definer set search_path = pg_catalog as $$
+declare n integer;
+begin
+  if app.actor_kind() <> all (array['anon', 'system']) then
+    raise exception 'only the site''s timer watches the holds' using errcode = '42501';
+  end if;
+  select count(*) into n from app.reviewer_second r
+   where r.purpose = 'security' and r.released_at is null and r.hold_until < now() - interval '5 minutes';
+  if n > 0 then
+    perform app.reviewer_alert('reviewers', 'overdue_hold', 'Security findings are held past their window',
+      n || ' security finding(s) are still held more than 5 minutes after their hold ended: the reviewer-trust tick is not releasing them. They go on at the next good tick.',
+      jsonb_build_object('held', n));
+  end if;
+  return n;
+end $$;
+
 -- ---- The administrators' side: the summary, the bench and the pins ----
 create function app.reviewer_trust_admin() returns jsonb
 language plpgsql stable security definer set search_path = pg_catalog as $$
@@ -1266,7 +1329,7 @@ begin
   insert into app.reviewer_pins (role, model, served, source, set_by) values (p_role, p_model, btrim(p_served), 'admin', app.current_member())
     on conflict (role, model) do update set served = excluded.served, source = 'admin', set_by = excluded.set_by, created_at = now();
   insert into app.reviewer_pin_events (role, model, from_served, to_served, kind) values (p_role, p_model, old, btrim(p_served), 'set');
-  update app.reviewer_role_state x set canary_due = true, due_why = 'pin set' where x.role = p_role;
+  perform app.reviewer_canary_due(p_role, true, 'pin set');
   ok := exists (select 1 from app.reviewer_bench_runs b where b.role = p_role and b.model = p_model and b.status = 'done' and b.scored > 0
                   and b.finished_at > now() - interval '30 days'
                   and b.hits * 100 >= b.scored * (select s.accuracy_floor_pct from app.reviewer_trust_settings s where s.singleton));
@@ -1286,12 +1349,12 @@ revoke execute on function app.reviewer_submitter(text, uuid), app.reviewer_aler
   app.reviewer_canary_make(uuid, text, text, uuid, text), app.reviewer_canary_claim(text), app.reviewer_bench_claim(integer),
   app.reviewer_canary_record(uuid, text, text, text, text), app.reviewer_share_used(text, text, text), app.reviewer_flood_alert(text, text),
   app.reviewer_track(text), app.reviewer_cso_note(), app.reviewer_learn(), app.reviewer_trust_tick(), app.reviewer_trust_admin(),
-  app.reviewer_bench_start(text, text), app.reviewer_pin_set(text, text, text) from public;
+  app.reviewer_bench_start(text, text), app.reviewer_pin_set(text, text, text), app.reviewer_hold_watch() from public;
 -- The site's timer and administrators (dog_app); everything else runs only inside these.
 grant execute on function app.reviewer_served_note(text, text, uuid, text), app.reviewer_second_claim(integer),
   app.reviewer_second_record(uuid, text, text, text, text), app.reviewer_canary_claim(text), app.reviewer_bench_claim(integer),
   app.reviewer_canary_record(uuid, text, text, text, text), app.reviewer_trust_tick(), app.reviewer_trust_admin(),
-  app.reviewer_bench_start(text, text), app.reviewer_pin_set(text, text, text) to dog_app;
+  app.reviewer_bench_start(text, text), app.reviewer_pin_set(text, text, text), app.reviewer_hold_watch() to dog_app;
 -- The CSO queue's owner attaches the note trigger.
 grant execute on function app.reviewer_cso_note() to dog_owner;
 reset role;

@@ -131,6 +131,9 @@ async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } 
   try { await require('../oversight/roles').run(run, oidc, fetchImpl ? { fetchImpl } : {}); } catch { /* logs nothing (027) */ }
   // 099: posts the Agentic Wall held for review never wait unseen (an alert a day past 24 hours).
   try { await run({ actor: 'anon' }, (t) => t`select app.wall_post_held_check()`); } catch { /* logs nothing (027) */ }
+  // 101 (H1, review fix 3): held security findings past their window alert, on their own call, so a failing reviewer
+  // step can't hide them.
+  try { await run({ actor: 'anon' }, (t) => t`select app.reviewer_hold_watch()`); } catch { /* logs nothing (027) */ }
   // 097 (H0, layer passes): the way out and the healer take what was sent to them; expired passes are re-announced up
   // to 3 times, then returned to their sender with one alert. Its own transaction; a failure changes nothing else.
   try { await run({ actor: 'anon' }, (t) => t`select app.route_tick()`); } catch { /* logs nothing (027) */ }

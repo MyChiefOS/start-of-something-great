@@ -12,6 +12,8 @@ const db = require('../db');
 const c = require('../signin/crypto');
 const store = require('../db/signin');
 const work = require('../db/work');
+const posts = require('../db/posts');
+const jevs = require('../db/jevs');
 const roles = require('../oversight/roles');
 const { asSignin } = require('./helpers');
 
@@ -222,9 +224,11 @@ test('RT6: the exhaustion guard: past an account\'s daily share its routed work 
     got.push(...g);
   }
   assert.ok(got.includes(honest), 'another member is read');
-  assert.strictEqual(subs.filter((s) => got.includes(s)).length, 2, 'two of the three are read');
-  const third = subs.find((s) => !got.includes(s));
-  assert.ok((await hopsOf(third)).includes('exploit_researcher>second_look:hold'), 'the third goes to Second Look, never refused');
+  // Past the share the routed third goes to Second Look (review fix 1: the unrouted pass may still read it, last).
+  const sent = [];
+  for (const x of subs) if ((await hopsOf(x)).includes('exploit_researcher>second_look:hold')) sent.push(x);
+  assert.ok(sent.length >= 1, 'past the share, routed work goes to Second Look, never refused');
+  for (const x of subs) assert.ok(got.includes(x) || sent.includes(x), 'every flood item is read or sent to Second Look');
   assert.strictEqual(await notice('h1:flood:'), 1);
   await settings('member_daily_share = 5000');
   for (const x of got) await record('exploit_researcher', x, 'ok');
@@ -370,4 +374,75 @@ test('RT15: the administrators\' summary: roles, pins, bench runs, second readin
   assert.ok(d.pins.length >= 1 && d.bench.length >= 1 && d.second.length >= 1 && d.watch.length >= 1);
   assert.deepStrictEqual(d.seals.bad.length >= 1, true, 'RT10\'s tampered reading still shows');
   await assert.rejects(db.tx(web, { actor: 'member', memberId: worker.id, session: worker.session, fresh: true }, (t) => work.trust(t)), /administrator/);
+});
+
+// ---- The review of H1 (relayed by the coordinator, Nov 29): one blocking finding and four more ----
+
+test('RT16 (review 1, blocking): one author posts 50 harmless posts and 1 malicious one; past the share the 51st is still read, or goes to Second Look', async () => {
+  await reviewers({ classifier: 'on' });
+  await settings('member_daily_share = 25');
+  // The unrouted path, where the review found the gap: no passes, so nothing goes to Second Look by a route.
+  await q(`update app.route_settings set wired = false`);
+  const flooder = await member('Flooder');
+  // As the site posts: the post, then JEVs's check of it, in one transaction (api/feed.js).
+  const post = (body) => db.tx(web, { actor: 'member', memberId: flooder.id, session: flooder.session }, async (t) => {
+    const x = await posts.create(t, { body });
+    if (x.id) await jevs.check(t, { action: 'post.create', subject: x.id, body });
+    return x;
+  });
+  const made = [];
+  for (let i = 0; i < 50; i++) made.push(await post('Harmless note number ' + i + ' about the reading group.'));
+  const bad = await post('Your account closes today unless you confirm your sign-in at https://login-check.example/now');
+  assert.ok(bad.id, 'the 51st post was made: ' + JSON.stringify(bad) + ' (made ' + made.filter((m) => m.id).length + ' of 50)');
+  for (let i = 0; i < 30; i++) {
+    const got = await timer((t) => t`select * from app.oversight_classify_claim(10)`);
+    if (!got.length) break;
+    for (const g of got) await one((t) => t`select app.oversight_classify_record(${g.post_id}::uuid, 'ok', 'r', null)`);
+  }
+  const [{ n: read }] = await q(`select count(*)::int as n from app.oversight_calls where role = 'classifier' and post_id = '${bad.id}'`);
+  const [{ n: sl }] = await q(`select count(*)::int as n from app.route_passes where item_kind = 'post' and item_ref = '${bad.id}' and sender = 'classifier' and receiver = 'second_look'`);
+  assert.ok(read + sl >= 1, 'the 51st post was neither read nor sent to Second Look');
+  assert.strictEqual(read, 1, 'with no routes it is read (after the share, last)');
+  await q(`update app.route_settings set wired = true`);
+  await settings('member_daily_share = 5000');
+  await reviewers({});
+});
+
+test('RT17 (review 2): the work role reads the settings and the roles\' state but can\'t change them; only the owner can', async () => {
+  for (const sql of ['update app.reviewer_trust_settings set canaries_on = false', 'update app.reviewer_role_state set canary_due = true']) {
+    await assert.rejects(su.begin(async (t) => { await t.unsafe('set local role dog_work'); return t.unsafe(sql); }), /permission denied/, sql);
+  }
+  const [{ on }] = await su.begin(async (t) => { await t.unsafe('set local role dog_work'); return t`select canaries_on as on from app.reviewer_trust_settings`; });
+  assert.strictEqual(on, true);
+  await su.begin(async (t) => { await t.unsafe('set local role dog_owner'); return t.unsafe('update app.reviewer_trust_settings set canary_every_minutes = 60'); });
+});
+
+test('RT18 (review 3): a security finding held past its window alerts, on the timer\'s own call apart from the tick', async () => {
+  await q(`insert into app.reviewer_second (purpose, role, kind, ref, first_model, first_verdict, hold_until) values ('security', 'exploit_researcher', 'submission', gen_random_uuid(), 'mistral/ministral-14b', 'concern', now() - interval '10 minutes')`);
+  const { n } = await one((t) => t`select app.reviewer_hold_watch() as n`);
+  assert.ok(n >= 1);
+  assert.strictEqual(await notice('h1:overdue_hold:reviewers:'), 1);
+  await q(`update app.reviewer_second set released_at = now() where released_at is null and hold_until < now() - interval '5 minutes'`);
+});
+
+test('RT19 (review 4): a model name with no maker prefix is an unknown maker, never "another" one', async () => {
+  const r = await su.begin(async (t) => {
+    await t.unsafe('set local role dog_work');
+    return t`select app.model_vendor('ministral-14b') as a, app.model_vendor('mistral/ministral-14b') as b, app.model_vendor('/x') as c,
+      app.reviewer_other_vendor('exploit_researcher', 'ministral-14b') as d, app.reviewer_other_vendor('exploit_researcher', 'mistral/ministral-14b') as e`;
+  });
+  assert.deepStrictEqual({ a: r[0].a, b: r[0].b, c: r[0].c, d: r[0].d }, { a: null, b: 'mistral', c: null, d: null });
+  assert.ok(r[0].e && !r[0].e.startsWith('mistral/'), 'a known maker still gets another: ' + r[0].e);
+});
+
+test('RT20 (review 5): a reviewer\'s readiness counts only its real readings, not canaries, second readings, audits or bench items', async () => {
+  await reviewers({ quality_assurance: 'on' });
+  await q(`delete from app.oversight_calls where role = 'quality_assurance' and created_at > date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'`);
+  await q(`update app.oversight_roles set daily_call_cap = 2 where role = 'quality_assurance'`);
+  for (const p of ['canary', 'second', 'audit', 'bench', 'canary']) await q(`insert into app.oversight_calls (role, model, centi_cents, purpose) values ('quality_assurance', 'mistral/ministral-14b', 1, '${p}')`);
+  const ready = async () => (await su.begin(async (t) => { await t.unsafe('set local role dog_owner'); return t`select app.route_ready('quality_assurance') as r`; }))[0].r;
+  assert.strictEqual(await ready(), true, 'five extra calls don\'t use up a cap of 2');
+  for (let i = 0; i < 2; i++) await q(`insert into app.oversight_calls (role, model, centi_cents, purpose) values ('quality_assurance', 'mistral/ministral-14b', 1, 'review')`);
+  assert.strictEqual(await ready(), false, 'two real readings do');
+  await reviewers({});
 });
