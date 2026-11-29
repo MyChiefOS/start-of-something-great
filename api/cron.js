@@ -49,6 +49,8 @@ async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } 
   const clock = oidc ? 'signed' : 'other';
   if (now() - lastAsked[clock] < SKIP_MS) return reply(res, 200, { ok: true });
   lastAsked[clock] = now();
+  // 099: no model call starts after about 240 s of this run (Vercel stops the function at 300 s).
+  require('../oversight/retry').startRun();
   let out;
   try {
     out = await run({ actor: 'anon' }, (t) => store.timerSlot(t, fromCron(req)));
@@ -123,6 +125,8 @@ async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } 
   // 077: the random auditor and the day's oversight report (free), then the model reviewers and (088) the AI classifier:
   // on, pay-as-you-go (Aaron, Nov 26), each under its role's daily call cap.
   try { await require('../oversight/roles').run(run, oidc, fetchImpl ? { fetchImpl } : {}); } catch { /* logs nothing (027) */ }
+  // 099: posts the Agentic Wall held for review never wait unseen (an alert a day past 24 hours).
+  try { await run({ actor: 'anon' }, (t) => t`select app.wall_post_held_check()`); } catch { /* logs nothing (027) */ }
   // 097 (H0, layer passes): the way out and the healer take what was sent to them; expired passes are re-announced up
   // to 3 times, then returned to their sender with one alert. Its own transaction; a failure changes nothing else.
   try { await run({ actor: 'anon' }, (t) => t`select app.route_tick()`); } catch { /* logs nothing (027) */ }

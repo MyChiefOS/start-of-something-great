@@ -38,7 +38,13 @@ async function create(t, { body, parent = null }) {
     const [p] = par === null
       ? await t.savepoint((x) => x`insert into app.posts (body) values (${text}) returning id, status, published_at`)
       : await t.savepoint((x) => x`insert into app.posts (body, parent_id) values (${text}, ${par}::uuid) returning id, status, published_at, agent_run, parent_id, root_id`);
-    return { id: p.id, status: p.status, publishedAt: p.published_at, keysHidden: hidden,
+    // 099: the Wall removed it at once (a clear violation): which rules, and the decision to appeal; or held it for the
+    // reviewers (clear spam framed as a warning).
+    let wall = null;
+    if (p.status === 'removed' || p.status === 'waiting') {
+      try { [{ w: wall }] = await t.savepoint((x) => x`select app.wall_post_refusal(${p.id}::uuid) as w`); } catch { wall = null; }
+    }
+    return { id: p.id, status: p.status, publishedAt: p.published_at, keysHidden: hidden, ...(wall ? { wall } : {}),
       ...(par === null ? {} : { agentRun: p.agent_run, parent: p.parent_id, root: p.root_id }) };
   } catch (e) {
     const r = replyRefusal(e);

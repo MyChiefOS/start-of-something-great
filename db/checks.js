@@ -639,8 +639,23 @@ const DEFINERS = {
   // 097 3e: the triggers that route posts, Third Look's readings, healer appeals and a person-confirmed incident's
   // outcome, and the one that holds a member's notice until egress releases it; the healer's take of what a person
   // confirmed (the route tick calls it).
-  'app.route_on_post()': { owner: 'dog_owner', callers: '' },
+  // (route_on_post was dropped by 099: the Wall's decision on a post starts its route.)
   'app.route_on_tl()': { owner: 'dog_owner', callers: '' },
+  // 099, the Wall on posts: its gate and log (triggers on posts), the flags it reads, the restore after a false-positive
+  // verdict (a trigger on wall_reviews), and the author's own refusal, which the site reads.
+  'app.wall_post_flags(text, uuid, uuid)': { owner: 'dog_owner', callers: '' },
+  'app.wall_post_gate()': { owner: 'dog_owner', callers: '' },
+  'app.wall_post_log()': { owner: 'dog_owner', callers: '' },
+  'app.wall_post_restore()': { owner: 'dog_owner', callers: '' },
+  'app.wall_post_refusal(uuid)': { owner: 'dog_owner', callers: 'dog_app' },
+  // 099, the review of dee894c: the healer's flags for a named member (the post's author, also on the timer's
+  // recheck), and a model call's retry counted against its role's cap (the site's timer).
+  'app.heal_flags_for(text, uuid)': { owner: 'dog_heal', callers: 'dog_owner' },
+  'app.oversight_note_retry(text)': { owner: 'dog_work', callers: 'dog_app' },
+  // 099, the third review: a post the Wall held, released or removed on Second Look's answer (dog_work's
+  // sl_item_decide calls it), and the timer's daily alert on holds over 24 hours.
+  'app.wall_post_held_decide(uuid, text)': { owner: 'dog_owner', callers: 'dog_work' },
+  'app.wall_post_held_check()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.route_on_appeal()': { owner: 'dog_owner', callers: '' },
   'app.route_on_incident()': { owner: 'dog_owner', callers: '' },
   'app.route_notice_hold()': { owner: 'dog_owner', callers: '' },

@@ -141,8 +141,12 @@ test("the identity token goes only to Vercel's own AI Gateway, at one fixed addr
   const path = require('path');
   const src = fs.readFileSync(path.join(__dirname, '..', 'secondlook', 'v1.js'), 'utf8');
   assert.deepStrictEqual(src.match(/https?:\/\/[^'"\s)]+/g).filter((u) => !u.includes('example')), ['https://ai-gateway.vercel.sh/v1/chat/completions']);
-  assert.strictEqual((src.match(/fetchImpl\(/g) || []).length, 2, 'two calls');
-  assert.strictEqual((src.match(/fetchImpl\(GATEWAY, \{\s*method: 'POST',? ?(?:\n\s*)?redirect: 'error'/g) || []).length, 2, 'both to GATEWAY, no redirects');
+  // 099: both calls go through the one retry (oversight/retry.js), which sends the request as given plus its timeout.
+  assert.strictEqual((src.match(/gatewayCall\(/g) || []).length, 2, 'two calls');
+  assert.strictEqual((src.match(/fetchImpl\(/g) || []).length, 0, 'no direct request');
+  assert.strictEqual((src.match(/gatewayCall\(fetchImpl, GATEWAY, \{\s*method: 'POST',? ?(?:\n\s*)?redirect: 'error'/g) || []).length, 2, 'both to GATEWAY, no redirects');
+  const rt = fs.readFileSync(path.join(__dirname, '..', 'oversight', 'retry.js'), 'utf8');
+  assert.match(rt, /fetchImpl\(url, \{ \.\.\.init, signal: AbortSignal\.timeout\(timeoutMs\) \}\)/);
   // Only the two routes take it for a model, and only once its Vercel signature and claims check out (RK134,
   // db/sitekeys.js verifiedToken, or tokenCheck where only one action needs it); /api/ready checks it too, and reports only true or false.
   const uses = [];
