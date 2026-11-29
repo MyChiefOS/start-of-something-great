@@ -746,6 +746,7 @@ const DEFINERS = {
   'app.media_review_scan(text, uuid)': { owner: 'dog_owner', callers: '' },
   'app.sec_has_media(text, uuid)': { owner: 'dog_owner', callers: '' },
   'app.sec_note(text, text, uuid, text, jsonb)': { owner: 'dog_owner', callers: '' },
+  'app.sec_noted(text, text, uuid, text)': { owner: 'dog_owner', callers: '' },
   'app.sec_cap_alert(text)': { owner: 'dog_owner', callers: '' },
   'app.sec_step_failed(text, text)': { owner: 'dog_owner', callers: '' },
   'app.sec_record_findings(text, text, uuid, jsonb)': { owner: 'dog_owner', callers: '' },

@@ -401,7 +401,7 @@ Branch h1-reviewer-trust, from resilience. Every feature on as merged (Aaron, No
 
 Design: design/h2-security-agents.md. Branch h2-security-agents (from resilience; no PR yet, as the coordinator asked).
 
-1. **Built, tested locally:** migration 102 (six components with their own roles, keys and daily caps, all on; the sandbox schema; the keyed draw; the CSO's triage inside `cso_claim`), the timer step in api/cron.js, test/security-agents.test.js (SA1 to SA11). Verified: those tests and test/layer-passes.test.js on local Postgres 16, over an uncommitted empty 101.
-2. **Depends on:** H1's 101 (the runner refuses a gap). Apply after H1, or renumber with the coordinator.
+1. **Built, tested locally:** migration 102 (six components with their own roles, keys and daily caps, all on; the sandbox schema; the keyed draw; the CSO's triage inside `cso_claim`), the timer step in api/cron.js, test/security-agents.test.js (SA1 to SA13; SA12 and SA13 from the review of 71bc98b: no agent announces to egress, and the auditor's cap counts only chosen items in keyed-draw order). Verified: those tests and test/layer-passes.test.js on local Postgres 16, over an uncommitted empty 101.
+2. **Depends on:** H1's 101 (the runner refuses a gap). Rebase on H1 when the coordinator says, and make H1's RT4 agree with the CSO's reproduce-first triage.
 3. **Next:** the PR (the coordinator opens it); an independent review (security); Aaron's merge; the migration through the protected workflow; proof live in OPERATIONS.md (`app.sec_status()` with runs today, and one routed finding's `route_trace`).
 4. **Open for Aaron:** the lead-agent reading (a cross-owner campaign correlator); the triage thresholds; the random auditor's rate (1 in 20).
