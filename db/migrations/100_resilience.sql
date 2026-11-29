@@ -8,6 +8,10 @@
 --    answered, which is also written on the reviewer's reading, and the administrators get one alert per role per
 --    day. The daily gateway check (090) now tests the backups too.
 --    The second path (another provider) is on in code and needs an account and key only Aaron can create (RK190).
+-- 2. The backup scheduler is a GitHub workflow (scripts/backup-timer.js); nothing in the database.
+-- 3. The feed floor: an alert (never a block) when any of the wiki's threat feeds, or NVD or KEV, falls to 0 entries
+--    or by more than 80% from its count in the version before. Each feed's count is kept per wiki version
+--    (app.wiki_feed_counts), so a drop alerts on the day it happens, once a feed a day.
 
 -- ---- 1. Ranked backups and the failover record ----
 reset role;
@@ -112,6 +116,77 @@ begin
     union select 'openai/gpt-5-mini' union select 'openai/gpt-5.5') x;
   return ms;
 end $$;
+
+-- ---- 3. The feed floor ----
+reset role;
+set local role dog_owner;
+create table app.wiki_feed_counts (
+  source text primary key check (char_length(source) between 2 and 20 and source ~ '^[a-z_]+$'),
+  version_id uuid,
+  entries integer not null check (entries >= 0),
+  prev_version_id uuid,
+  prev_entries integer check (prev_entries >= 0),
+  checked_at timestamptz not null default now()
+);
+alter table app.wiki_feed_counts enable row level security;
+alter table app.wiki_feed_counts force row level security;
+create policy wiki_feed_counts_owner on app.wiki_feed_counts for all to dog_owner using (true) with check (true);
+create policy wiki_feed_counts_work on app.wiki_feed_counts for all to dog_work using (true) with check (true);
+grant select, insert, update on app.wiki_feed_counts to dog_work;
+reset role;
+set local role dog_work;
+
+create function app.wiki_feed_floor_check() returns jsonb
+language plpgsql security definer set search_path = pg_catalog as $$
+declare
+  v record;
+  k text;
+  n integer;
+  c record;
+  base integer;
+  probs jsonb := '[]'::jsonb;
+  day text := to_char(now() at time zone 'UTC', 'YYYY-MM-DD');
+begin
+  if app.actor_kind() <> all (array['anon', 'system']) then
+    raise exception 'only the site''s timer checks the wiki''s feeds' using errcode = '42501';
+  end if;
+  select * into v from app.wiki_versions x where x.status = 'active';
+  if v.id is null then return jsonb_build_object('problems', probs); end if;
+  foreach k in array array['feodo', 'spamhaus', 'certpl', 'phishtank', 'et', 'cins', 'eset', 'urlhaus', 'threatfox', 'malwarebazaar', 'nvd', 'kev'] loop
+    if k in ('nvd', 'kev') then
+      n := case when (v.sources ->> k) ~ '^[0-9]+$' then (v.sources ->> k)::integer end;
+    else
+      select count(*) into n from app.wiki_indicators i where i.version_id = v.id and i.source = k;
+    end if;
+    select * into c from app.wiki_feed_counts f where f.source = k for update;
+    if not found then
+      if n is not null then insert into app.wiki_feed_counts (source, version_id, entries) values (k, v.id, n); end if;
+      continue;
+    end if;
+    if n is null then continue; end if;
+    if c.version_id is distinct from v.id then
+      update app.wiki_feed_counts f set prev_version_id = c.version_id, prev_entries = c.entries, version_id = v.id, entries = n, checked_at = now()
+       where f.source = k;
+      base := c.entries;
+    else
+      base := c.prev_entries;
+      update app.wiki_feed_counts f set entries = n, checked_at = now() where f.source = k;
+    end if;
+    if n = 0 and coalesce(base, 0) > 0 then
+      probs := probs || jsonb_build_array(k || ': 0 entries (was ' || base || ')');
+    elsif base is not null and base > 0 and n * 5 < base then
+      probs := probs || jsonb_build_array(k || ': ' || n || ' entries, down ' || (100 - (n * 100 / base)) || '% from ' || base);
+    end if;
+  end loop;
+  for k in select jsonb_array_elements_text(probs) loop
+    perform app.notify(null, 'alert', left('Security wiki feed floor: ' || k, 120),
+      'A threat feed fell to nothing or by more than 80% from the version before. The Wall keeps using what the active version holds; an administrator can roll the wiki back one version (POST /api/work/wiki/rollback). Alerts only.',
+      '/checks', null, null, 'wiki-floor:' || split_part(k, ':', 1) || ':' || day);
+  end loop;
+  return jsonb_build_object('problems', probs);
+end $$;
+revoke execute on function app.wiki_feed_floor_check() from public;
+grant execute on function app.wiki_feed_floor_check() to dog_app;
 
 reset role;
 revoke create on schema app from dog_work;
