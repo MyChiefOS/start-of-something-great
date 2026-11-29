@@ -635,16 +635,18 @@ end $$;
 -- differs from the first reading's.
 create function app.reviewer_other_vendor(p_role text, p_first text) returns text
 language plpgsql stable security definer set search_path = pg_catalog as $$
-declare m text; r record;
+declare m text;
 begin
-  select x.model, x.backup_models into r from app.oversight_roles x where x.role = p_role;
   -- A first reading by a model of unknown maker can't be confirmed by "another" maker.
   if app.model_vendor(p_first) is null then return null; end if;
-  foreach m in array coalesce(array[r.model] || r.backup_models, '{}') loop
-    if app.model_vendor(m) is not null and app.model_vendor(m) <> app.model_vendor(p_first) then return m; end if;
-  end loop;
-  select z.m into m from (select x.model as m, x.role from app.oversight_roles x union all select unnest(x.backup_models), x.role from app.oversight_roles x) z
-   where app.model_vendor(z.m) is not null and app.model_vendor(z.m) <> app.model_vendor(p_first) order by z.role, z.m limit 1;
+  -- The role's own model, then its backups by rank (100's app.oversight_backups), then any reviewer's model or backup.
+  select z.m into m from (
+      select x.model as m, 0 as tier, 0 as rank, x.role from app.oversight_roles x where x.role = p_role
+      union all select b.model, 0, b.rank, x.role from app.oversight_backups b join app.oversight_roles x on x.id = b.role_id where x.role = p_role
+      union all select x.model, 1, 0, x.role from app.oversight_roles x
+      union all select b.model, 1, b.rank, x.role from app.oversight_backups b join app.oversight_roles x on x.id = b.role_id) z
+   where app.model_vendor(z.m) is not null and app.model_vendor(z.m) <> app.model_vendor(p_first)
+   order by z.tier, z.role, z.rank, z.m limit 1;
   return m;
 end $$;
 
