@@ -313,6 +313,8 @@ const DEFINERS = {
   'app.reviewer_learn()': { owner: 'dog_work', callers: '' },
   'app.reviewer_cso_note()': { owner: 'dog_work', callers: 'dog_owner' },
   'app.verdict_seal(text, uuid)': { owner: 'dog_owner', callers: 'dog_work' },
+  'app.reviewer_canary_due(text, boolean, text)': { owner: 'dog_owner', callers: 'dog_work' },
+  'app.reviewer_hold_watch()': { owner: 'dog_work', callers: 'dog_app' },
   'app.verdict_seals_check(integer, text, uuid)': { owner: 'dog_owner', callers: 'dog_work' },
   // 092: the accounts a brake counts together (called only inside posts_limit, by its owner).
   'app.limit_group(uuid)': { owner: 'dog_limits', callers: '' },
