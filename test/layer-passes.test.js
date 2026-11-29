@@ -94,6 +94,9 @@ test.before(async () => {
   [{ id: room }] = await q(`select id from app.work_rooms where code = '15-0000'`);
   [{ id: project }] = await q(`insert into app.work_projects (title, room_id, source, poster_member) values ('P', '${room}', 'member', '${admin.id}') returning id`);
   await reviewers({ er: 'off' });
+  // 101 (H1): these tests prove H0's hops alone; H1's hold on security findings and its audit draws are tested in
+  // test/reviewer-trust.test.js.
+  await q(`update app.reviewer_trust_settings set two_vendor_on = false, audit_one_in = 1000, canaries_on = false`);
 });
 test.after(async () => {
   for (const x of [web, su]) if (x) await x.end({ timeout: 5 });
