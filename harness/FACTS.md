@@ -476,7 +476,6 @@ Every instruction Aaron gives that changes the build, with its status, so none i
 | Third review of PR F (relayed by the coordinator), Nov 29: the warning denylist can't hold (spam passed with one warning word; honest warnings were removed). Replaced by a hold-for-review route: clear spam framed as a warning (negation included) is held unpublished for the reviewers (Second Look releases or removes; leave goes to a person), never removed by the Wall alone; without framing it is removed. The author is told (202 held "wall"); a hold waiting over 24 hours alerts once a day. The "guaranteed" and contact denylist is dropped (RISKS.md RK169) | built, not merged | coordinator's relay | 2026-11-29 |
 | Verified Nov 29 (GitHub's docs page "Manage models at scale"): GitHub Models was fully retired on July 30, 2026, so it can't be a keyless second model path. Every other separate provider needs an account or key Aaron would create (RK170). | Resilience PR, Nov 29 |
 | Resilience built Nov 29 on branch resilience (100), stacked on wall-on-posts: model failover across the tier's three models plus a second path switched on but not configured; a backup timer through /api/cron (no new secret); the wiki feed floor; fail-open marking and the Wall's re-check. Built, not proven. | Resilience PR, Nov 29 |
-
 ## Open for Aaron (ask once; record the answer here)
 
 | Question | Asked | Answer |

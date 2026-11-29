@@ -341,6 +341,12 @@ test.before(async () => {
   await q(`insert into app.route_log (kind, detail, chain_pos, prev_hash, hash) values ('announce', '{}', 1000000, '${'5'.repeat(64)}', '${'4'.repeat(64)}')`);
   await q(`insert into app.cso_items (kind, ref, from_component, decision) values ('submission', gen_random_uuid(), 'exploit_researcher', 'security finding')`);
   await q(`insert into app.route_parked (item_kind, item_ref, content_hash, sender, receiver, decision, why) values ('submission', gen_random_uuid(), '${'7'.repeat(64)}', 'wall', 'third_look', 'read link', 'receiver_off')`);
+  // 100: the failover record, the feed counts, the fail-open count and the re-check queue.
+  await q(`insert into app.model_failovers (role, used, tried) values ('cso', 'mistral/ministral-14b', '[{"model":"x/y","why":"gateway 403"}]')`);
+  // (app.oversight_backups is filled by 100 itself.)
+  await q(`insert into app.wiki_feed_counts (source, entries) values ('feodo', 1)`);
+  await q(`insert into app.wall_failopens (why) values ('error')`);
+  await q(`insert into app.wall_failopen_items (kind, ref, why) values ('post', gen_random_uuid(), 'error')`);
   tables = (await q(`select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'app' and c.relkind in ('r', 'p') order by 1`)).map((r) => r.name);
 });
 test.after(async () => {

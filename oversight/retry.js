@@ -86,7 +86,9 @@ const post = (bearer, payload) => ({ method: 'POST', redirect: 'error',
 // onRetry is PR F's counter: it is called for each retry and, here, before each failover call, so every extra call counts
 // against the role's daily cap. A run past its deadline stops the chain at once.
 async function modelCall(fetchImpl, { models, token, payload, timeoutMs, waitMs = WAIT_MS, env = process.env, onRetry = null }) {
-  const list = [...new Set((Array.isArray(models) ? models : []).filter((m) => typeof m === 'string' && MODEL_ID.test(m) && m.length <= 80))].slice(0, MAX_CHAIN);
+  // The role's own model goes as the database named it (as before 100); a backup must look like a model ID.
+  const given = Array.isArray(models) ? models : [];
+  const list = [...new Set(given.filter((m, i) => typeof m === 'string' && m.length >= 1 && m.length <= 80 && (i === 0 || MODEL_ID.test(m))))].slice(0, MAX_CHAIN);
   const tried = [];
   if (typeof token === 'string' && token.length >= 20) {
     for (const [i, m] of list.entries()) {
