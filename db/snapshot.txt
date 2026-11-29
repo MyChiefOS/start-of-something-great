@@ -2062,6 +2062,7 @@ function app.heal_export(p_n integer) owner=dog_heal execute=dog_heal,dog_ghsync
 function app.heal_export_mark(p jsonb) owner=dog_heal execute=dog_heal,dog_ghsync language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=10a16a17dbee3de7b05817e85118bc28
 function app.heal_fingerprint(p_incident uuid) owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=22a84c5779ec9f496d47e3e65fc9e5d7
 function app.heal_flags(p_text text) owner=dog_heal execute=dog_heal,dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=28b3ec713d88dcd4784f3189aeca72a3
+function app.heal_flags_for(p_text text, p_member uuid) owner=dog_heal execute=dog_heal,dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=e3b16217994457f11042dd9ada48f956
 function app.heal_fold(p text) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=cc046b5c9facab7688d9ccf44193979e
 function app.heal_fp_anchor(p_fp uuid) owner=dog_heal execute=dog_heal,dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=uuid body_md5=4fe678e16be9b446e4861a6cd9da60f1
 function app.heal_gate(p_fp uuid) owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=b78574bf7d0d3de4819ce62b7ecbb16c
@@ -2190,6 +2191,7 @@ function app.oversight_classify_record(p_post uuid, p_verdict text, p_reason tex
 function app.oversight_crosscheck_claim() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(week date, reports jsonb, model text) body_md5=d85c27def73ae63b62dbe59a76399f6c
 function app.oversight_crosscheck_record(p_week date, p_verdict text, p_reason text, p_error text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=024c4d9796553e4639d94497f52a0c43
 function app.oversight_item(p_role text, p_sub uuid) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=66d02f8b76ddd385bf249a404328c665
+function app.oversight_note_retry(p_role text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=38b6b6f4f1cd90e5807f79ac805e5a72
 function app.oversight_record(p_role text, p_sub uuid, p_verdict text, p_reason text, p_error text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=1c0ffbe27a073ce063787b0545256cb5
 function app.oversight_report_claim() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(day date, facts jsonb, model text) body_md5=2a4c6a7fd157f5ce932c1b701a193cbc
 function app.oversight_report_record(p_day date, p_narrative text, p_error text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=615a92f36cb61f5d21b6190c30d4d39a
@@ -2398,10 +2400,11 @@ function app.wall_links_record(p jsonb) owner=dog_owner execute=dog_owner,dog_gh
 function app.wall_links_wanted(p_n integer) owner=dog_owner execute=dog_owner,dog_ghsync language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=TABLE(id uuid, url text) body_md5=c03e783908891f9d26adc1e2863905cd
 function app.wall_log(p_limit integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=308eb9dbb31ca741c29a844c477da571
 function app.wall_metadata_address(p_lower text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=d44431450f5444b896ff74cc7c1a0ec9
-function app.wall_post_flags(p_text text, p_member uuid, p_agent uuid) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=d7f2e52cc7f09d44f0e1bbd514cf5b12
+function app.wall_post_flags(p_text text, p_member uuid, p_agent uuid) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=8738458bcec34f5463c6e0db2adb076d
 function app.wall_post_gate() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=abaa16e9aaef2cce1f73d69de3582331
-function app.wall_post_log() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=d989c68d5e2694db3a545657fcab466f
-function app.wall_post_own_words(p_text text) owner=dog_owner execute=dog_owner language=sql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=e181577f4f36e1a6609e544f785f7303
+function app.wall_post_is_warning(p_text text) owner=dog_owner execute=dog_owner language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=fe7204899bd4db54aac850f2c102787a
+function app.wall_post_log() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=49ae0d9ac06defdefb86b8c360baea28
+function app.wall_post_own_words(p_text text) owner=dog_owner execute=dog_owner language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=d568787a44f10941284080913a44936b
 function app.wall_post_refusal(p_post uuid) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=322f025d7ea8368ba432f19001862557
 function app.wall_post_restore() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=f4df2d7c22f04bc5250ca9cbc4726c0e
 function app.wall_recheck_flags(p_decision uuid) owner=dog_owner execute=dog_owner,dog_work language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=8fb33626a7a01b271e8bcab55cee7fea
@@ -4022,7 +4025,7 @@ policy app.jevs_decisions jevs_decisions_jevs_insert cmd=a permissive=true to=do
 policy app.jevs_decisions jevs_decisions_jevs_select cmd=r permissive=true to=dog_jevs using=true check=
 policy app.jevs_decisions jevs_decisions_log_select cmd=r permissive=true to=dog_log using=true check=
 policy app.jevs_decisions jevs_decisions_select cmd=r permissive=true to=dog_app using=(( SELECT app.actor_kind() AS actor_kind) = 'admin'::text) check=
-policy app.jevs_decisions jevs_decisions_wall_select cmd=r permissive=true to=dog_owner using=((subject_kind = 'post'::text) AND (EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE (x.post_id = jevs_decisions.subject_id)))) check=
+policy app.jevs_decisions jevs_decisions_wall_select cmd=r permissive=true to=dog_owner using=((subject_kind = 'post'::text) AND (EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE ((x.post_id = jevs_decisions.subject_id) AND ((x.restored_at IS NULL) OR (x.restored_at = now())))))) check=
 policy app.jevs_marks jevs_marks_erase_delete cmd=d permissive=true to=dog_erase using=true check=
 policy app.jevs_marks jevs_marks_erase_select cmd=r permissive=true to=dog_erase using=true check=
 policy app.jevs_marks jevs_marks_heal_select cmd=r permissive=true to=dog_heal using=true check=
@@ -4150,8 +4153,8 @@ policy app.posts posts_log_select cmd=r permissive=true to=dog_log using=(lane =
 policy app.posts posts_public_select cmd=r permissive=true to=dog_public using=(status = 'live'::text) check=
 policy app.posts posts_select cmd=r permissive=true to=dog_app using=(((( SELECT app.actor_kind() AS actor_kind) = 'member'::text) AND (author_id = ( SELECT app.current_member() AS current_member))) OR ((( SELECT app.actor_kind() AS actor_kind) = 'agent'::text) AND (agent_id = ( SELECT app.current_agent() AS current_agent))) OR (( SELECT app.actor_kind() AS actor_kind) = ANY (ARRAY['admin'::text, 'system'::text]))) check=
 policy app.posts posts_update cmd=w permissive=true to=dog_app using=( SELECT app.is_reviewer() AS is_reviewer) check=( SELECT app.is_reviewer() AS is_reviewer)
-policy app.posts posts_wall_select cmd=r permissive=true to=dog_owner using=(EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE (x.post_id = posts.id))) check=
-policy app.posts posts_wall_update cmd=w permissive=true to=dog_owner using=(EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE (x.post_id = posts.id))) check=(EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE (x.post_id = posts.id)))
+policy app.posts posts_wall_select cmd=r permissive=true to=dog_owner using=(EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE ((x.post_id = posts.id) AND ((x.restored_at IS NULL) OR (x.restored_at = now()))))) check=
+policy app.posts posts_wall_update cmd=w permissive=true to=dog_owner using=(EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE ((x.post_id = posts.id) AND ((x.restored_at IS NULL) OR (x.restored_at = now()))))) check=(EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE ((x.post_id = posts.id) AND ((x.restored_at IS NULL) OR (x.restored_at = now())))))
 policy app.posts posts_work_select cmd=r permissive=true to=dog_work using=true check=
 policy app.rate_limits rate_limits_signin_delete cmd=d permissive=true to=dog_signin using=true check=
 policy app.rate_limits rate_limits_signin_insert cmd=a permissive=true to=dog_signin using= check=true
@@ -4181,7 +4184,7 @@ policy app.review_flags review_flags_jevs_select cmd=r permissive=true to=dog_je
 policy app.review_flags review_flags_jevs_update cmd=w permissive=true to=dog_jevs using=((source = 'classifier'::text) AND (classifier = 'jevs'::text) AND (resolved_at IS NULL)) check=((source = 'classifier'::text) AND (classifier = 'jevs'::text))
 policy app.review_flags review_flags_select cmd=r permissive=true to=dog_app using=(((( SELECT app.actor_kind() AS actor_kind) = 'member'::text) AND (reporter_id = ( SELECT app.current_member() AS current_member))) OR ( SELECT app.is_reviewer() AS is_reviewer)) check=
 policy app.review_flags review_flags_update cmd=w permissive=true to=dog_app using=( SELECT app.is_reviewer() AS is_reviewer) check=( SELECT app.is_reviewer() AS is_reviewer)
-policy app.review_flags review_flags_wall_select cmd=r permissive=true to=dog_owner using=(EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE (x.post_id = review_flags.post_id))) check=
+policy app.review_flags review_flags_wall_select cmd=r permissive=true to=dog_owner using=(EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE ((x.post_id = review_flags.post_id) AND ((x.restored_at IS NULL) OR (x.restored_at = now()))))) check=
 policy app.review_flags review_flags_work_insert cmd=a permissive=true to=dog_work using= check=((source = 'classifier'::text) AND (classifier = 'ai'::text) AND (reporter_id IS NULL))
 policy app.review_flags review_flags_work_select cmd=r permissive=true to=dog_work using=((source = 'classifier'::text) AND (classifier = 'ai'::text)) check=
 policy app.review_public_days review_public_days_jevs cmd=* permissive=true to=dog_jevs using=true check=true

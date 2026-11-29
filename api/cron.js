@@ -49,6 +49,8 @@ async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } 
   const clock = oidc ? 'signed' : 'other';
   if (now() - lastAsked[clock] < SKIP_MS) return reply(res, 200, { ok: true });
   lastAsked[clock] = now();
+  // 099: no model call starts after about 240 s of this run (Vercel stops the function at 300 s).
+  require('../oversight/retry').startRun();
   let out;
   try {
     out = await run({ actor: 'anon' }, (t) => store.timerSlot(t, fromCron(req)));

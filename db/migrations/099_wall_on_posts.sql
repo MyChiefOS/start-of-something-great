@@ -24,8 +24,37 @@
 --    (a flag). The flag is announced as 'flag', not 'hold', so Second Look's item queue takes it (a 'hold' post is the
 --    held-post queue's). Second Look's reject on a post now alerts with the post as its subject.
 
+-- ---- The healer's flags for a named member (its exemptions), for the Wall's post checks and their recheck ----
+grant create on schema app to dog_heal;
+set local role dog_heal;
+create function app.heal_flags_for(p_text text, p_member uuid) returns jsonb
+language plpgsql stable security definer set search_path = pg_catalog as $$
+declare low text; n text; u text[]; h text[]; sh text[]; f jsonb := '[]'::jsonb; r record;
+begin
+  if coalesce(p_text, '') = '' or (select s.paused from app.heal_settings s)
+     or not exists (select 1 from app.heal_fingerprints x where x.status = 'active') then return f; end if;
+  low := app.heal_fold(p_text);
+  n := regexp_replace(low, '[^a-z0-9]+', '', 'g');
+  u := app.heal_urls(low); h := app.heal_hosts(low); sh := app.heal_shas(low);
+  for r in select x.code from app.heal_fingerprints x where x.status = 'active' and app.heal_hit(x.kind, x.value, n, u, h, sh)
+             and not exists (select 1 from app.heal_exemptions e where e.fingerprint_id = x.id and e.member_id = p_member)
+           order by x.code limit 5 loop
+    f := f || jsonb_build_array('W52 healer fingerprint ' || r.code || ' (from a confirmed attack; appeal: POST /api/work/heal/appeal)');
+  end loop;
+  return f;
+end $$;
+revoke execute on function app.heal_flags_for(text, uuid) from public;
+grant execute on function app.heal_flags_for(text, uuid) to dog_owner;
+reset role;
+revoke create on schema app from dog_heal;
+
 -- ---- The log and the post rules ----
 set local role dog_owner;
+-- With the Wall off, a post still goes out by a pass marked "unchecked" (the review of dee894c).
+alter table app.route_routes disable row level security;
+insert into app.route_routes (from_component, decision, to_component) values ('wall', 'unchecked', 'egress');
+alter table app.route_routes enable row level security;
+alter table app.route_routes force row level security;
 alter table app.wall_decisions drop constraint wall_decisions_kind_check;
 alter table app.wall_decisions add constraint wall_decisions_kind_check
   check (kind = any (array['task', 'submission', 'dispute', 'evidence', 'pr_files', 'post']));
@@ -63,40 +92,63 @@ alter table app.wall_post_removed enable row level security;
 alter table app.wall_post_removed force row level security;
 create policy wall_post_removed_owner on app.wall_post_removed for all to dog_owner using (true) with check (true);
 
--- The Wall reads (and puts back) only the posts it removed; it reads JEVs's decisions and reviewers' flags on them.
+-- The Wall reads (and puts back) only the posts it removed and hasn't yet put back (or is putting back now); it reads JEVs's decisions and reviewers' flags on them.
 create policy posts_wall_select on app.posts for select to dog_owner
-  using (exists (select 1 from app.wall_post_removed x where x.post_id = posts.id));
+  using (exists (select 1 from app.wall_post_removed x where x.post_id = posts.id and (x.restored_at is null or x.restored_at = now())));
 create policy posts_wall_update on app.posts for update to dog_owner
-  using (exists (select 1 from app.wall_post_removed x where x.post_id = posts.id))
-  with check (exists (select 1 from app.wall_post_removed x where x.post_id = posts.id));
+  using (exists (select 1 from app.wall_post_removed x where x.post_id = posts.id and (x.restored_at is null or x.restored_at = now())))
+  with check (exists (select 1 from app.wall_post_removed x where x.post_id = posts.id and (x.restored_at is null or x.restored_at = now())));
 create policy jevs_decisions_wall_select on app.jevs_decisions for select to dog_owner
-  using (subject_kind = 'post' and exists (select 1 from app.wall_post_removed x where x.post_id = jevs_decisions.subject_id));
+  using (subject_kind = 'post' and exists (select 1 from app.wall_post_removed x where x.post_id = jevs_decisions.subject_id and (x.restored_at is null or x.restored_at = now())));
 create policy review_flags_wall_select on app.review_flags for select to dog_owner
-  using (exists (select 1 from app.wall_post_removed x where x.post_id = review_flags.post_id));
+  using (exists (select 1 from app.wall_post_removed x where x.post_id = review_flags.post_id and (x.restored_at is null or x.restored_at = now())));
 
--- A post's words as they are used: code blocks, inline code, quoted lines and defanged addresses left out.
+-- A post's words as they are used. Left out: fenced and inline code, quoted lines (> ...) and defanged addresses
+-- (hxxp, [.]), which are written to be discussed, not used. Except (the review of dee894c): every working link
+-- (http:// or https://) counts wherever it is written, since the feed makes it clickable even in code or a quote; a
+-- word that holds a working link is never read as defanged; and an unclosed fence, or code and quotes covering more
+-- than 60% of the post's non-space characters, means the whole post is judged.
 create function app.wall_post_own_words(p_text text) returns text
-language sql immutable set search_path = pg_catalog as $$
-  select regexp_replace(regexp_replace(regexp_replace(regexp_replace(
-           coalesce(p_text, ''),
-           '```.*?(```|$)', ' ', 'g'),
-           '`[^`\n]*`', ' ', 'g'),
-           '(^|\n)[ \t]*>[^\n]*', '\1', 'g'),
-           '[^[:space:]]*(hxxps?|\[\.\]|\(\.\)|\[:\])[^[:space:]]*', ' ', 'gi')
-$$;
+language plpgsql immutable set search_path = pg_catalog as $$
+declare t text := coalesce(p_text, ''); o text; total integer; kept integer; urls text;
+begin
+  if ((char_length(t) - char_length(replace(t, '```', ''))) / 3) % 2 = 1 then return t; end if;
+  o := regexp_replace(t, '```.*?```', ' ', 'g');
+  o := regexp_replace(o, '`[^`\n]*`', ' ', 'g');
+  o := regexp_replace(o, '(^|\n)[ \t]*>[^\n]*', '\1', 'g');
+  total := char_length(regexp_replace(t, '[[:space:]]', '', 'g'));
+  kept := char_length(regexp_replace(o, '[[:space:]]', '', 'g'));
+  if total > 0 and kept * 10 < total * 4 then return t; end if;
+  o := regexp_replace(o, '(^|[[:space:]])(?![^[:space:]]*[hH][tT][tT][pP][sS]?://)[^[:space:]]*(hxxps?|\[\.\]|\(\.\)|\[:\])[^[:space:]]*', '\1', 'gi');
+  select string_agg(m[1], ' ') into urls from regexp_matches(t, '(https?://[^[:space:]<>"''`]+)', 'gi') m;
+  return o || ' ' || coalesce(urls, '');
+end $$;
 revoke execute on function app.wall_post_own_words(text) from public;
+
+-- A warning about spam, not spam (the review of dee894c): it says so (warning, PSA, scam, fraud, beware, do not send,
+-- report it) and carries no way to reach anyone of its own (a contact handle, a phone number, a wallet address, a link).
+create function app.wall_post_is_warning(p_text text) returns boolean
+language sql immutable set search_path = pg_catalog as $$
+  select coalesce(p_text, '') ~* '\m(warning|psa|scam|scams|scammer|scammers|scammed|fraud|fraudulent|beware|do not send|don''t send|report (it|them|this|these))\M'
+     and coalesce(p_text, '') !~* '((^|[^[:alnum:]_.])@[a-z0-9_]{3,}|t\.me/|wa\.me/|telegram\.me/|https?://|www\.|\+?[0-9][0-9 ().-]{7,}[0-9]|\m(bc1[a-z0-9]{20,70}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[0-9a-f]{40})\M)'
+$$;
+revoke execute on function app.wall_post_is_warning(text) from public;
 
 -- Every flag on a post (for the log and the reviewers), and the subset that removes it.
 create function app.wall_post_flags(p_text text, p_member uuid, p_agent uuid) returns jsonb
 language plpgsql stable security definer set search_path = pg_catalog as $$
 declare f jsonb; own text; b jsonb;
 begin
-  f := app.wall_text_flags(p_text) || app.wall_intel_flags(p_text) || app.blue_team_lead(p_member, p_agent);
+  -- The healer's fingerprints with the author's own exemptions (an upheld appeal), whoever runs this (the post's own
+  -- transaction, or the timer's appeal recheck).
+  f := app.wall_text_flags(p_text) || app.wall_intel_flags_wiki(p_text, null) || app.heal_flags_for(p_text, p_member) || app.blue_team_lead(p_member, p_agent);
   own := app.wall_post_own_words(p_text);
-  b := coalesce((select jsonb_agg(x) from jsonb_array_elements(app.wall_text_flags(own) || app.wall_intel_flags(own)) x
+  b := coalesce((select jsonb_agg(x) from jsonb_array_elements(app.wall_text_flags(own) || app.wall_intel_flags_wiki(own, null) || app.heal_flags_for(own, p_member)) x
                    join app.wall_post_rules r on r.rule = split_part(x #>> '{}', ' ', 1) and r.effect = 'block'
                   -- W28 removes a post only for a full URL; an IP, a range or a domain named in prose flags.
-                  where split_part(x #>> '{}', ' ', 1) <> 'W28' or (x #>> '{}') like 'W28 known-bad url %'), '[]'::jsonb);
+                  where (split_part(x #>> '{}', ' ', 1) <> 'W28' or (x #>> '{}') like 'W28 known-bad url %')
+                    -- A warning about spam only flags (W45 stays in the flags for the reviewers).
+                    and not (split_part(x #>> '{}', ' ', 1) = 'W45' and app.wall_post_is_warning(p_text))), '[]'::jsonb);
   -- Each flag once.
   f := coalesce((select jsonb_agg(z.v order by z.o) from (select distinct on (e.v) e.v, e.o from jsonb_array_elements(f) with ordinality e(v, o)
                    order by e.v, e.o) z), '[]'::jsonb);
@@ -134,7 +186,27 @@ declare st record; r jsonb; dec text; prev text; h text; did uuid;
 begin
   if tg_op = 'UPDATE' and new.body is not distinct from old.body then return null; end if;
   select * into st from app.wall_settings;
-  if st.mode = 'off' then return null; end if;
+  if st.mode = 'off' then
+    -- The review of dee894c: with the Wall off a post still takes its route (edge -> wall -> egress, "unchecked"),
+    -- and the administrators hear once a day that posts go unchecked. A failure here never stops the post.
+    begin
+      if coalesce((select x.wired from app.route_settings x where x.singleton), false) then
+        r := app.rt_edge('send', jsonb_build_object('kind', 'post', 'ref', new.id, 'to', 'wall', 'decision', case when tg_op = 'UPDATE' then 'edited' else 'submitted' end));
+        if coalesce((r ->> 'ok')::boolean, false) then
+          perform app.rt_wall('take', jsonb_build_object('kind', 'post', 'ref', new.id));
+          perform app.rt_wall('send', jsonb_build_object('kind', 'post', 'ref', new.id, 'to', 'egress', 'decision', 'unchecked'));
+        end if;
+      end if;
+      perform app.notify(null, 'alert', 'The Agentic Wall is off: posts go unchecked',
+        'Posts are going up without the Wall''s rules while its mode is off. JEVs and the healer still check them.',
+        '/admin/review', 'route', null, 'wall:off:posts:' || to_char(now() at time zone 'UTC', 'YYYY-MM-DD'));
+    exception when others then
+      perform app.notify(null, 'alert', 'A layer pass failed at the Wall',
+        'The route step for a post with the Wall off failed (' || sqlstate || '). The post went ahead.',
+        '/admin/review', 'route', new.id, 'route:fail:post:' || to_char(now() at time zone 'UTC', 'YYYY-MM-DD'));
+    end;
+    return null;
+  end if;
   r := app.wall_post_flags(new.body, new.author_id, new.agent_id);
   dec := case when jsonb_array_length(r -> 'block') > 0 and not exists (select 1 from app.members m where m.id = new.author_id and m.is_admin) then 'block'
               when jsonb_array_length(r -> 'flags') > 0 then 'hold' else 'allow' end;
@@ -450,5 +522,20 @@ begin
   end;
   return p_decision;
 end $$;
+
+-- A model call's retry counts against its role's daily call cap and the month's spend (the review of dee894c): a row
+-- with no subject, so no item's own reading changes.
+create function app.oversight_note_retry(p_role text) returns boolean
+language plpgsql security definer set search_path = pg_catalog as $$
+declare r record;
+begin
+  if app.actor_kind() <> all (array['anon', 'system']) then raise exception 'only the site''s timer notes a retry' using errcode = '42501'; end if;
+  select * into r from app.oversight_roles x where x.role = p_role;
+  if r.id is null then return false; end if;
+  insert into app.oversight_calls (role, model, centi_cents, error) values (r.role, r.model, r.call_price_centi_cents, 'retry');
+  return true;
+end $$;
+revoke execute on function app.oversight_note_retry(text) from public;
+grant execute on function app.oversight_note_retry(text) to dog_app;
 reset role;
 revoke create on schema app from dog_work;

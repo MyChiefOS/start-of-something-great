@@ -648,6 +648,10 @@ const DEFINERS = {
   'app.wall_post_log()': { owner: 'dog_owner', callers: '' },
   'app.wall_post_restore()': { owner: 'dog_owner', callers: '' },
   'app.wall_post_refusal(uuid)': { owner: 'dog_owner', callers: 'dog_app' },
+  // 099, the review of dee894c: the healer's flags for a named member (the post's author, also on the timer's
+  // recheck), and a model call's retry counted against its role's cap (the site's timer).
+  'app.heal_flags_for(text, uuid)': { owner: 'dog_heal', callers: 'dog_owner' },
+  'app.oversight_note_retry(text)': { owner: 'dog_work', callers: 'dog_app' },
   'app.route_on_appeal()': { owner: 'dog_owner', callers: '' },
   'app.route_on_incident()': { owner: 'dog_owner', callers: '' },
   'app.route_notice_hold()': { owner: 'dog_owner', callers: '' },
