@@ -20,8 +20,10 @@
 --     cso             triage (a severity from who found it and what), escalation (critical and high to a person at
 --                     once), and routing through H0 (to the pen tester to reproduce, to a person, to Third Look, out).
 --
---   Push-down only, as 097: no route lets any of these release or approve anything. "no concern" and "clean" carry the
---   Wall's own result out; every finding goes up (to the CSO, or a person). Checks alert, never lock out: nothing here
+--   Push-down only, as 097: no route lets any of these release or approve anything, and none of them sends anything
+--   out. They are side branches off the Wall (and the edge): what they find goes up; when they find nothing the item is
+--   "noted" on the chain and stays where it is, so it leaves only by its main branch (the reviewers, Second Look, a
+--   person), and a member's held notice is released only then (the review of 71bc98b, finding 1). Every finding goes up (to the CSO, or a person). Checks alert, never lock out: nothing here
 --   blocks, hides, holds or removes; an agent off or over its daily cap is rerouted (Second Look, then a person) with
 --   one alert a day, as 097 does for the reviewers.
 --
@@ -88,7 +90,7 @@ insert into app.route_routes (from_component, decision, to_component)
     ('wall', 'flag', 'jev_exploit'), ('wall', 'hold', 'jev_exploit'), ('wall', 'review media', 'media_review'),
     -- The three that start their own items enter at the edge, as every item does.
     ('edge', 'audit', 'random_auditor'), ('edge', 'detected', 'blue_team'), ('edge', 'correlated', 'lead_agent'),
-    ('random_auditor', 'clean', 'egress'), ('random_auditor', 'finding', 'cso'), ('random_auditor', 'finding', 'human'),
+    ('random_auditor', 'finding', 'cso'), ('random_auditor', 'finding', 'human'),
     ('blue_team', 'detection', 'cso'), ('blue_team', 'detection', 'human'),
     ('lead_agent', 'campaign', 'cso'), ('lead_agent', 'campaign', 'human'),
     -- The CSO's full role: reproduce in the sandbox, and escalate to a person.
@@ -97,7 +99,7 @@ insert into app.route_routes (from_component, decision, to_component)
     ('pen_tester', 'not reproduced', 'cso'), ('pen_tester', 'not reproduced', 'human')) v (f, d, t)
   union all
   select r, d, t from unnest(array['jev_exploit', 'media_review']) r,
-    (values ('no concern', 'egress'), ('hold', 'second_look'), ('hold', 'human'), ('security finding', 'cso'), ('security finding', 'human')) v (d, t);
+    (values ('hold', 'second_look'), ('hold', 'human'), ('security finding', 'cso'), ('security finding', 'human')) v (d, t);
 alter table app.route_routes enable row level security;
 
 -- One entry point per new component, which only its own role may run (as 097's loop).
@@ -510,6 +512,15 @@ begin
   return encode(sha256(convert_to(p_kind || '|' || j::text, 'UTF8')), 'hex');
 end $$;
 
+-- A side-branch agent's terminal "noted": nothing found, nothing sent; on the chain as the agent's own entry. It never
+-- counts as the item leaving (only an accepted pass to egress does), so the item's main branch still decides.
+create function app.sec_noted(p_c text, p_kind text, p_ref uuid, p_why text) returns void
+language plpgsql security definer set search_path = pg_catalog as $$
+begin
+  execute format('select app.rt_%s($1, $2)', p_c) using 'note', jsonb_build_object('kind', p_kind, 'ref', p_ref, 'why', 'noted: ' || left(p_why, 180));
+end $$;
+revoke execute on function app.sec_noted(text, text, uuid, text) from public;
+
 -- One run, counted against the agent's cap.
 create function app.sec_note(p_c text, p_kind text, p_ref uuid, p_outcome text, p_detail jsonb) returns void
 language sql security definer set search_path = pg_catalog as $$
@@ -698,8 +709,11 @@ begin
         found := app.jev_exploit_scan(app.sec_text(k, ref));
         top := app.sec_record_findings('jev_exploit', k, ref, found);
         perform app.sec_note('jev_exploit', k, ref, coalesce(top, 'none'), jsonb_build_object('rules', (select jsonb_agg(f ->> 'rule') from jsonb_array_elements(found) f)));
-        perform app.rt_jev_exploit('send', jsonb_build_object('kind', k, 'ref', ref,
-          'to', case when top is null then 'egress' else 'cso' end, 'decision', case when top is null then 'no concern' else 'security finding' end));
+        if top is null then
+          perform app.sec_noted('jev_exploit', k, ref, 'no exploit pattern');
+        else
+          perform app.rt_jev_exploit('send', jsonb_build_object('kind', k, 'ref', ref, 'to', 'cso', 'decision', 'security finding'));
+        end if;
         n_jev := n_jev + 1;
       end loop;
     end if;
@@ -715,9 +729,12 @@ begin
         found := app.media_review_scan(k, ref);
         top := app.sec_record_findings('media_review', k, ref, found);
         perform app.sec_note('media_review', k, ref, coalesce(top, 'none'), jsonb_build_object('rules', (select jsonb_agg(f ->> 'rule') from jsonb_array_elements(found) f)));
-        perform app.rt_media_review('send', jsonb_build_object('kind', k, 'ref', ref,
-          'to', case top when 'high' then 'cso' when 'medium' then 'second_look' else 'egress' end,
-          'decision', case top when 'high' then 'security finding' when 'medium' then 'hold' else 'no concern' end));
+        if top is null then
+          perform app.sec_noted('media_review', k, ref, 'no file finding');
+        else
+          perform app.rt_media_review('send', jsonb_build_object('kind', k, 'ref', ref,
+            'to', case top when 'high' then 'cso' else 'second_look' end, 'decision', case top when 'high' then 'security finding' else 'hold' end));
+        end if;
         n_media := n_media + 1;
       end loop;
     end if;
@@ -725,23 +742,32 @@ begin
   end;
 
   -- 3. The random auditor: a keyed draw over what left by egress in the last day (the Wall's pass, a reviewer's "no
-  --    concern", Second Look's clear), up to 50 draws a minute. A chosen item enters at the edge, is re-read under
-  --    today's Wall rules and exploit patterns, and goes to the CSO (a finding) or back out (clean).
+  --    concern", Second Look's clear), drawn by its key. A chosen item enters at the edge, is re-read under today's Wall
+  --    rules and exploit patterns, and goes to the CSO (a finding) or is noted clean (it is already out).
   begin
     select x.sample_one_in into one_in from app.sec_agents x where x.component = 'random_auditor';
     if wired and app.sec_ready('random_auditor') then
-      for a in select distinct on (p.item_kind, p.item_ref) p.item_kind, p.item_ref from app.route_passes p
-                where p.receiver = 'egress' and p.status = 'accepted' and p.accepted_at > now() - interval '1 day'
-                  and p.decision = any (array['pass', 'no concern', 'clear'])
-                  and p.item_kind = any (array['submission', 'task', 'dispute', 'evidence', 'post', 'pr_files'])
-                  and not exists (select 1 from app.sec_audits s where s.item_kind = p.item_kind and s.item_ref = p.item_ref and s.day = v_day)
-                order by p.item_kind, p.item_ref limit 50 loop
-        exit when not app.sec_ready('random_auditor');
-        draw := app.rt_random_auditor_draw(a.item_kind, a.item_ref, v_day);
+      -- Every candidate is drawn (a draw costs nothing and isn't counted); the chosen are taken in the order of their
+      -- keyed draws, so which items get read under the cap is the key's choice, never their IDs' order (review finding 2).
+      for a in select x.item_kind, x.item_ref, x.keyed from (
+                 select distinct p.item_kind, p.item_ref from app.route_passes p
+                  where p.receiver = 'egress' and p.status = 'accepted' and p.accepted_at > now() - interval '1 day'
+                    and p.decision = any (array['pass', 'no concern', 'clear'])
+                    and p.item_kind = any (array['submission', 'task', 'dispute', 'evidence', 'post', 'pr_files'])
+                    and not exists (select 1 from app.sec_audits s where s.item_kind = p.item_kind and s.item_ref = p.item_ref and s.day = v_day)
+                  limit 2000) cand
+               cross join lateral (select cand.item_kind, cand.item_ref, app.rt_random_auditor_draw(cand.item_kind, cand.item_ref, v_day) as keyed) x
+               order by x.keyed, x.item_kind, x.item_ref loop
+        draw := a.keyed;
         insert into app.sec_audits (item_kind, item_ref, day, draw, chosen) values (a.item_kind, a.item_ref, v_day, draw, draw < 10000 / greatest(one_in, 1))
           on conflict do nothing;
-        perform app.sec_note('random_auditor', a.item_kind, a.item_ref, case when draw < 10000 / greatest(one_in, 1) then 'chosen' else 'skipped' end, jsonb_build_object('draw', draw));
         if draw >= 10000 / greatest(one_in, 1) then continue; end if;
+        -- Only a chosen item is a run against the cap; past the cap, the rest of today's chosen wait for tomorrow's draw.
+        if not app.sec_ready('random_auditor') then
+          update app.sec_audits s set chosen = false, detail = jsonb_build_object('why', 'over the daily cap') where s.item_kind = a.item_kind and s.item_ref = a.item_ref and s.day = v_day;
+          continue;
+        end if;
+        perform app.sec_note('random_auditor', a.item_kind, a.item_ref, 'chosen', jsonb_build_object('draw', draw));
         txt := app.sec_text(a.item_kind, a.item_ref);
         found := app.jev_exploit_scan(txt);
         -- The Wall's blocking rules under today's lists and the healer's fingerprints (the item already passed once).
@@ -756,8 +782,11 @@ begin
         t := app.rt_edge('send', jsonb_build_object('kind', a.item_kind, 'ref', a.item_ref, 'to', 'random_auditor', 'decision', 'audit'));
         if coalesce((t ->> 'ok')::boolean, false) then
           perform app.rt_random_auditor('take', jsonb_build_object('kind', a.item_kind, 'ref', a.item_ref));
-          perform app.rt_random_auditor('send', jsonb_build_object('kind', a.item_kind, 'ref', a.item_ref,
-            'to', case when top is null then 'egress' else 'cso' end, 'decision', case when top is null then 'clean' else 'finding' end));
+          if top is null then
+            perform app.sec_noted('random_auditor', a.item_kind, a.item_ref, 'clean under today''s rules');
+          else
+            perform app.rt_random_auditor('send', jsonb_build_object('kind', a.item_kind, 'ref', a.item_ref, 'to', 'cso', 'decision', 'finding'));
+          end if;
         end if;
         n_audit := n_audit + 1;
       end loop;
