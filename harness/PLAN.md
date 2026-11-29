@@ -385,3 +385,13 @@ Design: design/h0-layer-passes.md. Branch h0-layer-passes (steps 3a to 3d each p
 4d. **3j, before merge:** the CSO is ready only with its model on; otherwise findings and lateral alerts go to the person's inbox, now on /admin/review (GET /api/work/person, POST /api/work/person/decide).
 5. **Next:** Aaron's merge of PR #174; the PR; Aaron's merge; the migration through the protected workflow; proof live in OPERATIONS.md (a real submission's `route_trace` showing it in and back out); then H0b.
 6. **Open for Aaron:** routes for Third Look, healer appeals and posts (proposals in RK168); whether `unrouted_reads` goes off; turning the CSO's model on.
+
+### H1: reviewer trust (101; the H-series, relayed by the coordinator, Nov 29). Claude. Confidence medium.
+
+Branch h1-reviewer-trust, from resilience. Every feature on as merged (Aaron, Nov 28: launch code with features enabled); every check alerts, none switches a reviewer off or refuses work. Limits: RISKS.md RK171. Database guide: db/README.md, "Reviewer trust".
+
+1. **Built, tested locally:** migration 101 (canaries; two-vendor agreement on security findings with a timed hold; watch the watchers; the exhaustion guard; the threat wiki to the reviewers; the bench; learning from verdicts; signed verdicts under the H0 keys; pinning; the confirming audit), the timer's step in oversight/roles.js (`trust`), GET /api/work/trust and POST /api/work/trust/bench and /api/work/trust/pin (administrators), test/reviewer-trust.test.js (RT1 to RT15).
+2. **Fits H0 without a new hop:** a held security finding goes on by the reviewer's existing `security finding` route when released; a flood item past the share goes by the reviewer's existing `hold` route to Second Look; the second reading is written on the CSO's item, never a route of its own.
+3. **Choices made in building, for Aaron to confirm or change** (each a row in `app.reviewer_trust_settings`): a canary an hour per role; a 10-minute hold; the floor 80% over 7 days with at least 5 scored; silent after 6 hours; a 40-point mix shift; a share of 25 readings per account per role a day; 1 in 25 ok readings audited; 80 extra calls per role a day. The canary set (16 templates) is Claude's first. The H0 tests (test/layer-passes.test.js) turn the hold, the audit draws and canaries off so they test H0's hops alone.
+4. **Not built:** a section for reviewer trust on /admin/review (the summary is on GET /api/work/trust; alerts reach the administrators' notices as every other alert does).
+5. **Next:** the PR (the coordinator opens it); an independent review (it touches security); Aaron's merge; 101 through the protected workflow; proof live in OPERATIONS.md (a canary scored, a pin recorded, a seal verified on production).
