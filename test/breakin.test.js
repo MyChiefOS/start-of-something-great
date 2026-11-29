@@ -336,6 +336,16 @@ test.before(async () => {
   await q(`insert into app.route_passes (item_kind, item_ref, content_hash, sender, receiver, decision, expires_at, sender_mac)
            values ('submission', gen_random_uuid(), '${'2'.repeat(64)}', 'edge', 'wall', 'submitted', now() + interval '1 minute', '${'3'.repeat(64)}')`);
   await q(`insert into app.route_refusals (component, caller, op, reason) values ('edge', 'dog_rt_edge', 'accept', 'no_such_pass')`);
+  // 104, Earned Reach: A as a seed, A's score and a flag; a run's graph, mass and result; a self-attack result; a security event.
+  await q(`insert into app.reach_seeds (member_id, reason) values ('${A.id}', 'fixture')`);
+  await q(`insert into app.reach_scores (member_id, score, computed_tier, published_tier) values ('${A.id}', 0.5, 3, 1)`);
+  await q(`insert into app.reach_flags (member_id, kind) values ('${A.id}', 'burst')`);
+  await q(`with r as (select gen_random_uuid() as id) insert into app.reach_nodes (run_id, node, joined_at) select id, '${A.id}', now() from r`);
+  await q(`insert into app.reach_edges (run_id, src, dst, w, last_at) values (gen_random_uuid(), '${A.id}', gen_random_uuid(), 1, now())`);
+  await q(`insert into app.reach_mass (run_id, hop, node, mass) values (gen_random_uuid(), 1, '${A.id}', 1)`);
+  await q(`insert into app.reach_out (run_id, node, score) values (gen_random_uuid(), '${A.id}', 1)`);
+  await q(`insert into app.reach_attack_runs (batch, scenario, passed) values (gen_random_uuid(), 'fixture', true)`);
+  await q(`insert into app.siem_events (source, kind, severity, title, subject_kind, subject_id) values ('reach', 'reach.tier_changed', 1, 'fixture', 'member', '${A.id}')`);
   await q(`insert into app.route_alerts (addressed_to, kind, about) values ('cso', 'lateral', 'edge')`);
   await q(`insert into app.route_log (kind, detail, chain_pos, prev_hash, hash) values ('announce', '{}', 1000000, '${'5'.repeat(64)}', '${'4'.repeat(64)}')`);
   await q(`insert into app.cso_items (kind, ref, from_component, decision) values ('submission', gen_random_uuid(), 'exploit_researcher', 'security finding')`);

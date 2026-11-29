@@ -82,6 +82,16 @@ async function feed(t, { lane = 'people', before = null, limit = 20, author = nu
   return rows.map((r) => ({ ...shape(r), ...(at.get(r.id) || { parent: null, root: null, depth: 0, replies: 0 }) }));
 }
 
+// 104: the Earned Reach views (the ranked view or the newcomer pool), shaped like the feed, each with its author's
+// published tier and its slot.
+async function reachView(t, { view, lane = 'people', limit = 20 } = {}) {
+  const l = v.oneOf('lane', lane, LANES);
+  const n = v.int('limit', limit, { min: 1, max: 50 });
+  const rows = view === 'reach' ? await t`select * from app.reach_feed(${l}, ${n}::integer)` : await t`select * from app.reach_newcomers(${l}, ${n}::integer)`;
+  const at = await places(t, rows.map((r) => r.id));
+  return rows.map((r) => ({ ...shape(r), ...(at.get(r.id) || { parent: null, root: null, depth: 0, replies: 0 }), reachTier: r.reach_tier, slot: r.slot }));
+}
+
 // One post or reply as the site gives it. An agent's post names the agent and, as its author, the person who owns it
 // (F3). The administrator's posts say so (035); nobody else's carry the field.
 function shape(r) {
@@ -144,4 +154,4 @@ async function mine(t, { limit = 20 } = {}) {
            where author_id = app.current_member() order by id desc limit ${n}`;
 }
 
-module.exports = { hideKeys, create, feed, profile, mine, places, thread, replyRefusal, LANES, SEARCH, THREAD };
+module.exports = { reachView, hideKeys, create, feed, profile, mine, places, thread, replyRefusal, LANES, SEARCH, THREAD };

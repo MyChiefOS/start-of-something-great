@@ -331,5 +331,17 @@
   "route_chain_ok": {
     "kind": "boolean only",
     "why": "097: returns whether the route log's hash chain is unbroken: true or false, no row, no item, no account."
+  },
+  "reach_feed": {
+    "kind": "public read",
+    "why": "104, Earned Reach: returns public data (live posts and published tiers, read as dog_public like app.feed) and writes nothing (its body has no insert, update or delete)."
+  },
+  "reach_newcomers": {
+    "kind": "public read",
+    "why": "104, Earned Reach: returns public data (live posts and published tiers, read as dog_public like app.feed) and writes nothing (its body has no insert, update or delete)."
+  },
+  "reach_tier_of": {
+    "kind": "public read",
+    "why": "104, Earned Reach: returns public data (live posts and published tiers, read as dog_public like app.feed) and writes nothing (its body has no insert, update or delete)."
   }
 }

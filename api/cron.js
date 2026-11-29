@@ -112,6 +112,11 @@ async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } 
   try { await run({ actor: 'anon' }, (t) => t`select app.wiki_health_check()`); } catch { /* logs nothing (027) */ }
   // 100: the feed floor: an alert when a threat feed falls to 0 or by more than 80% from the version before. Alerts only.
   try { await run({ actor: 'anon' }, (t) => t`select app.wiki_feed_floor_check()`); } catch { /* logs nothing (027) */ }
+  // 104: Earned Reach's slow oracle (at most once a day: the trust graph, tiers one step a day, the Sybil detector's
+  // alerts) and its daily self-attack on made-up data. Alerts only; nobody is blocked.
+  try { await run({ actor: 'anon' }, (t) => t`select app.reach_tick()`); } catch { /* logs nothing (027) */ }
+  // 104: security events to the SIEM, when SIEM_URL and SIEM_TOKEN are set.
+  try { await require('../oversight/siem').push(run, { fetchImpl }); } catch { /* logs nothing (027) */ }
   // 089: open appeals of the Wall's blocks, rechecked under today's rules and wiki.
   try { await run({ actor: 'anon' }, (t) => t`select app.wall_recheck_run()`); } catch { /* logs nothing (027) */ }
   // 100: what requests the firewall let through unchecked created, read again with the firewall's body check. Alerts only.

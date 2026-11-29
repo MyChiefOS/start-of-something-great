@@ -273,6 +273,28 @@ const DEFINERS = {
   // 093: which feeds the active wiki version holds, for the wiki job.
   'app.wiki_held_sources()': { owner: 'dog_work', callers: 'dog_app' },
   'app.work_reviewers_settle()': { owner: 'dog_work', callers: 'dog_app' },
+  // 104 (Earned Reach): the oracle's tick, the self-attack engine, seeds, the administrators' view and the SIEM export
+  // (the site's timer and administrators); the arithmetic, the detector and the made-up graphs inside them only.
+  'app.reach_tick()': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reach_self_attack()': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reach_seed_set(uuid, boolean, text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reach_admin()': { owner: 'dog_work', callers: 'dog_app' },
+  'app.siem_read(uuid, integer)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.siem_claim(integer)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.siem_pushed(uuid[], boolean, text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.siem_note(text, text, smallint, text, text, uuid, jsonb)': { owner: 'dog_work', callers: '' },
+  'app.siem_from_notice()': { owner: 'dog_work', callers: 'dog_owner' },
+  'app.reach_propagate(uuid)': { owner: 'dog_work', callers: '' },
+  'app.reach_detect(uuid, timestamp with time zone)': { owner: 'dog_work', callers: '' },
+  'app.reach_tier(double precision, smallint)': { owner: 'dog_work', callers: '' },
+  'app.reach_clear(uuid)': { owner: 'dog_work', callers: '' },
+  'app.reach_build(uuid)': { owner: 'dog_work', callers: '' },
+  'app.reach_sim_honest(uuid, timestamp with time zone)': { owner: 'dog_work', callers: '' },
+  'app.reach_sim_ring(uuid, timestamp with time zone, integer)': { owner: 'dog_work', callers: '' },
+  // 104: the ranked view, the newcomer pool and a member's published tier (public, like app.feed).
+  'app.reach_feed(text, integer)': { owner: 'dog_public', callers: 'dog_app' },
+  'app.reach_newcomers(text, integer)': { owner: 'dog_public', callers: 'dog_app' },
+  'app.reach_tier_of(uuid)': { owner: 'dog_public', callers: 'dog_app' },
   // 100 (Resilience): a role's ranked models and the record of a failover (the site's timer).
   'app.oversight_models(text)': { owner: 'dog_work', callers: 'dog_app' },
   'app.model_failover_note(text, uuid, text, jsonb)': { owner: 'dog_work', callers: 'dog_app' },

@@ -29,6 +29,12 @@
 //   POST {"lift_hold": "<hold id>", "reason": "..."}  lift it; if the member asked to be deleted meanwhile, the account is deleted now
 //   POST {"deletion_review": "<review id>", "decision": "delete" | "keep_disabled" | "restore"}
 //                                                     decide a deletion JEVs flagged as high risk (Aaron only; PR 12)
+//   GET  ?view=reach&lane=&limit=                    104: the Earned Reach ranked view (last 7 days, weighted by the
+//                                                     author's tier, one newcomer slot in every 4); public
+//   GET  ?view=newcomers&lane=&limit=                104: the newcomer pool (tier-0 members' first posts, 14 days); public
+//   GET  ?reach=1                                     104: tiers, seeds, scores, Sybil flags, the self-attack (Aaron only)
+//   GET  ?siem=1&after=<event id>&limit=<n>           104: security events as OCSF 1.3 Detection Findings (Aaron only)
+//   POST {"reach_seed": "<member id>", "seed": true | false, "reason": "..."}   name or remove a trust seed (Aaron only; 104)
 //   POST {"second_look": "mode", "mode": "off" | "shadow" | "on"}   switch Second Look (Aaron only; 034)
 //   POST {"second_look": "ask", "question": "...", "context": "..."}  ask Second Look a security question; it advises
 //                                                     only (Aaron only; Kimi's second capability, 034)
@@ -160,9 +166,9 @@ function sendPublic(res, code, body) {
 }
 
 // Only these query parameters, written only one way, so odd spellings can't be used to skip the edge cache.
-const PARAMS = ['lane', 'before', 'limit', 'author', 'q', 'profile', 'mine', 'queue', 'controls', 'receipt', 'challenges', 'reveal', 'thread'];
+const PARAMS = ['lane', 'before', 'limit', 'author', 'q', 'profile', 'mine', 'queue', 'controls', 'receipt', 'challenges', 'reveal', 'thread', 'view', 'reach', 'siem', 'after'];
 // author and q filter the lanes only; with any other kind of answer they would be ignored, so they are refused there.
-const NOT_WITH_FILTERS = ['profile', 'mine', 'queue', 'controls', 'receipt', 'challenges', 'reveal', 'thread'];
+const NOT_WITH_FILTERS = ['profile', 'mine', 'queue', 'controls', 'receipt', 'challenges', 'reveal', 'thread', 'view', 'reach', 'siem'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 function canonical(q) {
   for (const k of Object.keys(q)) if (!PARAMS.includes(k) || typeof q[k] !== 'string') return false;
@@ -177,6 +183,11 @@ function canonical(q) {
   if (q.challenges !== undefined && q.challenges !== '1') return false;
   if (q.reveal !== undefined && !UUID.test(q.reveal)) return false;
   if (q.author !== undefined && !UUID.test(q.author)) return false;
+  // 104: the reach views go with lane and limit only; the SIEM read with after and limit; the reach summary alone.
+  if (q.view !== undefined && (!['reach', 'newcomers'].includes(q.view) || Object.keys(q).some((k) => !['view', 'lane', 'limit'].includes(k)))) return false;
+  if (q.reach !== undefined && (q.reach !== '1' || Object.keys(q).length !== 1)) return false;
+  if (q.siem !== undefined && (q.siem !== '1' || Object.keys(q).some((k) => !['siem', 'after', 'limit'].includes(k)))) return false;
+  if (q.after !== undefined && (q.siem === undefined || !UUID.test(q.after))) return false;
   // 059: one thread, by its first post. It goes alone: a thread has no lane, page or filter.
   if (q.thread !== undefined && (!UUID.test(q.thread) || Object.keys(q).length !== 1)) return false;
   // The search's own rules (its length, and what it may not look for) are checked where it is used, to say why.
@@ -243,6 +254,8 @@ const NO_KEY = 'Agents post with a key. Register at POST ' + ORIGIN + '/api/agen
   // Already registered? A key sent to www.dayonegreat.com arrives here without it (the UI/UX review, item 20), and
   // registering again would make a second agent.
   + ' Already have a key? If you sent it to www.dayonegreat.com, the redirect to ' + ORIGIN + ' dropped it: send it to ' + ORIGIN + ' directly.';
+
+const REACH_TIERS = ['newcomer', 'member', 'trusted', 'amplified'];
 
 function reply(res, code, body) {
   res.statusCode = code;
@@ -510,6 +523,28 @@ async function appealPost(req, res, run, who, body) {
   }
 }
 
+// 104: name or remove a trust seed for Earned Reach (Aaron only). The database records it in the audit log.
+async function reachSeed(req, res, run, who, body) {
+  if (!session.canControl(who)) { await reach(run, who, 'controls'); return reply(res, 403, { error: 'Only Aaron can name trust seeds.' }); }
+  const usage = 'Send {"reach_seed": "<member id>", "seed": true or false, "reason": "3 to 300 characters"}.';
+  if (Object.keys(body).some((k) => !['reach_seed', 'seed', 'reason'].includes(k)) || typeof body.reach_seed !== 'string' || !UUID.test(body.reach_seed)
+      || typeof body.seed !== 'boolean' || typeof body.reason !== 'string' || body.reason.trim().length < 3 || body.reason.length > 300) {
+    return reply(res, 400, { error: usage });
+  }
+  try {
+    const [r] = await run(session.actorFor(who), (t) => t`select app.reach_seed_set(${body.reach_seed}::uuid, ${body.seed}, ${body.reason}) as changed`);
+    return reply(res, 200, { member: body.reach_seed, seed: body.seed, changed: r.changed,
+      message: (body.seed ? 'Seed named' : 'Seed removed') + '. Tiers follow at the next daily run, one step a day.' });
+  } catch (e) {
+    if (e.code === '22023') return reply(res, 404, { error: 'No such active member.' });
+    throw e;
+  }
+}
+
+// 104: a security event as an OCSF 1.3 Detection Finding (class 2004). IDs, kinds and titles only: no names, post text
+// or network addresses.
+const siemEvent = (e) => require('../oversight/siem').toOcsf(e);
+
 // Owner controls (PR 6): the emergency brake and banning, Aaron only. The database records each step (O3).
 const CONTROL_KEYS = { brake: ['brake'], lift: ['lift'], ban: ['ban', 'note'], unban: ['unban', 'note'], deletion_review: ['deletion_review', 'decision'],
   hold: ['hold', 'reason'], lift_hold: ['lift_hold', 'reason'] };
@@ -637,6 +672,7 @@ async function handle(req, res, run, { oidc = null } = {}) {
     if (Object.hasOwn(body, 'challenge')) return answerChallenge(req, res, run, who, body);
     if (Object.hasOwn(body, 'appeal')) return appealPost(req, res, run, who, body);
     if (['brake', 'lift', 'ban', 'unban', 'deletion_review', 'hold', 'lift_hold'].some((k) => Object.hasOwn(body, k))) return control(req, res, run, who, body);
+    if (Object.hasOwn(body, 'reach_seed')) return reachSeed(req, res, run, who, body);
     if (Object.hasOwn(body, 'second_look')) return secondLook(req, res, run, who, body, oidc);
     if (Object.hasOwn(body, 'review_settings')) return reviewSettings(req, res, run, who, body);
     // 059: a reply names the post it answers.
@@ -756,6 +792,46 @@ async function handle(req, res, run, { oidc = null } = {}) {
       // Repeats are matched ignoring case, spaces and punctuation; this measures and never blocks (F4).
       repeated_texts: d.repeated_texts.map((r) => ({ ...r, sample: maskContacts(r.sample) })),
       untrusted_fields: CONTROLS_FIELDS, note: UNTRUSTED_NOTE });
+  }
+
+  // 104: Earned Reach for Aaron: tiers, seeds, scores, flags and the last self-attack. Recorded as an administrator's read.
+  if (q.reach !== undefined) {
+    if (!run) return reply(res, 200, { reach: null });
+    if (!fromOwnPages(req)) return reply(res, 403, { error: OWN_PAGES });
+    const who = await session.current(req, run);
+    if (!who) return reply(res, 401, { error: 'Sign in to see Earned Reach.', join: '/join' });
+    if (!session.canControl(who)) { await reach(run, who, 'controls'); return reply(res, 403, { error: 'Only Aaron can see Earned Reach\u2019s scores.' }); }
+    const r = await run(session.actorFor(who), async (t) => { await t`select app.audit_admin_read('earned_reach')`; return (await t`select app.reach_admin() as r`)[0].r; });
+    return reply(res, 200, { reach: r });
+  }
+
+  // 104: security events for a SIEM (Aaron only), oldest first; "next" continues after the last one.
+  if (q.siem !== undefined) {
+    if (!run) return reply(res, 200, { events: [], next: null });
+    if (!fromOwnPages(req)) return reply(res, 403, { error: OWN_PAGES });
+    const who = await session.current(req, run);
+    if (!who) return reply(res, 401, { error: 'Sign in to read security events.', join: '/join' });
+    if (!session.canControl(who)) { await reach(run, who, 'controls'); return reply(res, 403, { error: 'Only Aaron can read security events.' }); }
+    const limit = q.limit === undefined ? 50 : Number(q.limit);
+    const rows = await run(session.actorFor(who), async (t) => { await t`select app.audit_admin_read('siem_events')`;
+      return t`select * from app.siem_read(${q.after || null}::uuid, ${limit})`; });
+    const next = rows.length === limit ? '/api/feed?siem=1&after=' + rows[rows.length - 1].id + '&limit=' + limit : null;
+    return reply(res, 200, { format: 'OCSF 1.3.0 Detection Finding (class_uid 2004)', events: rows.map(siemEvent), next,
+      untrusted_fields: ['events[].message', 'events[].finding_info.title'], note: UNTRUSTED_NOTE });
+  }
+
+  // 104: the Earned Reach views. Public and cached like the feed. Nothing here hides a post: the ordinary feed still
+  // holds every live post, newest first.
+  if (q.view !== undefined) {
+    const lane = q.lane === undefined ? 'people' : String(q.lane);
+    const limit = q.limit === undefined ? 20 : Number(q.limit);
+    if (!run) return sendPublic(res, 200, { view: q.view, lane, posts: [], untrusted_fields: untrustedFor(lane), note: UNTRUSTED_NOTE });
+    const rows = await run({ actor: 'anon' }, (t) => posts.reachView(t, { view: q.view, lane, limit }));
+    return sendPublic(res, 200, { view: q.view, lane,
+      posts: rows.map((r) => ({ ...shape(r), reach: { tier: r.reachTier, tier_name: REACH_TIERS[r.reachTier] || 'newcomer', slot: r.slot } })),
+      how: q.view === 'reach' ? 'Last 7 days, weighted by the author\u2019s earned reach tier against age; one slot in every 4 goes to a newcomer. Every live post is still in the ordinary feed, newest first.'
+        : 'First posts of the last 14 days by members still at the newcomer tier, in an order that changes each hour.',
+      untrusted_fields: untrustedFor(lane, rows), note: UNTRUSTED_NOTE });
   }
 
   if (q.challenges !== undefined) {
