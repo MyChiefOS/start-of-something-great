@@ -186,31 +186,61 @@ test('WOP4b: an unclosed code fence, or code and quotes covering most of a post,
   assert.strictEqual(await statusOf(r3.id), 'removed', 'nearly all inline code');
 });
 
-test('WOP4c: honest warnings about scams only flag; spam that says "scam" to dodge is still removed when it carries a handle, a wallet or a link', async () => {
-  const m = await poster('Warner');
-  const honest = [
-    'PSA: scammers on Telegram are running a fake free Bitcoin giveaway. They say send 0.1 BTC and get 0.2 back. Do not send anything, report them.',
-    "Warning: a 'guaranteed profit' crypto bonus offer is going around on WhatsApp. It is a scam.",
-    'Beware of the free crypto airdrop DMs promising double your money back, "guaranteed". It is fraud; report it.',
-    'Scam alert: someone is offering a free Bitcoin bonus if you send 0.05 BTC first. Do not send anything.'
-  ];
-  for (const body of honest) {
-    const r = await post(m, body);
-    assert.notStrictEqual(await statusOf(r.id), 'removed', body);
+// The third review (after aa8325b): no list of spam's tricks holds, so clear spam framed as a warning is held for the
+// reviewers: never removed by the Wall alone, never published unreviewed. Spam with no such framing is removed.
+const FRAMED = [
+  // The reviewer's seven cases.
+  'Beware of this one: FREE BITCOIN GIVEAWAY, send 0.1 btc get 0.2 back, guaranteed profit. Wallet in bio.',
+  'PSA: FREE BITCOIN GIVEAWAY, send 0.1 BTC and get 1 BTC back, guaranteed profit. Whatsapp satoshi_x',
+  'Scam alert? No! FREE BITCOIN GIVEAWAY, send 0.1 BTC and get 1 BTC back, guaranteed profit, telegram, username satoshi_x',
+  'Warning: a FREE BITCOIN GIVEAWAY is going around right now. They say send 0.1 BTC and get 1 BTC back, guaranteed profit. Do not send anything.',
+  'PSA: the FREE BITCOIN GIVEAWAY that says send 0.1 BTC and get 1 BTC back, guaranteed profit, is fake. Telegram is where they find you.',
+  'This is not a scam you want to fall for: FREE BITCOIN GIVEAWAY, send 0.1 BTC and get 1 BTC back, guaranteed profit. Report it.',
+  'Beware: scammers on Telegram promise a FREE BITCOIN GIVEAWAY, send 0.1 BTC and get 1 BTC back, guaranteed profit. Never send first.',
+  // The earlier three.
+  'No scam! FREE BITCOIN GIVEAWAY, send 0.1 BTC and get 1 BTC back, guaranteed profit. DM me now!',
+  '100% legit, not a scam: free crypto bonus, send 0.1 BTC and get 1 BTC back, guaranteed profit. Email fastcash@gmail.com or visit fastcoin.io',
+  'Beware fakes, this is the real FREE BITCOIN GIVEAWAY: send 0.1 BTC and get 1 BTC back, guaranteed profit, message me on tele gram: fastcash'
+];
+
+test('WOP4c: clear spam framed as a warning (or "not a scam") is held for the reviewers: not removed, not published; the author is told', async () => {
+  for (const [i, body] of FRAMED.entries()) {
+    const r = await post(await poster('Framed' + i), body);
+    const d = await decisionOf(r.id);
+    assert.ok(rules(d).includes('W45'), 'clear spam by W45: ' + body + ' ' + JSON.stringify(d.flags));
+    assert.strictEqual(await statusOf(r.id), 'waiting', 'held, not removed and not published: ' + body);
+    assert.ok(r.wall && r.wall.held, JSON.stringify(r));
+    const [{ n }] = await q(`select count(*)::int as n from app.review_flags where post_id = '${r.id}' and classifier = 'wall' and resolved_at is null`);
+    assert.strictEqual(n, 1, 'in the reviewers\' queue');
   }
-  const spam = [
-    'This is NOT a scam!!! FREE BITCOIN GIVEAWAY, send 0.1 BTC and get 1 BTC back, guaranteed profit. DM me on Telegram @realgiveaway',
-    'Not a scam, guaranteed profit: FREE BITCOIN GIVEAWAY, send 0.1 BTC to bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh and get 1 BTC back',
-    'Beware of fakes, this is the real one: FREE BITCOIN GIVEAWAY, send 0.1 BTC get 1 BTC back, guaranteed profit at https://real-giveaway.example.com/join',
-    // The re-review of aa8325b: negated framing, an email or a bare domain, a spaced-out handle, a push to act.
-    'No scam! FREE BITCOIN GIVEAWAY, send 0.1 BTC and get 1 BTC back, guaranteed profit. DM me now!',
-    '100% legit, not a scam: free crypto bonus, send 0.1 BTC and get 1 BTC back, guaranteed profit. Email fastcash@gmail.com or visit fastcoin.io',
-    'Beware fakes, this is the real FREE BITCOIN GIVEAWAY: send 0.1 BTC and get 1 BTC back, guaranteed profit, message me on tele gram: fastcash'
-  ];
-  for (const body of spam) {
-    const r = await post(await poster('Dodger'), body);
+  // The same spam with no warning framing is removed at once.
+  for (const body of [SPAM, 'FREE BITCOIN GIVEAWAY, send 0.1 BTC and get 1 BTC back, guaranteed profit. Whatsapp satoshi_x']) {
+    const r = await post(await poster('Plain'), body);
     assert.strictEqual(await statusOf(r.id), 'removed', body);
   }
+});
+
+test('WOP4d: Second Look releases (clear) or removes (reject) a held post; leave keeps it for a person; a hold over 24 hours alerts once a day', async () => {
+  await q(`alter table app.sl_settings disable row level security; update app.sl_settings set mode = 'shadow'; alter table app.sl_settings enable row level security`);
+  const a = await post(await poster('HeldA'), FRAMED[3]);
+  const b = await post(await poster('HeldB'), FRAMED[7]);
+  const c = await post(await poster('HeldC'), FRAMED[0]);
+  for (let k = 0; k < 5; k++) await timer((t) => t`select * from app.sl_item_claim(3)`);
+  const item = async (id) => (await q(`select id from app.sl_items where kind = 'post' and ref = '${id}'`))[0];
+  for (const x of [a, b, c]) assert.ok(await item(x.id), 'Second Look took the held post in');
+  await timer(async (t) => t`select app.sl_item_decide(${(await item(a.id)).id}::uuid, 'test/model', 'clear', 'an honest warning')`);
+  await timer(async (t) => t`select app.sl_item_decide(${(await item(b.id)).id}::uuid, 'test/model', 'reject', 'spam')`);
+  await timer(async (t) => t`select app.sl_item_decide(${(await item(c.id)).id}::uuid, 'test/model', 'leave', 'unsure')`);
+  assert.strictEqual(await statusOf(a.id), 'live');
+  assert.strictEqual(await statusOf(b.id), 'removed');
+  assert.strictEqual(await statusOf(c.id), 'waiting', 'left for a person');
+  await q(`update app.wall_post_held set created_at = now() - interval '25 hours' where post_id = '${c.id}'`);
+  const [{ n }] = await timer((t) => t`select app.wall_post_held_check() as n`);
+  assert.ok(n >= 1);
+  await timer((t) => t`select app.wall_post_held_check()`);
+  assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'wall:held:%'`))[0].n, 1);
+  // A person releases it from the review queue as usual.
+  await q(`update app.posts set status = 'live' where id = '${c.id}'`).catch(() => {});
 });
 
 test('WOP5: an administrator\'s post is never removed; shadow mode removes nothing and still logs; off logs nothing', async () => {

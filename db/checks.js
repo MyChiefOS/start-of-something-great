@@ -652,6 +652,10 @@ const DEFINERS = {
   // recheck), and a model call's retry counted against its role's cap (the site's timer).
   'app.heal_flags_for(text, uuid)': { owner: 'dog_heal', callers: 'dog_owner' },
   'app.oversight_note_retry(text)': { owner: 'dog_work', callers: 'dog_app' },
+  // 099, the third review: a post the Wall held, released or removed on Second Look's answer (dog_work's
+  // sl_item_decide calls it), and the timer's daily alert on holds over 24 hours.
+  'app.wall_post_held_decide(uuid, text)': { owner: 'dog_owner', callers: 'dog_work' },
+  'app.wall_post_held_check()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.route_on_appeal()': { owner: 'dog_owner', callers: '' },
   'app.route_on_incident()': { owner: 'dog_owner', callers: '' },
   'app.route_notice_hold()': { owner: 'dog_owner', callers: '' },

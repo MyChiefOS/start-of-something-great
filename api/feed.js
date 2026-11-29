@@ -664,6 +664,11 @@ async function handle(req, res, run, { oidc = null } = {}) {
       }
       // 099: the Agentic Wall removed it at once: a clear violation (clear spam, a known malware link, a confirmed
       // attack's fingerprint). The words are kept for the appeal.
+      if (p.wall && p.wall.held) {
+        return say(202, { id: p.id, status: 'waiting', held: 'wall', rules: p.wall.rules,
+          message: 'Held for review: the Agentic Wall read this as spam framed as a warning (' + p.wall.rules.join(', ') + '). It is not published yet; '
+            + 'the reviewers (Second Look, then a person) will release or remove it. You can see it waiting in Your posts on /feed.' });
+      }
       if (p.wall) {
         return say(403, { id: p.id, status: 'removed', refused: 'wall', rules: p.wall.rules, decision: p.wall.decision,
           error: 'Refused by the Agentic Wall: a clear breach of a published rule (' + p.wall.rules.join(', ') + '; ' + ORIGIN + '/checks). '

@@ -92,16 +92,34 @@ alter table app.wall_post_removed enable row level security;
 alter table app.wall_post_removed force row level security;
 create policy wall_post_removed_owner on app.wall_post_removed for all to dog_owner using (true) with check (true);
 
--- The Wall reads (and puts back) only the posts it removed and hasn't yet put back (or is putting back now); it reads JEVs's decisions and reviewers' flags on them.
-create policy posts_wall_select on app.posts for select to dog_owner
-  using (exists (select 1 from app.wall_post_removed x where x.post_id = posts.id and (x.restored_at is null or x.restored_at = now())));
-create policy posts_wall_update on app.posts for update to dog_owner
-  using (exists (select 1 from app.wall_post_removed x where x.post_id = posts.id and (x.restored_at is null or x.restored_at = now())))
-  with check (exists (select 1 from app.wall_post_removed x where x.post_id = posts.id and (x.restored_at is null or x.restored_at = now())));
+-- Posts the Wall held for the reviewers (clear spam framed as a warning): waiting, unpublished, until Second Look or a
+-- person releases or removes them.
+create table app.wall_post_held (
+  id uuid primary key default app.uuid_v7(),
+  post_id uuid not null unique references app.posts (id) on delete cascade deferrable initially deferred,
+  created_at timestamptz not null default now(),
+  decided_at timestamptz,
+  decision text check (decision = any (array['clear', 'reject']))
+);
+alter table app.wall_post_held enable row level security;
+alter table app.wall_post_held force row level security;
+create policy wall_post_held_owner on app.wall_post_held for all to dog_owner using (true) with check (true);
+-- The Wall reads (and moves) only the posts it removed and hasn't yet put back, or held and hasn't yet released or
+-- removed (or is doing so in this transaction); it reads JEVs's decisions and reviewers' flags on the removed ones, and
+-- adds and closes its own flag on a held one.
+create policy posts_wall_select on app.posts for select to dog_owner using (exists (select 1 from app.wall_post_removed x where x.post_id = posts.id and (x.restored_at is null or x.restored_at = now())) or exists (select 1 from app.wall_post_held x where x.post_id = posts.id and (x.decided_at is null or x.decided_at = now())));
+create policy posts_wall_update on app.posts for update to dog_owner using (exists (select 1 from app.wall_post_removed x where x.post_id = posts.id and (x.restored_at is null or x.restored_at = now())) or exists (select 1 from app.wall_post_held x where x.post_id = posts.id and (x.decided_at is null or x.decided_at = now()))) with check (exists (select 1 from app.wall_post_removed x where x.post_id = posts.id and (x.restored_at is null or x.restored_at = now())) or exists (select 1 from app.wall_post_held x where x.post_id = posts.id and (x.decided_at is null or x.decided_at = now())));
 create policy jevs_decisions_wall_select on app.jevs_decisions for select to dog_owner
   using (subject_kind = 'post' and exists (select 1 from app.wall_post_removed x where x.post_id = jevs_decisions.subject_id and (x.restored_at is null or x.restored_at = now())));
 create policy review_flags_wall_select on app.review_flags for select to dog_owner
-  using (exists (select 1 from app.wall_post_removed x where x.post_id = review_flags.post_id and (x.restored_at is null or x.restored_at = now())));
+  using (exists (select 1 from app.wall_post_removed x where x.post_id = review_flags.post_id and (x.restored_at is null or x.restored_at = now()))
+         or exists (select 1 from app.wall_post_held x where x.post_id = review_flags.post_id and (x.decided_at is null or x.decided_at = now())));
+create policy review_flags_wall_insert on app.review_flags for insert to dog_owner
+  with check (exists (select 1 from app.wall_post_held x where x.post_id = review_flags.post_id and x.decided_at is null));
+create policy review_flags_wall_update on app.review_flags for update to dog_owner
+  using (exists (select 1 from app.wall_post_held x where x.post_id = review_flags.post_id and x.decided_at = now()))
+  with check (exists (select 1 from app.wall_post_held x where x.post_id = review_flags.post_id and x.decided_at = now()));
+
 
 -- A post's words as they are used. Left out: fenced and inline code, quoted lines (> ...) and defanged addresses
 -- (hxxp, [.]), which are written to be discussed, not used. Except (the review of dee894c): every working link
@@ -125,32 +143,28 @@ begin
 end $$;
 revoke execute on function app.wall_post_own_words(text) from public;
 
--- A warning about spam, not spam (the reviews of dee894c and aa8325b): it says so (warning, PSA, scam, fraud, beware,
--- do not send, report it), never in negated form ("not a scam", "no scam", "100% legit"), and carries none of spam's
--- own ways to reach or push anyone: a contact handle (even spaced out, "tele gram: x"), an email address, a phone
--- number, a wallet address, a link or a bare domain, a first-person ask ("DM me", "message me", "contact us"), a
--- messaging app named as a route ("my Telegram", "Telegram: x", "on WhatsApp @x"), urgency (now, today, hurry), or
--- "guaranteed" outside quotation marks (a warning quotes the scam's promise; spam makes it).
+-- Framed as a warning about spam (the third review, after aa8325b): warning, beware, PSA, scam, fraud, phishing, do
+-- not send, report it, in any spelling W45 reads (the same folding: look-alike letters, digits for letters, letters
+-- spelled apart), negated or not. A post with clear spam that is framed this way is neither removed nor published by
+-- the Wall alone: it is held for the reviewers (Second Look, then a person), who release or remove it. No list of
+-- spam's tricks decides it, since no such list holds.
 create function app.wall_post_is_warning(p_text text) returns boolean
-language sql immutable set search_path = pg_catalog as $$
-  with x as (select coalesce(p_text, '') as t,
-                    regexp_replace(coalesce(p_text, ''), '(''[^''\n]{1,120}''|"[^"\n]{1,120}"|“[^”\n]{1,120}”|‘[^’\n]{1,120}’)', ' ', 'g') as unq)
-  select t ~* '\m(warning|psa|scam|scams|scammer|scammers|scammed|fraud|fraudulent|beware|do not send|don''t send|report (it|them|this|these))\M'
-     and t !~* '(\m(not|no|never|isn''t|is not|ain''t)( a| an)? scam|100 ?% legit|\mlegit,? not\M|\mno fraud\M)'
-     and t !~* '((^|[^[:alnum:]_.])@[a-z0-9_]{3,}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|t\.me/|wa\.me/|telegram\.me/|https?://|www\.|\+?[0-9][0-9 ().-]{7,}[0-9]|\m(bc1[a-z0-9]{20,70}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[0-9a-f]{40})\M)'
-     and t !~* '\m[a-z0-9][a-z0-9-]*\.(io|com|net|org|xyz|co|me|app|link|site|online|biz|info|ru|cc|top|club|vip|gg|ly|to)\M'
-     and t !~* '\m(dm|message|msg|contact|text|call|write|reach|ping|whatsapp|telegram|join|add) (me|us)\M'
-     and t !~* '(\m(my|our) (tele ?gram|whats ?app|signal|discord|wechat|line)\M|\m(tele ?gram|whats ?app|t\.me|signal|discord|wechat)\M[[:space:]]*(:|=|@|id\M|handle\M|is\M))'
-     and t !~* '\m(now|today|tonight|hurry|asap|limited time|act fast)\M'
-     and unq !~* '\mguarantee(d|s)?\M'
-  from x
-$$;
+language plpgsql immutable set search_path = pg_catalog as $$
+declare n text; l text;
+begin
+  n := lower(translate(coalesce(p_text, ''), 'оОаАеЕсСрРхХіІѕЅ', 'ooaaeeccppxxiiss'));
+  n := regexp_replace(regexp_replace(n, '[​‌⁠-⁤﻿]', '', 'g'), '[[:space:]]+', ' ', 'g');
+  l := translate(n, '0134578@$!|€', 'oieastbasile');
+  l := regexp_replace(l, '([a-z])[._*~-]+(?=[a-z])', '\1', 'g');
+  return l ~ '\m(warning|warn|beware|psa|scam|scams|scammer|scammers|scammed|fraud|fraudulent|phishing|do not send|dont send|don''t send|report (it|them|this|these))\M'
+      or n ~ '\m(warning|beware|psa|scam|fraud|phishing)\M';
+end $$;
 revoke execute on function app.wall_post_is_warning(text) from public;
 
 -- Every flag on a post (for the log and the reviewers), and the subset that removes it.
 create function app.wall_post_flags(p_text text, p_member uuid, p_agent uuid) returns jsonb
 language plpgsql stable security definer set search_path = pg_catalog as $$
-declare f jsonb; own text; b jsonb;
+declare f jsonb; own text; b jsonb; hold boolean := false;
 begin
   -- The healer's fingerprints with the author's own exemptions (an upheld appeal), whoever runs this (the post's own
   -- transaction, or the timer's appeal recheck).
@@ -159,13 +173,16 @@ begin
   b := coalesce((select jsonb_agg(x) from jsonb_array_elements(app.wall_text_flags(own) || app.wall_intel_flags_wiki(own, null) || app.heal_flags_for(own, p_member)) x
                    join app.wall_post_rules r on r.rule = split_part(x #>> '{}', ' ', 1) and r.effect = 'block'
                   -- W28 removes a post only for a full URL; an IP, a range or a domain named in prose flags.
-                  where (split_part(x #>> '{}', ' ', 1) <> 'W28' or (x #>> '{}') like 'W28 known-bad url %')
-                    -- A warning about spam only flags (W45 stays in the flags for the reviewers).
-                    and not (split_part(x #>> '{}', ' ', 1) = 'W45' and app.wall_post_is_warning(p_text))), '[]'::jsonb);
+                  where (split_part(x #>> '{}', ' ', 1) <> 'W28' or (x #>> '{}') like 'W28 known-bad url %')), '[]'::jsonb);
+  -- Clear spam framed as a warning: held for the reviewers instead of removed (W45 stays in the flags).
+  if exists (select 1 from jsonb_array_elements_text(b) x where split_part(x, ' ', 1) = 'W45') and app.wall_post_is_warning(p_text) then
+    hold := true;
+    b := coalesce((select jsonb_agg(x) from jsonb_array_elements(b) x where split_part(x #>> '{}', ' ', 1) <> 'W45'), '[]'::jsonb);
+  end if;
   -- Each flag once.
   f := coalesce((select jsonb_agg(z.v order by z.o) from (select distinct on (e.v) e.v, e.o from jsonb_array_elements(f) with ordinality e(v, o)
                    order by e.v, e.o) z), '[]'::jsonb);
-  return jsonb_build_object('flags', f, 'block', b);
+  return jsonb_build_object('flags', f, 'block', b, 'hold', hold and jsonb_array_length(b) = 0);
 end $$;
 revoke execute on function app.wall_post_flags(text, uuid, uuid) from public;
 
@@ -184,6 +201,11 @@ begin
     insert into app.wall_post_removed (post_id, prior_status) values (new.id, new.status)
       on conflict (post_id) do update set prior_status = excluded.prior_status, restored_at = null, decision_id = null;
     new.status := 'removed';
+    new.published_at := null;
+    if tg_op = 'INSERT' then new.first_published_at := null; end if;
+  elsif coalesce((r ->> 'hold')::boolean, false) and new.status in ('live', 'waiting') then
+    insert into app.wall_post_held (post_id) values (new.id) on conflict (post_id) do update set decided_at = null, decision = null;
+    new.status := 'waiting';
     new.published_at := null;
     if tg_op = 'INSERT' then new.first_published_at := null; end if;
   end if;
@@ -232,6 +254,11 @@ begin
     values ('post', new.id, new.author_id, new.agent_id, dec, r -> 'flags', st.mode, st.rules_version, prev, h) returning id into did;
   perform set_config('dog.wall_post_op', '', true);
   update app.wall_post_removed x set decision_id = did where x.post_id = new.id and x.restored_at is null and dec = 'block';
+  -- A held post is in the reviewers' queue at once (a person can release or remove it even with Second Look off).
+  if exists (select 1 from app.wall_post_held x where x.post_id = new.id and x.decided_at is null)
+     and not exists (select 1 from app.review_flags f where f.post_id = new.id and f.source = 'classifier' and f.classifier = 'wall' and f.resolved_at is null) then
+    insert into app.review_flags (post_id, source, classifier, score) values (new.id, 'classifier', 'wall', 0.8);
+  end if;
   return null;
 end $$;
 revoke execute on function app.wall_post_log() from public;
@@ -250,7 +277,15 @@ begin
     from app.wall_post_removed w join app.wall_decisions d on d.id = w.decision_id
    where w.post_id = p_post and w.restored_at is null
      and (d.member_id = app.current_member() or (d.agent_id is not null and d.agent_id = app.current_agent()));
-  if x.post_id is null then return null; end if;
+  if x.post_id is null then
+    -- Held for review: the author sees it waits for the reviewers.
+    if exists (select 1 from app.wall_post_held h join app.wall_decisions d on d.kind = 'post' and d.ref = h.post_id
+                where h.post_id = p_post and h.decided_at is null
+                  and (d.member_id = app.current_member() or (d.agent_id is not null and d.agent_id = app.current_agent()))) then
+      return jsonb_build_object('held', true, 'rules', '["W45"]'::jsonb);
+    end if;
+    return null;
+  end if;
   return jsonb_build_object('decision', x.decision_id,
     'rules', coalesce((select jsonb_agg(distinct split_part(e #>> '{}', ' ', 1)) from jsonb_array_elements(x.flags) e
                         join app.wall_post_rules r on r.rule = split_part(e #>> '{}', ' ', 1) and r.effect = 'block'), '[]'::jsonb));
@@ -338,10 +373,19 @@ begin
     new.published_at := old.published_at;
     return new;
   end if;
-  -- 099: the Wall puts back a post it removed, after a false-positive verdict in the same transaction.
+  -- 099: the Wall puts back a post it removed, after a false-positive verdict in the same transaction; and moves a post
+  -- it held, on Second Look's answer.
   if current_user = 'dog_owner' then
     if old.status = 'removed' and new.status in ('live', 'waiting')
        and exists (select 1 from app.wall_post_removed w where w.post_id = new.id and w.restored_at = now()) then
+      new.published_at := case when new.status = 'live' then now() else null end;
+      new.first_published_at := coalesce(old.first_published_at, new.published_at);
+      return new;
+    end if;
+    -- A post the Wall held, released or removed on Second Look's answer in the same transaction.
+    if old.status = 'waiting' and new.status in ('live', 'removed')
+       and exists (select 1 from app.wall_post_held w where w.post_id = new.id and w.decided_at = now()
+                     and w.decision = case new.status when 'live' then 'clear' else 'reject' end) then
       new.published_at := case when new.status = 'live' then now() else null end;
       new.first_published_at := coalesce(old.first_published_at, new.published_at);
       return new;
@@ -428,7 +472,12 @@ begin
     end if;
     if current_user = 'dog_owner' then
       insert into app.audit_log (action, subject_kind, subject_id, detail)
-        values ('wall.restore', 'post', new.id, jsonb_build_object('from', old.status, 'to', new.status, 'author', new.author_id));
+        values (case when old.status = 'waiting' and new.status = 'live' then 'wall.release' when new.status = 'removed' then 'wall.remove' else 'wall.restore' end,
+                'post', new.id, jsonb_build_object('from', old.status, 'to', new.status, 'author', new.author_id));
+      -- A held post's review flags are closed with the decision, as a reviewer's are.
+      update app.review_flags set decision = case when new.status = 'live' then 'approve' else 'remove' end
+       where post_id = new.id and resolved_at is null and source = 'classifier' and classifier = 'wall'
+         and exists (select 1 from app.wall_post_held w where w.post_id = new.id and w.decided_at = now());
       return null;
     end if;
     d := case when old.status = 'waiting' and new.status = 'live' then 'approve'
@@ -444,6 +493,94 @@ begin
   return null;
 end
 $function$;
+
+-- Second Look's answer on a post the Wall held: clear releases it, reject removes it; leave keeps it for a person.
+create function app.wall_post_held_decide(p_post uuid, p_decision text) returns boolean
+language plpgsql security definer set search_path = pg_catalog as $$
+begin
+  if p_decision is null or p_decision <> all (array['clear', 'reject']) then return false; end if;
+  update app.wall_post_held x set decided_at = now(), decision = p_decision
+   where x.post_id = p_post and x.decided_at is null and exists (select 1 from app.posts p where p.id = p_post and p.status = 'waiting');
+  if not found then return false; end if;
+  update app.posts p set status = case p_decision when 'clear' then 'live' else 'removed' end where p.id = p_post and p.status = 'waiting';
+  return true;
+end $$;
+revoke execute on function app.wall_post_held_decide(uuid, text) from public;
+grant execute on function app.wall_post_held_decide(uuid, text) to dog_work;
+
+-- Holds never pile up unseen: once a day, an alert while any post the Wall held has waited more than 24 hours.
+create function app.wall_post_held_check() returns integer
+language plpgsql security definer set search_path = pg_catalog as $$
+declare n integer;
+begin
+  if app.actor_kind() <> all (array['anon', 'system']) then raise exception 'only the site''s timer checks held posts' using errcode = '42501'; end if;
+  select count(*) into n from app.wall_post_held x join app.posts p on p.id = x.post_id
+   where x.decided_at is null and p.status = 'waiting' and x.created_at < now() - interval '24 hours';
+  if n > 0 then
+    perform app.notify(null, 'alert', 'Posts held by the Agentic Wall wait for review',
+      n || ' posts held as spam framed as a warning have waited more than 24 hours. Release or remove them in the review queue.',
+      '/admin/review', 'route', null, 'wall:held:' || to_char(now() at time zone 'UTC', 'YYYY-MM-DD'));
+  end if;
+  return n;
+end $$;
+revoke execute on function app.wall_post_held_check() from public;
+grant execute on function app.wall_post_held_check() to dog_app;
+
+-- The review flags' guard (096) lets the Wall close its own flag on a post it held, on Second Look's answer.
+create or replace function app.review_flags_guard() returns trigger
+language plpgsql
+as $$
+begin
+  if old.resolved_at is not null then
+    if old.decision = 'remove' and new.decision = 'restore' and app.is_reviewer()
+       and current_setting('dog.review_undo', true) = old.post_id::text
+       and (new.post_id, new.source, new.reason, new.note, new.reporter_id, new.classifier, new.score, new.created_at, new.resolved_at,
+            new.resolved_by, new.restored_from)
+           is not distinct from (old.post_id, old.source, old.reason, old.note, old.reporter_id, old.classifier, old.score, old.created_at,
+            old.resolved_at, old.resolved_by, old.restored_from) then
+      return new;
+    end if;
+    raise exception 'this flag is already closed' using errcode = '22023';
+  end if;
+  if new.decision is null then
+    raise exception 'closing a flag needs a decision' using errcode = '22023';
+  end if;
+  -- 099: the Wall closes only its own flag on a post it held, when Second Look's answer releases or removes it.
+  if current_user = 'dog_owner' then
+    if not (old.source = 'classifier' and old.classifier = 'wall' and new.decision = any (array['approve', 'remove'])
+            and exists (select 1 from app.wall_post_held w where w.post_id = old.post_id and w.decided_at = now())) then
+      raise exception 'only a reviewer can close a flag' using errcode = '42501';
+    end if;
+    new.resolved_at := now();
+    new.resolved_by := '00000000-0000-0000-0000-000000000000';  -- no person: the Wall, on Second Look's answer
+    return new;
+  end if;
+  -- 096: the healer closes only its own flag, when it restores the post it swept.
+  if current_user = 'dog_heal' then
+    if not (old.source = 'classifier' and old.classifier = 'heal' and new.decision = 'restore') then
+      raise exception 'only a reviewer can close a flag' using errcode = '42501';
+    end if;
+    new.resolved_at := now();
+    new.resolved_by := '00000000-0000-0000-0000-000000000000';  -- no person: the healer itself
+    return new;
+  end if;
+  if current_user = 'dog_jevs' and not app.is_reviewer() then
+    if not (old.source = 'classifier' and old.classifier = 'jevs' and new.decision = 'approve'
+            and exists (select 1 from app.sl_releases r where r.post_id = old.post_id and r.created_at = now())) then
+      raise exception 'only a reviewer can close a flag' using errcode = '42501';
+    end if;
+    new.resolved_at := now();
+    new.resolved_by := null;
+    return new;
+  end if;
+  if not app.is_reviewer() then
+    raise exception 'only a reviewer can close a flag' using errcode = '42501';
+  end if;
+  new.resolved_at := now();
+  new.resolved_by := app.current_member();
+  return new;
+end
+$$;
 
 -- ---- The route (097): a post's Wall decision -> egress, or Second Look's intake and the classifier ----
 create or replace function app.route_on_wall() returns trigger
@@ -526,6 +663,8 @@ begin
                   else (select d.submission_id from app.work_dispute_evidence e join app.work_disputes d on d.id = e.dispute_id where e.id = i.ref) end,
       'sl:item:' || i.id);
   end if;
+  -- 099: a post the Wall held is released (clear) or removed (reject) on Second Look's answer; leave keeps it for a person.
+  if i.kind = 'post' then perform app.wall_post_held_decide(i.ref, p_decision); end if;
   begin
     perform app.route_sl_next(i.kind, i.ref, p_decision);
   exception when others then
