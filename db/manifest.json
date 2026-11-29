@@ -387,6 +387,10 @@
     {
       "version": "097_layer_passes",
       "sha256": "4ffedb04420cd5bc252c962912e283c716ab3e546d9e7a6b6c88d9af3f788400"
+    },
+    {
+      "version": "098_cso_on",
+      "sha256": "0ad607382d2c358cd9a9402d13489d568cfa4b5619e9eb78958e424ff3527f4f"
     }
   ]
 }
