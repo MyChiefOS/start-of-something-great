@@ -277,6 +277,10 @@ const DEFINERS = {
   'app.oversight_models(text)': { owner: 'dog_work', callers: 'dog_app' },
   'app.model_failover_note(text, uuid, text, jsonb)': { owner: 'dog_work', callers: 'dog_app' },
   'app.wiki_feed_floor_check()': { owner: 'dog_work', callers: 'dog_app' },
+  'app.wall_failopen_note(text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.wall_failopen_queue()': { owner: 'dog_work', callers: '' },
+  'app.wall_failopen_claim(integer)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.wall_failopen_record(uuid, text)': { owner: 'dog_work', callers: 'dog_app' },
   // 092: the accounts a brake counts together (called only inside posts_limit, by its owner).
   'app.limit_group(uuid)': { owner: 'dog_limits', callers: '' },
   // 092: crews (a split, the guard on a piece's claim and a split task's submission, the whole task done) and the

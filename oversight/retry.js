@@ -31,7 +31,7 @@ async function gatewayCall(fetchImpl, url, init, timeoutMs, { waitMs = WAIT_MS }
 // gateway model is tried: the chain goes straight to the second path. Any other answer (a 400) is final.
 // The second path is another provider's OpenAI-compatible endpoint, read from three settings (MODEL_BACKUP_URL, an
 // https address; MODEL_BACKUP_KEY; MODEL_BACKUP_MODEL). It is on in code: it is used whenever those settings exist.
-// They don't yet: a truly separate provider needs an account and a key that only Aaron can create (RISKS.md RK190), so
+// They don't yet: a truly separate provider needs an account and a key that only Aaron can create (RISKS.md RK170), so
 // until then the ranked gateway list is the whole chain, and /api/ready says "not_configured". Never throws.
 const GATEWAY = 'https://ai-gateway.vercel.sh/v1/chat/completions';
 const MODEL_ID = /^[a-z0-9-]+\/[a-z0-9.:-]+$/;
