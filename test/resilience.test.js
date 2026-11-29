@@ -173,3 +173,31 @@ test('RS9: a failover is recorded with the model that answered, on the reading t
   const chain = await roles.chainOf(runTx, 'solution_architect', 'alibaba/qwen3-coder-30b-a3b');
   assert.deepStrictEqual(chain, ['alibaba/qwen3-coder-30b-a3b', 'mistral/ministral-14b', 'openai/gpt-5-mini']);
 });
+
+async function wikiVersion(feeds, sources = '{}') {
+  await q(`update app.wiki_versions set status = 'kept' where status = 'active'`);
+  const [{ id }] = await q(`insert into app.wiki_versions (status, entries, packages, indicators, sources) values ('active', 0, 0, 0, '${sources}') returning id`);
+  let i = 0;
+  for (const [source, count] of Object.entries(feeds)) {
+    for (let j = 0; j < count; j++) await q(`insert into app.wiki_indicators (version_id, kind, value, source, ref) values ('${id}', 'ip', '198.51.${i}.${j + 1}', '${source}', 'test')`);
+    i++;
+  }
+  return id;
+}
+const floor = () => timer((t) => t`select app.wiki_feed_floor_check() as d`).then((r) => r[0].d.problems);
+
+test('RS10: the feed floor alerts when a feed falls to 0 or by more than 80%, never on a small drop, and blocks nothing', async () => {
+  await wikiVersion({ feodo: 20, urlhaus: 20, threatfox: 20 }, '{"nvd": 100, "kev": 10}');
+  assert.deepStrictEqual(await floor(), [], 'the first count is the baseline');
+  await wikiVersion({ feodo: 18, urlhaus: 3 }, '{"nvd": 100, "kev": 0}');
+  const p = await floor();
+  assert.ok(p.some((x) => x.startsWith('urlhaus: 3 entries, down 85%')), JSON.stringify(p));
+  assert.ok(p.some((x) => x.startsWith('threatfox: 0 entries')));
+  assert.ok(p.some((x) => x.startsWith('kev: 0 entries')));
+  assert.ok(!p.some((x) => x.startsWith('feodo') || x.startsWith('nvd')), 'a 10% drop is not an alert');
+  assert.deepStrictEqual((await floor()).length, p.length, 'the same version is judged against the same baseline');
+  const alerts = await q(`select count(*)::int as n from app.notices where dedupe_key like 'wiki-floor:%'`);
+  assert.strictEqual(alerts[0].n, 3, 'one alert a feed a day');
+  const [{ n }] = await q(`select count(*)::int as n from app.wiki_versions where status = 'active'`);
+  assert.strictEqual(n, 1, 'the active version stays');
+});

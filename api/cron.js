@@ -110,6 +110,8 @@ async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } 
   // 088: the wiki's health (24 hours without a good run, a feed empty, a feed's own newest entry more than 7 days old):
   // in-app alerts to the administrators, once a day each. Alerts only.
   try { await run({ actor: 'anon' }, (t) => t`select app.wiki_health_check()`); } catch { /* logs nothing (027) */ }
+  // 100: the feed floor: an alert when a threat feed falls to 0 or by more than 80% from the version before. Alerts only.
+  try { await run({ actor: 'anon' }, (t) => t`select app.wiki_feed_floor_check()`); } catch { /* logs nothing (027) */ }
   // 089: open appeals of the Wall's blocks, rechecked under today's rules and wiki.
   try { await run({ actor: 'anon' }, (t) => t`select app.wall_recheck_run()`); } catch { /* logs nothing (027) */ }
   // 096: the healer (confirmed incidents, fingerprints through the patch gate, the canary and health watch, sweep-back,
