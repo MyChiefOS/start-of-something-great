@@ -27,7 +27,8 @@
 --   blocks, hides, holds or removes; an agent off or over its daily cap is rerouted (Second Look, then a person) with
 --   one alert a day, as 097 does for the reviewers.
 --
---   Migration number 102 (101 is H1's, reserved by the coordinator).
+--   Migration number 102, after H1's 101. It replaces 101's route_ready and 097's route_content_hash and cso_claim,
+--   keeping what each already did.
 
 reset role;
 do $sec_roles$
@@ -459,7 +460,7 @@ end $$;
 revoke execute on function app.sec_ready(text) from public;
 grant execute on function app.sec_ready(text) to dog_work;
 
--- 097's readiness, with the six new components: each is ready while on and under its daily cap. Off or over its cap,
+-- 097's readiness as 101 (H1) left it, with the six new components: each is ready while on and under its daily cap. Off or over its cap,
 -- route_core sends their work to the next route for the decision (Second Look, then a person) with one alert a day.
 create or replace function app.route_ready(p_c text) returns boolean
 language plpgsql stable set search_path = pg_catalog as $$
@@ -470,7 +471,8 @@ begin
     select * into r from app.oversight_roles x where x.role = p_c;
     select * into s from app.oversight_settings x where x.singleton;
     if r.id is null or r.mode <> 'on' or s.monthly_cap_cents = 0 then return false; end if;
-    select count(*) into n from app.oversight_calls c where c.role = p_c and c.created_at >= day;
+    -- (101, H1: only real readings count against a reviewer's cap, not canaries, second readings, audits or bench items.)
+    select count(*) into n from app.oversight_calls c where c.role = p_c and c.purpose = 'review' and c.created_at >= day;
     return n < r.daily_call_cap;
   elsif p_c = any (array['jev_exploit', 'media_review', 'random_auditor', 'blue_team', 'lead_agent', 'pen_tester']) then
     return app.sec_ready(p_c);

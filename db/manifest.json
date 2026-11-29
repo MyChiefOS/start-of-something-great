@@ -403,6 +403,10 @@
     {
       "version": "101_reviewer_trust",
       "sha256": "b95928594cab62b6aefb8d743e0eee2b7584c83895f13b5d8f7d6a47a50398bd"
+    },
+    {
+      "version": "102_security_agents",
+      "sha256": "b8afe51ce868288ef8a754a8058d54283190a17fd02a53ed99b636aa84110ce2"
     }
   ]
 }
