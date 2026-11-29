@@ -840,3 +840,38 @@ Every feature is on as merged (Aaron, Nov 28: launch code with features enabled)
 - **The keyed draw.** `app.route_sample_random_auditor(kind, ref, day)`: HMAC-SHA256 under the random auditor's own route key, runnable only by its role (through `app.rt_random_auditor_draw`).
 - **The timer.** `app.sec_run()` (the site's timer only, from api/cron.js before the CSO's claim): each agent in its own sub-transaction, a failure an alert once a day. `app.sec_status()` gives administrators the agents, their runs today, cases, pen runs and draws.
 - **The CSO.** `app.cso_triage()` runs inside `app.cso_claim` before the model: `cso_items.severity` and `triage`, and the verdicts `reproduce` and `escalate`. 102 replaces 097's `route_ready`, `route_content_hash` (adds `sec_case`) and `cso_claim`.
+
+## Filters and memory (103, H3; RISKS.md RK173)
+
+Five parts, each inside an H0 route, push-down only (each can add a flag, hide a key on the way out, or send an item to
+a person instead of out; none releases, clears or closes), all on at the merge, none calling a model:
+
+- **The injection classifier by example (W60)** and **intent drift (W61)**, in the Wall. `app.filter_scan(text)` folds the
+  text as the healer does, cuts it into windows of 32 words (stride 16), and compares each window's word features
+  (words that aren't stop words, word pairs; 64-bit `hashtextextended`) with the labelled examples in
+  `app.threat_memory` (40+ injection, 30 benign seeds). W60: a window scores at least 0.6 against an injection example
+  and more than against any benign one. W61: the opening window has no injection and no model-directed marker, and a
+  later, non-overlapping window that shares under 15% of its words turns to one.
+- **Threat memory (W62)**, in the Wall. A text fingerprint the healer makes active is remembered as character 6-grams of
+  its span (`app.threat_on_fingerprint`), forgotten when rolled back, retracted or expired; a text holding 70% of one is
+  W62. Capped at 20,000 remembered attacks, oldest out. `app.threat_memory_rebuild()` recomputes every feature after a
+  major Postgres upgrade.
+- `app.wall_text_flags(text)` is now the old rules (renamed `app.wall_text_rules`) plus `app.filter_flags(text)`, so every
+  caller gets the three flags unchanged; it runs as its caller (the work role and the healer read the settings and the
+  memory). W60 to W62 are flags in `app.wall_rules`; none is a post rule (099), so a post is never removed for them.
+- **The output filter**, at egress. `app.egress_filter_notice()` (before every notice is stored, so before egress holds it)
+  hides keys with `app.egress_redact` (the formats of api/_secrets.js; a test checks the two agree on every sample) and
+  counts injection-like notices to members; each finding goes to `app.egress_findings` (counts and kinds only), the route
+  chain (kind `filter`) and the graph, and a hidden key raises one alert a day. api/_egress.js does the same for the MCP
+  server's reading tools (never an agent's own results, which may carry a key issued to it).
+- **The shared threat graph** (`app.threat_nodes`, `app.threat_edges`): the Wall's flags (account acted on item, item
+  flagged by rule), route refusals (component refused on item), active fingerprints (fingerprint confirmed item) and
+  output findings. An account's nodes go with the account; nodes unseen for 90 days are purged.
+- **The causal check**, at the CSO. `app.causal_explain(kind, ref)` reads the graph and 30 days of the Wall's log: the
+  account's earlier flagged items, their rules, confirmed attacks and refusals (weighted by kind and a 7-day decay), and
+  the lift (how much more often the account is flagged than everyone). `app.causal_on_cso()` adds it to every CSO item
+  (the CSO's model reads it); `app.cso_record` turns a "closed" into an exception for a person when the chain escalates
+  (a confirmed attack before; a lift of 3 or more over 3 or more flagged items; or a rule recurring on 2 earlier items).
+- An administrator reads it all at GET /api/work/threats (`app.threat_view()`, audited as area `threats`), including the
+  causal chain of every item in the person's inbox.
+

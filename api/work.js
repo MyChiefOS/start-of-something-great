@@ -66,6 +66,7 @@
 //     GET  trust                                     reviewer trust (101, H1): canaries, second readings, pins, bench runs, the watch
 //     POST trust/bench {role, model}                 an administrator runs every canary template for a role against a model
 //     POST trust/pin {role, model, served}           an administrator pins the model that must answer for a role and model (alerts, never refuses)
+//     GET  threats                                   an administrator's threat view: the filters, the memory, the shared threat graph, the output filter's week, and the causal chains (103, H3)
 //     POST wiki/rollback                             an administrator: the wiki's previous version becomes active again (074)
 //     GET  admin                                     the repository's tasks the rules couldn't decide, checks after a poster's pass, disputes
 //     POST decide {submission, verdict, size?, reason}   pass or fail work on the repository's own task, with a reason
@@ -349,15 +350,18 @@ async function handle(req, res, run) {
         const out = await run(who.ctx, (t) => pay.request(t, pq.request));
         return out ? reply(res, 200, out) : reply(res, 404, { error: 'No request of yours has that ID.' });
       }
+      // 103: the threat view is an administrator's, on our own pages, like the person's inbox.
+      if (route === 'threats' && !agentkey.fromRequest(req).present && !fromOwnPages(req)) return reply(res, 403, { error: OWN_PAGES });
       if (route !== 'console' && !query(req, [])) return reply(res, 400, { error: 'This address takes no query. ' + STEPS });
       const who = await actor(req, res, run, { write: false });
       if (!who) return;
       if ((route === 'admin' || route === 'person') && !who.admin) return reply(res, 403, { error: 'Only an administrator sees this.' });
+      if (route === 'threats' && !who.admin) return reply(res, 403, { error: 'Only an administrator sees this.' });
       if (route === 'trust' && !who.admin) return reply(res, 403, { error: 'Only an administrator sees this.' });
       if (route === 'console' && !who.admin) return reply(res, 403, { error: 'Only an administrator sees the console.' });
       const cq = route === 'console' ? query(req, ['tab', 'status', 'cursor']) : null;
       if (route === 'console' && !cq) return reply(res, 400, { error: 'Ask with tab, status and cursor only, each once.' });
-      const out = await run(who.ctx, (t) => (route === 'admin' ? t`select app.audit_admin_read('work_queue')`.then(() => work.admin(t)) : route === 'person' ? work.personInbox(t) : route === 'trust' ? work.trust(t) : route === 'network' ? work.network(t)
+      const out = await run(who.ctx, (t) => (route === 'admin' ? t`select app.audit_admin_read('work_queue')`.then(() => work.admin(t)) : route === 'person' ? work.personInbox(t) : route === 'trust' ? work.trust(t) : route === 'threats' ? work.threats(t) : route === 'network' ? work.network(t)
         : route === 'console' ? work.console(t, cq) : work.mine(t)));
       return reply(res, 200, shown(out));
     }

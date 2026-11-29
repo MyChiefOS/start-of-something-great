@@ -405,3 +405,9 @@ Design: design/h2-security-agents.md. Branch h2-security-agents (on h1-reviewer-
 2. **On H1:** rebased onto h1-reviewer-trust (101); H1's RT4 now expects the pen tester's first look, with the agreement kept on the item.
 3. **Next:** the PR (the coordinator opens it); an independent review (security); Aaron's merge; the migration through the protected workflow; proof live in OPERATIONS.md (`app.sec_status()` with runs today, and one routed finding's `route_trace`).
 4. **Open for Aaron:** the lead-agent reading (a cross-owner campaign correlator); the triage thresholds; the random auditor's rate (1 in 20).
+
+### H3: filters and memory (103; Aaron, Nov 28, relayed by the coordinator). Claude. Confidence medium. Stacked on H2 (102).
+
+1. **Built, tested locally (branch h3-filters-memory):** migration 103 (the injection classifier by example W60, intent drift W61, threat memory W62 in the Wall; the output filter on notices at egress and api/_egress.js on the MCP reading tools; the shared threat graph; the causal check on the CSO, which turns a "closed" into a person's exception when the chain escalates), GET /api/work/threats, test/filters-memory.test.js. All on at the merge; none calls a model. Limits: RISKS.md RK173.
+2. **Not built here:** a trained or embedding-based classifier (it would be a paid model call per text; the examples need none); the output filter on the site's own pages and non-MCP API routes (pages already mask keys); a page for the threat view (the API answers; /admin/review does not show it yet).
+3. **Next:** an independent review (security: it touches every text the Wall reads and every notice); Aaron's merge after 101 and 102; the migration through the protected workflow; live proof in OPERATIONS.md (a real W60 flag, a filter entry on the route chain, a CSO item with its causal chain).
