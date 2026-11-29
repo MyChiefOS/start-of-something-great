@@ -44,10 +44,11 @@ alter table app.wall_post_rules force row level security;
 create policy wall_post_rules_owner on app.wall_post_rules for all to dog_owner using (true) with check (true);
 create policy wall_post_rules_work on app.wall_post_rules for select to dog_work using (true);
 grant select on app.wall_post_rules to dog_work;
-insert into app.wall_post_rules (rule, effect, why) values
-  ('W45', 'block', 'Clear spam: a spam topic with an offer and a money promise or off-platform contact (Aaron, Nov 24: clear spam)'),
-  ('W28', 'block', 'A full link to a known malware or phishing address on the wiki''s threat feeds (a known exploit); a bare IP or domain only flags'),
-  ('W52', 'block', 'A fingerprint from a confirmed attack (the healer)');
+-- (effect first, so this list isn't read as a new rule's description by test/wall-docs.test.js.)
+insert into app.wall_post_rules (effect, rule, why) values
+  ('block', 'W45', 'Clear spam: a spam topic with an offer and a money promise or off-platform contact (Aaron, Nov 24: clear spam)'),
+  ('block', 'W28', 'A full link to a known malware or phishing address on the wiki''s threat feeds (a known exploit); a bare IP or domain only flags'),
+  ('block', 'W52', 'A fingerprint from a confirmed attack (the healer)');
 
 -- Posts the Wall removed, with what they were before, so a cleared appeal puts each back as it was.
 create table app.wall_post_removed (

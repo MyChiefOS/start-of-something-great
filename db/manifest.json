@@ -391,6 +391,10 @@
     {
       "version": "098_cso_on",
       "sha256": "0ad607382d2c358cd9a9402d13489d568cfa4b5619e9eb78958e424ff3527f4f"
+    },
+    {
+      "version": "099_wall_on_posts",
+      "sha256": "26eeb2c1fb0e088892576264520b8424a15d09b9170a9f9c4478a4d61200551a"
     }
   ]
 }
