@@ -88,14 +88,14 @@ test('FL4: every task, submission note, dispute and evidence note is queued for 
 
 test('FL5: the timer claims items while Second Look is on; a reject alerts the administrator and holds nothing', async () => {
   await q(`update app.sl_settings set mode = 'on'`);
-  const got = await su.begin(async (t) => { await t.unsafe("select set_config('app.actor', 'anon', true)"); return t.unsafe('select * from app.sl_item_claim(3)'); });
+  const got = await su.begin(async (t) => { await t.unsafe('set local role dog_rt_second_look'); return t.unsafe('select * from app.sl_item_claim(3)'); });
   assert.ok(got.length >= 1);
   const id = got[0].id;
-  const r = await su.begin(async (t) => { await t.unsafe("select set_config('app.actor', 'anon', true)"); return t.unsafe(`select app.sl_item_decide('${id}', 'mistral/ministral-3b', 'reject', 'contact details') as d`); });
+  const r = await su.begin(async (t) => { await t.unsafe('set local role dog_rt_second_look'); return t.unsafe(`select app.sl_item_decide('${id}', 'mistral/ministral-3b', 'reject', 'contact details') as d`); });
   assert.strictEqual(r[0].d, 'reject');
   assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key = 'sl:item:${id}'`))[0].n, 1);
   await q(`update app.sl_settings set mode = 'off'`);
-  const none = await su.begin(async (t) => { await t.unsafe("select set_config('app.actor', 'anon', true)"); return t.unsafe('select * from app.sl_item_claim(3)'); });
+  const none = await su.begin(async (t) => { await t.unsafe('set local role dog_rt_second_look'); return t.unsafe('select * from app.sl_item_claim(3)'); });
   assert.strictEqual(none.length, 0, 'off means off');
 });
 
@@ -106,11 +106,11 @@ test('FL6: Third Look takes held work submitted as a link, and records what it r
   const [s] = await q(`insert into app.work_submissions (task_id, claim_id, worker_kind, worker_member, artifact_kind, artifact_url, seal_key, seal, status, route, routed_at)
     values ('${t.id}', '${cl.id}', 'member', '${w.id}', 'link', 'https://example.com/work', decode(repeat('ab', 32), 'hex'), '${crypto.randomBytes(32).toString('hex')}', 'review', 'admin', now()) returning id`);
   await q(`update app.tl_settings set mode = 'on', last_claim_at = null`);
-  const got = await su.begin(async (x) => { await x.unsafe("select set_config('app.actor', 'anon', true)"); return x.unsafe('select * from app.tl_claim(3)'); });
+  const got = await su.begin(async (x) => { await x.unsafe('set local role dog_rt_third_look'); return x.unsafe('select * from app.tl_claim(3)'); });
   const mine = got.find((g) => g.submission_id === s.id);
   assert.ok(mine, 'the link was claimed');
   assert.deepStrictEqual([mine.artifact_kind, mine.artifact_url], ['link', 'https://example.com/work']);
-  await su.begin(async (x) => { await x.unsafe("select set_config('app.actor', 'anon', true)"); return x.unsafe(`select app.tl_read('${s.id}', 'https://example.com/work', '${'c'.repeat(64)}')`); });
+  await su.begin(async (x) => { await x.unsafe('set local role dog_rt_third_look'); return x.unsafe(`select app.tl_read('${s.id}', 'https://example.com/work', '${'c'.repeat(64)}')`); });
   assert.strictEqual((await q(`select read_sha256 from app.tl_reviews where submission_id = '${s.id}'`))[0].read_sha256, 'c'.repeat(64));
 });
 

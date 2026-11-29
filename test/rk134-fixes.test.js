@@ -43,17 +43,18 @@ test('RK134: a call whose token didn\'t check out can\'t turn away one whose tok
   const looked = [];
   const run = async () => ({}); // the timers' transactions, answered without a database
   const res = () => { const o = { statusCode: 0, setHeader() {}, end(b) { o.body = b; } }; return o; };
-  const mods = ['secondlook', 'thirdlook', 'logjobs', 'workjobs'].map((m) => require('../db/' + m));
+  // 105 (H0b): Second and Third Look (and the other model components) run in their own functions; the timer asks them.
+  const mods = ['components', 'thirdlook', 'logjobs', 'workjobs'].map((m) => require('../db/' + m));
   const saved = mods.map((m) => m.run);
-  mods[0].run = async () => { looked.push('second'); };
-  mods[1].run = async () => { looked.push('third'); };
+  mods[0].run = async () => { looked.push('components'); };
+  mods[1].run = async () => {};
   mods[2].run = async () => {};
   mods[3].run = async () => {};
   try {
     await cron.handle({ method: 'GET', headers: {} }, res(), run, { now: () => clock }); // a call whose token didn't check out (or had none)
     clock += 10_000;
     await cron.handle({ method: 'GET', headers: { 'user-agent': 'vercel-cron/1.0' } }, res(), run, { now: () => clock, oidc: 'signed-token' });
-    assert.deepStrictEqual(looked, ['second', 'third'], 'the call with a good token still runs Second and Third Look');
+    assert.deepStrictEqual(looked, ['components'], 'the call with a good token still asks the components\' functions');
     looked.length = 0;
     clock += 5_000;
     await cron.handle({ method: 'GET', headers: {} }, res(), run, { now: () => clock, oidc: 'signed-token' });

@@ -27,3 +27,35 @@ verify_jwt = false
 # wrote, and its webhook only on events whose Stripe signature checks.
 [functions.dog-pay]
 verify_jwt = false
+
+# H0b (105): the exploit_researcher component as its own function; it checks its caller itself (Vercel identity token).
+[functions.dog-rt-exploit-researcher]
+verify_jwt = false
+
+# H0b (105): the penetration_tester component as its own function; it checks its caller itself (Vercel identity token).
+[functions.dog-rt-penetration-tester]
+verify_jwt = false
+
+# H0b (105): the quality_assurance component as its own function; it checks its caller itself (Vercel identity token).
+[functions.dog-rt-quality-assurance]
+verify_jwt = false
+
+# H0b (105): the solution_architect component as its own function; it checks its caller itself (Vercel identity token).
+[functions.dog-rt-solution-architect]
+verify_jwt = false
+
+# H0b (105): the classifier component as its own function; it checks its caller itself (Vercel identity token).
+[functions.dog-rt-classifier]
+verify_jwt = false
+
+# H0b (105): the cso component as its own function; it checks its caller itself (Vercel identity token).
+[functions.dog-rt-cso]
+verify_jwt = false
+
+# H0b (105): the second_look component as its own function; it checks its caller itself (Vercel identity token).
+[functions.dog-rt-second-look]
+verify_jwt = false
+
+# H0b (105): the third_look component as its own function; it checks its caller itself (Vercel identity token).
+[functions.dog-rt-third-look]
+verify_jwt = false

@@ -239,4 +239,11 @@ function candidates(body = last && last.body) {
 
 const _reset = () => { last = null; applied = null; inflight.clear(); kept = null; refetching = null; lastRefetch = null; keyCache.clear(); keyFetches.clear(); };
 
-module.exports = { ensure, refetch, candidates, peekToken, verifiedToken, tokenCheck, siteKeys, BROKER, PREVIEW_REF, brokerFor, _reset };
+// H0b (105): the layer-pass components' functions (db/components.js) live beside this deployment's broker, at the same
+// fixed project address, never one from a request; null when this deployment asks no broker.
+function functionsBase(env = process.env) {
+  const b = brokerFor(env);
+  return b ? b.replace(/\/dog-keys$/, '') : null;
+}
+
+module.exports = { functionsBase, ensure, refetch, candidates, peekToken, verifiedToken, tokenCheck, siteKeys, BROKER, PREVIEW_REF, brokerFor, _reset };

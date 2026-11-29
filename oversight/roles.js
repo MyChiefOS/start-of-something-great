@@ -72,39 +72,59 @@ async function chainOf(runTx, role, primary) {
 const noteFor = (runTx, role, ref) => ({ used, tried }) => runTx({ actor: 'anon' },
   (t) => t`select app.model_failover_note(${role}, ${ref || null}::uuid, ${used || null}, ${JSON.stringify(tried.slice(0, 5))}::text::jsonb)`);
 
-// The timer's step: the free auditor and report every minute (each runs at most as often as it is due), then each
-// model role, only if the database hands it work (off and $0 hand out nothing).
-async function run(runTx, token, { fetchImpl } = {}) {
-  try { await runTx({ actor: 'anon' }, (t) => t`select app.oversight_run()`); } catch { /* the next minute tries again */ }
+// H0b (105): one model reviewer's step, run by that reviewer's own Edge Function (supabase/functions/dog-rt-*) as its
+// own database role. The entry points (app.rv_claim, rv_item, rv_record) take the reviewer from the role in force,
+// never from an argument, so one reviewer's function can't read or answer as another; once its function is isolated (105), the site's login can't at all.
+// site: true is the site's own run of a reviewer whose function isn't isolated yet (105: until its function answers with
+// main's digest), through 077's functions, which take the reviewer as an argument and which dog_app keeps until then.
+async function reviewRole(runTx, token, role, { fetchImpl, site = false } = {}) {
+  if (!Object.hasOwn(ROLES, role) || !token) return 0;
+  let items = [];
+  try {
+    items = await runTx({ actor: 'anon' }, (t) => (site ? t`select * from app.oversight_claim(${role}, 3)` : t`select * from app.rv_claim(3)`));
+  } catch { items = []; }
   let calls = 0;
-  if (!token) return { calls };
-  for (const role of Object.keys(ROLES)) {
-    let items = [];
-    try { items = await runTx({ actor: 'anon' }, (t) => t`select * from app.oversight_claim(${role}, 3)`); } catch { items = []; }
-    for (const it of items) {
-      let text = '';
-      try {
-        const [row] = await runTx({ actor: 'anon' }, (t) => t`select app.oversight_item(${role}, ${it.submission_id}::uuid) as d`);
-        if (row && row.d) text = JSON.stringify(row.d);
-      } catch { text = ''; }
-      const out = text ? await review({ role, text, token, model: it.model, models: await chainOf(runTx, role, it.model), note: noteFor(runTx, role, it.submission_id), fetchImpl }) : { error: 'no work text' };
-      calls++;
-      try { await runTx({ actor: 'anon' }, (t) => t`select app.oversight_record(${role}, ${it.submission_id}::uuid, ${out.verdict || null}, ${out.reason || null}, ${out.error || null})`); } catch { /* stays pending */ }
-    }
+  for (const it of items) {
+    let text = '';
+    try {
+      const [row] = await runTx({ actor: 'anon' }, (t) => (site ? t`select app.oversight_item(${role}, ${it.submission_id}::uuid) as d`
+        : t`select app.rv_item(${it.submission_id}::uuid) as d`));
+      if (row && row.d) text = JSON.stringify(row.d);
+    } catch { text = ''; }
+    const out = text ? await review({ role, text, token, model: it.model, models: await chainOf(runTx, role, it.model), note: noteFor(runTx, role, it.submission_id), fetchImpl, ...(site ? {} : { env: {} }) }) : { error: 'no work text' };
+    calls++;
+    try {
+      await runTx({ actor: 'anon' }, (t) => (site ? t`select app.oversight_record(${role}, ${it.submission_id}::uuid, ${out.verdict || null}, ${out.reason || null}, ${out.error || null})`
+        : t`select app.rv_record(${it.submission_id}::uuid, ${out.verdict || null}, ${out.reason || null}, ${out.error || null})`));
+    } catch { /* stays pending */ }
   }
-  // 088: the classifier, on the newest posts (up to 5 a minute), under the same daily caps.
+  return calls;
+}
+
+// 088: the classifier, on the newest posts (up to 5 a minute), under the same daily caps. H0b: run by its own function.
+async function classify(runTx, token, { fetchImpl } = {}) {
+  if (!token) return 0;
   let posts = [];
   try { posts = await runTx({ actor: 'anon' }, (t) => t`select * from app.oversight_classify_claim(5)`); } catch { posts = []; }
+  let calls = 0;
   for (const p of posts) {
-    const out = p.body ? await review({ role: 'classifier', text: p.body, token, model: p.model, models: await chainOf(runTx, 'classifier', p.model), note: noteFor(runTx, 'classifier', null), fetchImpl }) : { error: 'no text' };
+    const out = p.body ? await review({ role: 'classifier', text: p.body, token, model: p.model, models: await chainOf(runTx, 'classifier', p.model), note: noteFor(runTx, 'classifier', null), fetchImpl, env: {} }) : { error: 'no text' };
     calls++;
     try { await runTx({ actor: 'anon' }, (t) => t`select app.oversight_classify_record(${p.post_id}::uuid, ${out.verdict || null}, ${out.reason || null}, ${out.error || null})`); } catch { /* stays pending */ }
   }
-  // 097 (H0): the CSO's queue (what reviewers and Second Look sent it by a pass, and lateral-movement alerts). The claim
-  // takes them in every minute; the model is called only while the CSO's role is on.
-  calls += await cso(runTx, token, fetchImpl);
+  return calls;
+}
+
+// The timer's step on the site: the free auditor and report every minute (each runs at most as often as it is due), the
+// settle, and the daily report and weekly cross-check. H0b (105): the reviewers, the classifier and the CSO are no
+// longer run here; each runs in its own Edge Function (db/components.js calls them), and the site's login can no
+// longer claim or answer for them.
+async function run(runTx, token, { fetchImpl } = {}) {
+  try { await runTx({ actor: 'anon' }, (t) => t`select app.oversight_run()`); } catch { /* the next minute tries again */ }
+  let calls = 0;
   // 094: held link work the reviewers have cleared stands; what they or the Wall found goes to Aaron as high risk.
   try { await runTx({ actor: 'anon' }, (t) => t`select app.work_reviewers_settle()`); } catch { /* the next minute tries again */ }
+  if (!token) return { calls };
   // 089: the Fable 5.2 report (once a day) and the weekly cross-check by another maker's model.
   calls += await report(runTx, token, fetchImpl);
   calls += await crosscheck(runTx, token, fetchImpl);
@@ -126,13 +146,14 @@ function parseCso(content) {
   return { verdict: o.verdict, reason: o.reason };
 }
 async function cso(runTx, token, fetchImpl) {
+  if (!token) return 0;
   let items = [];
   try { items = await runTx({ actor: 'anon' }, (t) => t`select * from app.cso_claim(3)`); } catch { items = []; }
   let n = 0;
   for (const it of items) {
     const w = sl.wrap(maskContacts(maskSecrets(JSON.stringify({ kind: it.kind, from: it.from_component, decision: it.decision, item: it.body })).text),
       crypto.randomBytes(6).toString('hex').toUpperCase(), MAX_READ);
-    const out = await ask({ token, model: it.model, models: await chainOf(runTx, 'cso', it.model), note: noteFor(runTx, 'cso', null), system: CSO, user: 'The item is between ' + w.begin + ' and ' + w.end + '.\n\n' + w.block, maxTokens: 200, json: true, fetchImpl });
+    const out = await ask({ token, model: it.model, models: await chainOf(runTx, 'cso', it.model), note: noteFor(runTx, 'cso', null), env: {}, system: CSO, user: 'The item is between ' + w.begin + ' and ' + w.end + '.\n\n' + w.block, maxTokens: 200, json: true, fetchImpl });
     const v = out.content ? parseCso(out.content) : null;
     const err = out.error || (v ? null : 'bad answer');
     n++;
@@ -223,4 +244,4 @@ async function gatewayCheck(runTx, token, fetchImpl = fetch) {
   return { checked: results.length, results };
 }
 
-module.exports = { chainOf, noteFor, gatewayCheck, review, run, parse, parseCso, system, ask, report, crosscheck, cso, ROLES, CLASSIFIER, REPORT, CROSSCHECK, CSO };
+module.exports = { reviewRole, classify, chainOf, noteFor, gatewayCheck, review, run, parse, parseCso, system, ask, report, crosscheck, cso, ROLES, CLASSIFIER, REPORT, CROSSCHECK, CSO };

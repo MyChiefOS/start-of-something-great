@@ -37,8 +37,8 @@ function gateway(content, status = 200) {
 
 test('057: the site\'s timer runs Second and Third Look as before, with the site\'s token; it reads nothing from GitHub for them, and reports neither the witness nor proposals', async () => {
   const cron = read('api/cron.js');
-  assert.match(cron, /require\('\.\.\/db\/secondlook'\)\.run\(run, oidc/);
-  assert.match(cron, /require\('\.\.\/db\/thirdlook'\)\.run\(run, oidc/);
+  // 105 (H0b): Second and Third Look run in their own functions; the timer asks them with its token.
+  assert.match(cron, /require\('\.\.\/db\/components'\)\.run\(run, oidc/);
   assert.doesNotMatch(cron, /githubRead|getProposals|logFetch|workGithub/);
   for (const f of ['db/logjobs.js', 'api/cron.js', 'db/workjobs.js']) {
     assert.doesNotMatch(read(f), /app\.(log_witness_report|log_proposal|tl_files_record)\b/, f);
@@ -51,13 +51,16 @@ test('control 8: in api/, db/, secondlook/ and thirdlook/ the only requests carr
   for (const d of ['api', 'db', 'secondlook', 'thirdlook']) walk(d);
   const found = [];
   for (const f of files) for (const m of read(f).matchAll(/['"]Bearer ['"]\s*\+\s*([A-Za-z_.]+)/g)) found.push(f + ' ' + m[1]);
-  assert.deepStrictEqual(found.sort(), ['api/_lib.js token', 'db/sitekeys.js token', 'db/workjobs.js token', 'db/workjobs.js token', 'secondlook/v1.js token', 'secondlook/v1.js token', 'thirdlook/v1.js token']);
+  assert.deepStrictEqual(found.sort(), ['api/_lib.js token', 'db/components.js token', 'db/sitekeys.js token', 'db/workjobs.js token', 'db/workjobs.js token', 'secondlook/v1.js token', 'secondlook/v1.js token', 'thirdlook/v1.js token']);
   // 084: the facts workflow's own read-only GitHub token also reads changed files' contents for the Wall's scanner, from the same repository's API.
   assert.match(read('db/workjobs.js'), /githubRaw\(env\.GH_TOKEN/);
   assert.match(read('db/workjobs.js'), /fetchImpl\(REPO_API \+ p, \{ redirect: 'error'[^\n]*application\/vnd\.github\.raw/);
   // GitHub's own tokens, read from GitHub's settings, to GitHub's API.
   assert.match(read('api/_lib.js'), /const token = process\.env\.GITHUB_TOKEN;[\s\S]*fetch\(GH \+ path/);
   assert.match(read('db/workjobs.js'), /githubGet\(env\.GH_TOKEN/);
+  // 105 (H0b): Vercel's token to the component functions, at the broker's own fixed base, never redirected.
+  assert.match(read('db/sitekeys.js'), /return b \? b\.replace\(\/\\\/dog-keys\$\/, ''\) : null;/);
+  assert.match(read('db/components.js'), /method: 'POST', redirect: 'error', headers: \{ authorization: 'Bearer ' \+ token/);
   // Vercel's token: the broker's fixed address, and the gateway's, never redirected.
   const sk = read('db/sitekeys.js');
   assert.match(sk, /const BROKER = 'https:\/\/nksagchwpyljvjiwolmp\.supabase\.co\/functions\/v1\/dog-keys';/);
@@ -221,8 +224,10 @@ const NO = /permission denied for function/;
 let gh;
 // The site's timer, as api/cron.js runs Second and Third Look (the site's login, as the anonymous actor).
 const run = (ctx, fn) => db.tx(web, ctx, fn);
-const lk = (fn) => run({ actor: 'anon' }, fn);
-const third = (opts) => require('../db/thirdlook').run(run, TOKEN, opts);
+// 105 (H0b): Third Look's steps run as its own role (its function does); the site's login can't.
+const tlRun = (ctx, fn) => require('./helpers').asComponent(su, 'third_look')(ctx, fn);
+const lk = (fn) => tlRun({ actor: 'anon' }, fn);
+const third = (opts) => require('../db/thirdlook').run(tlRun, TOKEN, opts);
 const facts = { prs: [], issues: [], details: [], refused: 0 };
 const pr = (n) => ({ number: n, title: 'PR ' + n, author: 'octo', state: 'closed', merged_at: '2026-11-01T10:00:00Z', base: 'main', merge_sha: 'b'.repeat(40),
   refs: '', milestone: null, milestone_title: null, room: null, created_at: '2026-10-31T10:00:00Z', codes: [] });

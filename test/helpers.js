@@ -135,3 +135,31 @@ async function clearOfWindow(seconds, needMs = 15000) {
 }
 
 module.exports = { liftMoneyLock, clearOfWindow, asSignin, fakeIssue, mockGitHub, fresh, call, keyFor, agentCtx, trustSystem, promote, shadowMode, reviewWithReasons, TEST_SYSTEM_SECRET };
+
+// 105 (H0b): the model-calling components run as their own Edge Functions, each as its own database role. asComponent
+// runs a transaction as one component's role (as its function does, ../supabase/functions/_shared/rt-component.mjs).
+// componentFetch(su, modelFetch) stands in for the deployed dog-rt-* functions: a request the site's timer sends to one
+// is handed to that function's real handler (its token check passed), acting on the test database through su, with
+// modelFetch as the AI Gateway; any other request goes to modelFetch.
+const COMPONENT_ROLES = { exploit_researcher: 'dog_rt_reviewer_exploit_researcher', penetration_tester: 'dog_rt_reviewer_penetration_tester',
+  quality_assurance: 'dog_rt_reviewer_quality_assurance', solution_architect: 'dog_rt_reviewer_solution_architect',
+  classifier: 'dog_rt_reviewer_classifier', second_look: 'dog_rt_second_look', third_look: 'dog_rt_third_look', cso: 'dog_rt_cso' };
+const asComponent = (su, component) => (_ctx, fn) => su.begin(async (t) => { await t.unsafe('set local role ' + COMPONENT_ROLES[component]); return fn(t); });
+function componentFetch(su, modelFetch, { only, digest } = {}) {
+  return async (url, init = {}) => {
+    const m = /\/functions\/v1\/dog-rt-([a-z-]+)$/.exec(String(url));
+    if (!m) return modelFetch(url, init);
+    const component = m[1].replace(/-/g, '_');
+    if (only && !only.includes(component)) return { status: 200, json: async () => ({ ok: true, calls: 0 }) };
+    const rt = await import('../supabase/functions/_shared/rt-component.mjs');
+    const { Refused } = await import('../supabase/functions/_shared/vercel-oidc.mjs');
+    const token = String((init.headers && init.headers.authorization) || '').replace(/^Bearer /, '');
+    const out = await rt.handle(component, { method: init.method || 'GET', token }, { verify: async () => {}, Refused, db: () => su, fetchImpl: modelFetch });
+    // The deployed function's own x-source-digest (its source-digest.mjs), unless the test says it runs other code.
+    const sent = digest !== undefined ? digest : (await import('../supabase/functions/dog-rt-' + m[1] + '/source-digest.mjs')).SOURCE_DIGEST;
+    return { status: out.status, headers: { get: (k) => (String(k).toLowerCase() === 'x-source-digest' ? sent : null) }, json: async () => out.body };
+  };
+}
+module.exports.asComponent = asComponent;
+module.exports.componentFetch = componentFetch;
+module.exports.COMPONENT_ROLES = COMPONENT_ROLES;

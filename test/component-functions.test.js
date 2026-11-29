@@ -1,0 +1,283 @@
+// 105 H0b: each layer-pass component that calls a model runs as its own Edge Function, as its own database role
+// (design/h0-layer-passes.md, "Limits"). These tests run the functions' own code (supabase/functions/_shared/
+// rt-component.mjs and the generated modules it imports) against a real database, and check that the site's login can
+// no longer claim, read or answer for any of these components.
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const postgres = require('postgres');
+const db = require('../db');
+const c = require('../signin/crypto');
+const store = require('../db/signin');
+const { asSignin } = require('./helpers');
+
+const ROOT = path.join(__dirname, '..');
+const FN = path.join(ROOT, 'supabase', 'functions');
+const COMPONENTS = ['exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect', 'classifier', 'second_look', 'third_look', 'cso'];
+
+test('CF1: the generated site modules and every function digest are current; each dog-rt-* function fixes its own component and checks its caller itself', () => {
+  execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'function-shared.js'), '--check'], { stdio: 'pipe' });
+  execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'function-digests.js'), '--check'], { stdio: 'pipe' });
+  const toml = fs.readFileSync(path.join(ROOT, 'supabase', 'config.toml'), 'utf8');
+  const dirs = fs.readdirSync(FN).filter((d) => d.startsWith('dog-rt-')).sort();
+  assert.deepStrictEqual(dirs, COMPONENTS.map((x) => 'dog-rt-' + x.replace(/_/g, '-')).sort());
+  for (const comp of COMPONENTS) {
+    const name = 'dog-rt-' + comp.replace(/_/g, '-');
+    const src = fs.readFileSync(path.join(FN, name, 'index.ts'), 'utf8');
+    assert.ok(src.includes('const COMPONENT = "' + comp + '";'), name + ' fixes its component');
+    assert.ok(src.includes('from "../_shared/vercel-oidc.mjs"') && src.includes('checks.verify'), name + ' checks Vercel\'s identity token');
+    assert.ok(new RegExp('\\[functions\\.' + name + '\\]\\nverify_jwt = false').test(toml), name + ' in config.toml with its own check');
+  }
+  // The site's timer no longer runs any component's step in its own process.
+  const cron = fs.readFileSync(path.join(ROOT, 'api', 'cron.js'), 'utf8');
+  assert.ok(!/db\/secondlook'\)\.run|db\/thirdlook'\)\.run/.test(cron) && cron.includes("require('../db/components').run"));
+});
+
+test('CF2: the request handler: POST only; a refused token opens no database; a good one runs that component\'s step as its own role', async () => {
+  const rt = await import('../supabase/functions/_shared/rt-component.mjs');
+  const { Refused } = await import('../supabase/functions/_shared/vercel-oidc.mjs');
+  let opened = 0;
+  const never = () => { opened++; throw new Error('opened'); };
+  assert.strictEqual((await rt.handle('cso', { method: 'GET', token: '' }, { verify: async () => {}, Refused, db: never })).status, 405);
+  const r = await rt.handle('cso', { method: 'POST', token: 'x' }, { verify: async () => { throw new Refused('wrong audience'); }, Refused, db: never });
+  assert.deepStrictEqual(r, { status: 401, body: { ok: false, error: 'refused: wrong audience' } });
+  assert.strictEqual(opened, 0);
+  assert.strictEqual((await rt.handle('nobody', { method: 'POST', token: 'x' }, { verify: async () => {}, Refused, db: never })).status, 500);
+  // Each component's role is its own.
+  for (const comp of COMPONENTS) assert.match(rt.COMPONENTS[comp].role, /^dog_rt_/);
+  assert.throws(() => rt.runAs({}, 'dog_app'), /bad component role/);
+});
+
+const SERVER = process.env.TEST_DATABASE_URL;
+if (!SERVER) {
+  if (process.env.CI) test('the component-function tests need TEST_DATABASE_URL in CI', () => assert.fail('TEST_DATABASE_URL is not set'));
+  else test('the component-function tests against a database', { skip: 'set TEST_DATABASE_URL to a Postgres server to run them' }, () => {});
+  return;
+}
+
+const { migrate } = require('../scripts/migrate');
+const NAME = 'dog_cf_' + crypto.randomBytes(4).toString('hex');
+const WEB = NAME + '_web';
+const PW = crypto.randomBytes(18).toString('base64url');
+const at = (d, user, password) => { const u = new URL(SERVER); u.pathname = '/' + d; if (user) { u.username = user; u.password = password; } return u.toString(); };
+let web, server, su, admin, worker, room, project;
+const q = (s) => su.unsafe(s);
+const timer = (fn) => db.tx(web, { actor: 'anon' }, fn);
+const as = (role, fn) => su.begin(async (t) => { await t.unsafe('set local role ' + role); return fn(t); });
+
+let n = 0;
+async function member(name) {
+  const token = c.token(32);
+  const out = await asSignin(su)((t) => store.signIn(t, { provider: 'github', fingerprints: [c.sha256hex('gh:cf' + name + (n++))], keyVersion: 1,
+    level: 1, displayName: name, sessionHash: c.sha256hex(token), sessionDays: 30 }));
+  return { id: out.memberId, session: c.sha256hex(token) };
+}
+async function submission(note) {
+  const [tk] = await q(`insert into app.work_tasks (project_id, room_id, title, description, class, size, source, poster_member) values ('${project}', '${room}', 'Write docs', 'Write the docs', 'either', 1, 'member', '${admin.id}') returning id`);
+  const [cl] = await q(`insert into app.work_claims (task_id, member_id, code_hash, expires_at, status) values ('${tk.id}', '${worker.id}', '${crypto.randomBytes(32).toString('hex')}', now() - interval '1 minute', 'expired') returning id`);
+  const [sb] = await q(`insert into app.work_submissions (task_id, claim_id, worker_kind, worker_member, artifact_kind, artifact_url, note, seal_key, seal, status)
+    values ('${tk.id}', '${cl.id}', 'member', '${worker.id}', 'link', 'https://example.com/work', $$${note}$$, decode(repeat('ab', 32), 'hex'), '${crypto.randomBytes(32).toString('hex')}', 'waiting') returning id`);
+  return sb.id;
+}
+async function reviewers(on) {
+  await q(`alter table app.oversight_roles disable row level security; alter table app.oversight_settings disable row level security;
+    update app.oversight_settings set monthly_cap_cents = null;
+    update app.oversight_roles set mode = case when role = any(array[${on.map((x) => `'${x}'`).join(',') || "''"}]) then 'on' else 'off' end, daily_call_cap = 500;
+    alter table app.oversight_roles enable row level security; alter table app.oversight_settings enable row level security`);
+}
+// A gateway that answers every model call with one JSON verdict.
+const gateway = (content) => async () => ({ status: 200, json: async () => ({ choices: [{ message: { content: JSON.stringify(content) } }] }) });
+
+test.before(async () => {
+  server = postgres(SERVER, { max: 1, ssl: false, onnotice: () => {} });
+  await server.unsafe('create database ' + NAME);
+  su = postgres(at(NAME), { max: 3, ssl: false, onnotice: () => {} });
+  await migrate(su);
+  await su.unsafe(`create role ${WEB} login noinherit password '${PW}'; grant dog_app to ${WEB}`);
+  web = db.connect(at(NAME, WEB, PW), { ssl: false, max: 3 });
+  admin = await member('Admin');
+  await su.begin(async (t) => { await t.unsafe('set local role dog_owner'); await t.unsafe(`update app.members set is_admin = true where id = '${admin.id}'`); });
+  worker = await member('Worker');
+  [{ id: room }] = await q(`select id from app.work_rooms where code = '15-0000'`);
+  [{ id: project }] = await q(`insert into app.work_projects (title, room_id, source, poster_member) values ('P', '${room}', 'member', '${admin.id}') returning id`);
+  await reviewers([]);
+});
+test.after(async () => {
+  for (const x of [web, su]) if (x) await x.end({ timeout: 5 });
+  if (server) {
+    await server.unsafe(`drop database if exists ${NAME} with (force)`);
+    await server.unsafe(`drop role if exists ${WEB}`);
+    await server.end({ timeout: 5 });
+  }
+});
+
+test('CF4: a reviewer\'s entry points take the reviewer from the role in force, never an argument: each claims and answers only as itself', async () => {
+  await reviewers(['exploit_researcher', 'quality_assurance']);
+  const sub = await submission('See https://bit.ly/cf4 for the work');
+  const qa = await as('dog_rt_reviewer_quality_assurance', (t) => t`select * from app.rv_claim(3)`);
+  assert.ok(qa.some((x) => x.submission_id === sub));
+  const rows = await q(`select role from app.oversight_calls where submission_id = '${sub}' order by role`);
+  assert.deepStrictEqual(rows.map((r) => r.role), ['quality_assurance'], 'booked as quality assurance only');
+  // The exploit researcher can't answer quality assurance's pending reading (it answers only its own).
+  const [{ r }] = await as('dog_rt_reviewer_exploit_researcher', (t) => t`select app.rv_record(${sub}::uuid, 'ok', 'x', null) as r`);
+  assert.strictEqual(r, false);
+  const [{ r: r2 }] = await as('dog_rt_reviewer_quality_assurance', (t) => t`select app.rv_record(${sub}::uuid, 'ok', 'Does the task', null) as r`);
+  assert.strictEqual(r2, true);
+  // Nobody runs the role check directly, and it refuses any role in force that is no reviewer.
+  await assert.rejects(as('dog_owner', (t) => t`select app.rv_me()`), /permission denied/);
+  const [{ src }] = await q(`select prosrc as src from pg_proc where proname = 'rv_me'`);
+  assert.match(src, /current_setting\('role'\)/);
+  assert.match(src, /raise exception 'only a model reviewer''s own function does this'/);
+  await reviewers([]);
+});
+
+test('CF5: end to end, a reviewer\'s function claims its routed work as its own role, asks the model itself and records the answer; the route goes on', async () => {
+  const rt = await import('../supabase/functions/_shared/rt-component.mjs');
+  const { Refused } = await import('../supabase/functions/_shared/vercel-oidc.mjs');
+  await reviewers(['exploit_researcher', 'cso']);
+  const sub = await submission('See https://bit.ly/cf5 for the work');
+  const asked = [];
+  const fetchImpl = async (url, init) => { asked.push({ url, auth: init.headers.authorization }); return gateway({ verdict: 'concern', reason: 'A shortened link hides where it goes' })(); };
+  const token = 'tok.' + 'x'.repeat(40);
+  const out = await rt.handle('exploit_researcher', { method: 'POST', token }, { verify: async () => {}, Refused, db: () => su, fetchImpl });
+  assert.strictEqual(out.status, 200, JSON.stringify(out));
+  assert.ok(out.body.calls >= 1);
+  assert.ok(asked.length >= 1 && asked.every((a) => a.url === 'https://ai-gateway.vercel.sh/v1/chat/completions' && a.auth === 'Bearer ' + token), 'the function itself asks the gateway, with the caller\'s identity token');
+  const [call] = await q(`select verdict, reason from app.oversight_calls where submission_id = '${sub}' and role = 'exploit_researcher'`);
+  assert.strictEqual(call.verdict, 'concern');
+  // Its concern went on to the CSO by a pass the reviewer's own role announced.
+  const [p] = await q(`select sender, receiver, decision from app.route_passes where item_ref = '${sub}' and sender = 'exploit_researcher'`);
+  assert.deepStrictEqual({ ...p }, { sender: 'exploit_researcher', receiver: 'cso', decision: 'security finding' });
+  // The CSO's function takes it the same way.
+  const cso = await rt.handle('cso', { method: 'POST', token }, { verify: async () => {}, Refused, db: () => su, fetchImpl: gateway({ verdict: 'closed', reason: 'Nothing here' }) });
+  assert.strictEqual(cso.status, 200);
+  const [item] = await q(`select verdict from app.cso_items where ref = '${sub}'`);
+  assert.strictEqual(item.verdict, 'closed');
+  await reviewers([]);
+});
+
+test('CF6: a component function that doesn\'t answer is noted and alerted once a day; an answer is counted; only the timer notes', async () => {
+  const note = (outcome, status) => timer((t) => t`select app.route_fn_note('third_look', ${outcome}, ${status}, 0) as r`);
+  const alerts = async () => (await q(`select count(*)::int as k from app.notices where dedupe_key like 'route-fn:third_look:%'`))[0].k;
+  await note('ok', 200);
+  await note('missing', 404);
+  assert.strictEqual(await alerts(), 0, 'not isolated yet: the site still does the step, so nothing waits and nothing is alerted');
+  await q(`insert into app.route_fn_isolated (component, digest) values ('third_look', '${'e'.repeat(64)}')`);
+  await note('missing', 404);
+  await note('missing', 404);
+  const [row] = await q(`select ok, failed, last_outcome from app.route_fn_calls where component = 'third_look'`);
+  assert.deepStrictEqual({ ...row }, { ok: 1, failed: 3, last_outcome: 'missing' });
+  assert.strictEqual(await alerts(), 1, 'isolated: one alert a day, not one a minute');
+  await q(`delete from app.route_fn_isolated where component = 'third_look'`); // CF8 and CF9 start from no isolation
+  await assert.rejects(timer((t) => t`select app.route_fn_note('third_look', 'odd', 0, 0)`), /bad outcome/);
+  await assert.rejects(db.tx(web, { actor: 'member', memberId: worker.id, session: worker.session }, (t) => t`select app.route_fn_note('cso', 'ok', 200, 0)`), /only the site's timer/);
+  const [{ today }] = await timer((t) => t`select app.route_fn_today() as today`);
+  assert.strictEqual(today.third_look.failed, 3);
+});
+
+test('CF7: the site\'s timer asks all eight functions at once with its identity token, and notes each answer; it asks none without a token or a broker', async () => {
+  const comps = require('../db/components');
+  const asked = [];
+  const fetchImpl = async (url, init) => {
+    asked.push({ url, auth: init.headers.authorization, method: init.method });
+    if (url.endsWith('/dog-rt-cso')) return { status: 404, json: async () => ({}) };
+    return { status: 200, json: async () => ({ ok: true, calls: 1 }) };
+  };
+  const noted = [];
+  const runTx = async (_o, fn) => fn((strings, ...vals) => { noted.push(vals); return Promise.resolve([]); });
+  const token = 'tok.' + 'y'.repeat(40);
+  const out = await comps.run(runTx, token, { fetchImpl, env: { VERCEL_ENV: 'production' } });
+  assert.strictEqual(out.asked, 8);
+  assert.deepStrictEqual([out.isolated, out.onSite.length], [[], 8], 'no digest in the answers: nothing is isolated, the site does every step');
+  assert.deepStrictEqual(asked.map((a) => a.url).sort(), COMPONENTS.map((x) => 'https://nksagchwpyljvjiwolmp.supabase.co/functions/v1/dog-rt-' + x.replace(/_/g, '-')).sort());
+  assert.ok(asked.every((a) => a.method === 'POST' && a.auth === 'Bearer ' + token));
+  assert.deepStrictEqual(noted.find((v) => v[0] === 'cso').slice(1, 3), ['missing', 404]);
+  assert.strictEqual(noted.filter((v) => v[1] === 'ok').length, 7);
+  assert.deepStrictEqual(await comps.run(runTx, null, { fetchImpl }), { asked: 0 });
+  assert.deepStrictEqual(await comps.run(runTx, token, { fetchImpl, env: { VERCEL_ENV: 'preview' } }).then((r) => r.asked), 0, 'a preview with no branch asks nothing');
+});
+
+test('CF8: the timer isolates a component only when its function answers 200 with main\'s digest; until then the site does the step itself, and the work is done either way', async () => {
+  const comps = require('../db/components');
+  const { componentFetch } = require('./helpers');
+  const token = 'tok.' + 'z'.repeat(40);
+  const env = { VERCEL_ENV: 'production' };
+  await reviewers(['quality_assurance']);
+  // A function running other code (a wrong digest): not isolated; the site's own step reads the work.
+  const sub = await submission('CF8 one');
+  const wrong = await comps.run((o, fn) => db.tx(web, o, fn), token, { env, fetchImpl: componentFetch(su, gateway({ verdict: 'ok', reason: 'Does the task' }), { digest: 'f'.repeat(64) }) });
+  assert.deepStrictEqual(wrong.isolated, []);
+  assert.strictEqual(wrong.onSite.length, 8);
+  assert.strictEqual((await q(`select verdict from app.oversight_calls where submission_id = '${sub}' and role = 'quality_assurance'`))[0].verdict, 'ok');
+  // Not deployed (404): the same, and no alert.
+  const alertsBefore = (await q(`select count(*)::int as k from app.notices where dedupe_key like 'route-fn:%'`))[0].k;
+  const missing = await comps.run((o, fn) => db.tx(web, o, fn), token, { env, fetchImpl: async () => ({ status: 404, headers: { get: () => null }, json: async () => ({}) }) });
+  assert.deepStrictEqual([missing.isolated, missing.onSite.length], [[], 8]);
+  assert.strictEqual((await q(`select count(*)::int as k from app.notices where dedupe_key like 'route-fn:%'`))[0].k, alertsBefore);
+  // Main's code: each function answers with its own digest, so each is isolated, once; then the site does no step.
+  const sub2 = await submission('CF8 two');
+  const good = await comps.run((o, fn) => db.tx(web, o, fn), token, { env, fetchImpl: componentFetch(su, gateway({ verdict: 'ok', reason: 'Does the task' })) });
+  assert.deepStrictEqual(good.newly.sort(), COMPONENTS.slice().sort());
+  assert.deepStrictEqual(good.onSite, []);
+  assert.strictEqual((await q(`select verdict from app.oversight_calls where submission_id = '${sub2}' and role = 'quality_assurance'`))[0].verdict, 'ok', 'read by its function');
+  await assert.rejects(timer((t) => t`select * from app.oversight_claim('quality_assurance', 3)`), /permission denied/);
+  const again = await comps.run((o, fn) => db.tx(web, o, fn), token, { env, fetchImpl: componentFetch(su, gateway({ verdict: 'ok', reason: 'x' })) });
+  assert.deepStrictEqual(again.newly, []);
+  await reviewers([]);
+  // Back to no isolation for CF9 (a test database only: grants restored as their owners).
+  await q(`delete from app.route_fn_isolated`);
+  await q(`set role dog_work; grant execute on function app.oversight_claim(text, integer), app.oversight_item(text, uuid), app.oversight_record(text, uuid, text, text, text),
+    app.oversight_classify_claim(integer), app.oversight_classify_record(uuid, text, text, text), app.cso_claim(integer), app.cso_record(uuid, text, text, text),
+    app.sl_item_claim(integer), app.sl_item_decide(uuid, text, text, text), app.tl_claim(integer), app.tl_read(uuid, text, text), app.tl_release(uuid, text),
+    app.tl_decide(uuid, text, text, text, jsonb, text, boolean, boolean, integer) to dog_app; reset role;
+    set role dog_jevs; grant execute on function app.sl_claim(integer), app.sl_decide(uuid, text, text, text, jsonb, integer, text, boolean, text, integer) to dog_app; reset role`);
+});
+
+test('CF9: before isolation the site keeps its rights; the reviewers\' shared functions go only with the fourth; once all eight are isolated the site\'s login can no longer claim, read or answer for any of them', async () => {
+  const u = crypto.randomUUID();
+  const D = 'd'.repeat(64);
+  const isolate = async (comp) => (await timer((t) => t`select app.route_fn_isolate(${comp}, ${D}) as r`))[0].r;
+  // Before: the site's timer still runs the steps itself (105 keeps dog_app's rights until a function answers).
+  await timer((t) => t`select * from app.tl_claim(3)`);
+  await timer((t) => t`select * from app.oversight_claim('exploit_researcher', 3)`);
+  for (const r of ['exploit_researcher', 'penetration_tester', 'quality_assurance']) assert.strictEqual(await isolate(r), true);
+  await timer((t) => t`select * from app.oversight_claim('solution_architect', 3)`); // three of four: still the site's
+  assert.strictEqual(await isolate('exploit_researcher'), false, 'once only');
+  for (const r of ['solution_architect', 'classifier', 'second_look', 'third_look', 'cso']) assert.strictEqual(await isolate(r), true);
+  const [{ list }] = await timer((t) => t`select app.route_fn_isolated_list() as list`);
+  assert.deepStrictEqual(list, COMPONENTS.slice().sort());
+  const [{ k }] = await q(`select count(*)::int as k from app.notices where dedupe_key like 'route-fn-isolated:%'`);
+  assert.strictEqual(k, 8, 'one notice per component isolated');
+  await assert.rejects(timer((t) => t`select app.route_fn_isolate('cso', 'not a digest')`), /bad digest/);
+  await assert.rejects(db.tx(web, { actor: 'member', memberId: worker.id, session: worker.session }, (t) => t`select app.route_fn_isolate('cso', ${D})`), /only the site's timer/);
+  const calls = [
+    (t) => t`select * from app.oversight_claim('exploit_researcher', 3)`,
+    (t) => t`select app.oversight_item('exploit_researcher', ${u}::uuid)`,
+    (t) => t`select app.oversight_record('exploit_researcher', ${u}::uuid, 'ok', 'x', null)`,
+    (t) => t`select * from app.rv_claim(3)`,
+    (t) => t`select app.rv_record(${u}::uuid, 'ok', 'x', null)`,
+    (t) => t`select * from app.oversight_classify_claim(5)`,
+    (t) => t`select app.oversight_classify_record(${u}::uuid, 'ok', 'x', null)`,
+    (t) => t`select * from app.cso_claim(3)`,
+    (t) => t`select app.cso_record(${u}::uuid, 'closed', 'x', null)`,
+    (t) => t`select * from app.sl_claim(3)`,
+    (t) => t`select * from app.sl_item_claim(3)`,
+    (t) => t`select app.sl_item_decide(${u}::uuid, 'm', 'clear', 'x')`,
+    (t) => t`select * from app.tl_claim(3)`,
+    (t) => t`select app.tl_release(${u}::uuid, 'timeout')`,
+    (t) => t`select app.tl_read(${u}::uuid, 'https://example.com', ${'a'.repeat(64)})`
+  ];
+  for (const fn of calls) await assert.rejects(timer(fn), /permission denied/, fn.toString());
+  // Nor can one component use another's: the CSO's role can't run a reviewer's entry points or Second Look's claim.
+  await assert.rejects(as('dog_rt_cso', (t) => t`select * from app.rv_claim(3)`), /permission denied/);
+  await assert.rejects(as('dog_rt_cso', (t) => t`select * from app.sl_item_claim(3)`), /permission denied/);
+  await assert.rejects(as('dog_rt_reviewer_classifier', (t) => t`select * from app.cso_claim(3)`), /permission denied/);
+  // And the site's login is no member of any component's role, so it can't switch to one.
+  await assert.rejects(web.begin(async (t) => { await t.unsafe('set local role dog_rt_cso'); }), /permission denied/);
+});
+

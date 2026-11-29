@@ -267,15 +267,15 @@ const DEFINERS = {
   'app.wall_edge_addresses()': { owner: 'dog_work', callers: 'dog_app' },
   // 088: the AI classifier's claim and answer (the site's timer), the wiki's health check (the timer; alerts only) and the
   // click-time link check (public: /go asks it about one link).
-  'app.oversight_classify_claim(integer)': { owner: 'dog_work', callers: 'dog_app' },
-  'app.oversight_classify_record(uuid, text, text, text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.oversight_classify_claim(integer)': { owner: 'dog_work', callers: ['dog_app,dog_rt_reviewer_classifier', 'dog_rt_reviewer_classifier'] },
+  'app.oversight_classify_record(uuid, text, text, text)': { owner: 'dog_work', callers: ['dog_app,dog_rt_reviewer_classifier', 'dog_rt_reviewer_classifier'] },
   'app.wiki_health_check()': { owner: 'dog_work', callers: 'dog_app' },
   // 093: which feeds the active wiki version holds, for the wiki job.
   'app.wiki_held_sources()': { owner: 'dog_work', callers: 'dog_app' },
   'app.work_reviewers_settle()': { owner: 'dog_work', callers: 'dog_app' },
   // 100 (Resilience): a role's ranked models and the record of a failover (the site's timer).
-  'app.oversight_models(text)': { owner: 'dog_work', callers: 'dog_app' },
-  'app.model_failover_note(text, uuid, text, jsonb)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.oversight_models(text)': { owner: 'dog_work', callers: 'dog_app,dog_rt_cso,dog_rt_reviewer_classifier,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect,dog_rt_second_look,dog_rt_third_look' },
+  'app.model_failover_note(text, uuid, text, jsonb)': { owner: 'dog_work', callers: 'dog_app,dog_rt_cso,dog_rt_reviewer_classifier,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect,dog_rt_second_look,dog_rt_third_look' },
   'app.wiki_feed_floor_check()': { owner: 'dog_work', callers: 'dog_app' },
   'app.wall_failopen_note(text)': { owner: 'dog_work', callers: 'dog_app' },
   'app.wall_failopen_queue()': { owner: 'dog_work', callers: '' },
@@ -324,16 +324,16 @@ const DEFINERS = {
   'app.wall_review(uuid, text, text)': { owner: 'dog_work', callers: 'dog_app' },
   'app.review_digest_run()': { owner: 'dog_work', callers: 'dog_app' },
   // 077: the model reviewers (off, $0), the random auditor and the oversight report.
-  'app.oversight_item(text, uuid)': { owner: 'dog_work', callers: 'dog_app' },
-  'app.oversight_claim(text, integer)': { owner: 'dog_work', callers: 'dog_app' },
-  'app.oversight_record(text, uuid, text, text, text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.oversight_item(text, uuid)': { owner: 'dog_work', callers: ['dog_app', ''] },
+  'app.oversight_claim(text, integer)': { owner: 'dog_work', callers: ['dog_app', ''] },
+  'app.oversight_record(text, uuid, text, text, text)': { owner: 'dog_work', callers: ['dog_app', ''] },
   'app.oversight_run()': { owner: 'dog_work', callers: 'dog_app' },
   'app.oversight_admin()': { owner: 'dog_work', callers: 'dog_app' },
   'app.audit_sample_close(uuid, text, text)': { owner: 'dog_work', callers: 'dog_app' },
-  'app.sl_item_claim(integer)': 'dog_work',
-  'app.sl_item_decide(uuid, text, text, text)': 'dog_work',
+  'app.sl_item_claim(integer)': { owner: 'dog_work', callers: ['dog_app,dog_rt_second_look', 'dog_rt_second_look'] },
+  'app.sl_item_decide(uuid, text, text, text)': { owner: 'dog_work', callers: ['dog_app,dog_rt_second_look', 'dog_rt_second_look'] },
   'app.sl_item_status(text, uuid)': 'dog_work',
-  'app.tl_read(uuid, text, text)': 'dog_work',
+  'app.tl_read(uuid, text, text)': { owner: 'dog_work', callers: ['dog_app,dog_rt_third_look', 'dog_rt_third_look'] },
   // 071: idempotency keys. Before a write, wait for the same key and say what was kept; after it, keep the sealed answer.
   'app.idem_begin(text, text, text)': 'dog_work',
   'app.idem_put(text, text, text, integer, bytea)': 'dog_work',
@@ -438,8 +438,8 @@ const DEFINERS = {
   // the unlock, the weekly report and the two triggers (the stop, and a report on a post it published), called by
   // nobody directly.
   'app.sl_eligible(uuid)': { owner: 'dog_jevs', callers: '' },
-  'app.sl_claim(integer)': 'dog_jevs',
-  'app.sl_decide(uuid, text, text, text, jsonb, integer, text, boolean, text, integer)': 'dog_jevs',
+  'app.sl_claim(integer)': { owner: 'dog_jevs', callers: ['dog_app,dog_rt_second_look', 'dog_rt_second_look'] },
+  'app.sl_decide(uuid, text, text, text, jsonb, integer, text, boolean, text, integer)': { owner: 'dog_jevs', callers: ['dog_app,dog_rt_second_look', 'dog_rt_second_look'] },
   'app.sl_report()': 'dog_jevs',
   'app.sl_report_core()': { owner: 'dog_jevs', callers: '' },
   'app.sl_set_mode(text)': 'dog_jevs',
@@ -553,9 +553,9 @@ const DEFINERS = {
   // 057 (RK135, in part): the timer claims, answers and gives work back; the changed files it reads only from GitHub's
   // facts (dog_ghsync); whether it still wants a pull request, and whether a number can be an issue (for the log's
   // proposals), as internal pieces.
-  'app.tl_claim(integer)': 'dog_work',
-  'app.tl_decide(uuid, text, text, text, jsonb, text, boolean, boolean, integer)': 'dog_work',
-  'app.tl_release(uuid, text)': 'dog_work',
+  'app.tl_claim(integer)': { owner: 'dog_work', callers: ['dog_app,dog_rt_third_look', 'dog_rt_third_look'] },
+  'app.tl_decide(uuid, text, text, text, jsonb, text, boolean, boolean, integer)': { owner: 'dog_work', callers: ['dog_app,dog_rt_third_look', 'dog_rt_third_look'] },
+  'app.tl_release(uuid, text)': { owner: 'dog_work', callers: ['dog_app,dog_rt_third_look', 'dog_rt_third_look'] },
   'app.tl_wants(integer)': { owner: 'dog_work', callers: '' },
   'app.tl_files_wanted(integer)': { owner: 'dog_work', callers: 'dog_ghsync' },
   'app.tl_files_record(jsonb)': { owner: 'dog_work', callers: 'dog_ghsync' },
@@ -640,8 +640,19 @@ const DEFINERS = {
   'app.route_on_wall()': { owner: 'dog_owner', callers: '' },
   'app.route_human_inbox()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.route_human_decide(text, uuid, text)': { owner: 'dog_owner', callers: 'dog_app' },
-  'app.cso_claim(integer)': 'dog_work',
-  'app.cso_record(uuid, text, text, text)': 'dog_work',
+  'app.cso_claim(integer)': { owner: 'dog_work', callers: ['dog_app,dog_rt_cso', 'dog_rt_cso'] },
+  'app.cso_record(uuid, text, text, text)': { owner: 'dog_work', callers: ['dog_app,dog_rt_cso', 'dog_rt_cso'] },
+  // 105 (H0b): the model reviewers' entry points (the reviewer from the role in force), and the component functions' notes.
+  'app.rv_me()': { owner: 'dog_work', callers: '' },
+  'app.rv_claim(integer)': { owner: 'dog_work', callers: 'dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect' },
+  'app.rv_item(uuid)': { owner: 'dog_work', callers: 'dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect' },
+  'app.rv_record(uuid, text, text, text)': { owner: 'dog_work', callers: 'dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect' },
+  'app.route_fn_note(text, text, integer, integer)': 'dog_work',
+  'app.route_fn_today()': 'dog_work',
+  // 105: isolation, one component at a time (the timer, after a function answers with main's digest).
+  'app.route_fn_isolate(text, text)': 'dog_work',
+  'app.route_fn_isolate_sl()': { owner: 'dog_jevs', callers: 'dog_work' },
+  'app.route_fn_isolated_list()': 'dog_work',
   // 097 3k: the CSO's queue to the person's inbox while its model can't decide (the route tick calls it).
   'app.cso_drain()': { owner: 'dog_work', callers: 'dog_owner' },
   // 097 3e: the triggers that route posts, Third Look's readings, healer appeals and a person-confirmed incident's
@@ -911,7 +922,8 @@ async function problems(sql, { snapshot } = {}) {
         const want = typeof DEFINERS[f.signature] === 'string' ? { owner: DEFINERS[f.signature], callers: 'dog_app' } : DEFINERS[f.signature];
         if (f.owner !== want.owner) add(f.name + ' must be owned by ' + want.owner + ', not ' + f.owner + ' (S1)');
         if (f.config !== 'search_path=pg_catalog') add(f.name + ' must fix its search path to pg_catalog (S1)');
-        if ([...f.callers].sort().join() !== want.callers) add(f.name + ' may be called only by ' + want.callers + ', not ' + (f.callers.join(', ') || 'nobody') + ' (S1)');
+        // 105: a function may have two reviewed caller sets (before and after its component is isolated).
+        if (![].concat(want.callers).includes([...f.callers].sort().join())) add(f.name + ' may be called only by ' + [].concat(want.callers).join(' or ') + ', not ' + (f.callers.join(', ') || 'nobody') + ' (S1)');
       }
     } else if (f.owner !== 'dog_owner') add(f.name + ' is owned by ' + f.owner + '; everything in app belongs to dog_owner (S1)');
   }

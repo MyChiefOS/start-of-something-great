@@ -290,7 +290,7 @@ test('RK140: a merged pull request passes by rule only when GitHub\'s read says 
   // files of every pull request submitted for work are read anyway, for the Agentic Wall to scan at submission (Aaron's
   // plan, Nov 26, Phase 1 item 2); Third Look still claims only Aaron's merges.
   await q('update app.tl_settings set mode = \'on\', last_claim_at = null');
-  const claim = () => as('dog_app', (t) => t`select * from app.tl_claim(3)`).then((r) => r.map((x) => x.pr_number));
+  const claim = () => as('dog_rt_third_look', (t) => t`select * from app.tl_claim(3)`).then((r) => r.map((x) => x.pr_number));
   const mine = (list) => list.filter((n) => n >= 9501 && n <= 9503);
   assert.deepStrictEqual(mine((await core.wanted(su)).files).sort(), [9502, 9503], '088: their changed files are asked for, for the Wall to scan');
   await sync({ files: [9502, 9503].map((n) => ({ number: n, files: [{ filename: 'a.js', status: 'modified', changes: 1, patch: '@@ -1 +1 @@\n-a\n+b' }] })) });

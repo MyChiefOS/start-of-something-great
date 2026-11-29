@@ -216,10 +216,10 @@ test('WOP7: routes: a flagged post goes from the Wall to Second Look\'s intake (
   assert.ok(p.some((x) => x.sender === 'wall' && x.receiver === 'second_look' && x.decision === 'flag'), JSON.stringify(p));
   assert.ok(!p.some((x) => x.receiver === 'classifier'), 'the classifier is off here');
   await q(`alter table app.sl_settings disable row level security; update app.sl_settings set mode = 'shadow'; alter table app.sl_settings enable row level security`);
-  await timer((t) => t`select * from app.sl_item_claim(3)`);
+  await require('./helpers').asComponent(su, 'second_look')({}, (t) => t`select * from app.sl_item_claim(3)`);
   const [it] = await q(`select id, body from app.sl_items where kind = 'post' and ref = '${f.id}'`);
   assert.ok(it && it.body.includes('bit.ly/wop7'), 'Second Look took it in');
-  await timer((t) => t`select app.sl_item_decide(${it.id}::uuid, 'test/model', 'reject', 'looks like phishing')`);
+  await require('./helpers').asComponent(su, 'second_look')({}, (t) => t`select app.sl_item_decide(${it.id}::uuid, 'test/model', 'reject', 'looks like phishing')`);
   const [al] = await q(`select subject_kind, subject_id from app.notices where dedupe_key = 'sl:item:${it.id}'`);
   assert.deepStrictEqual([al.subject_kind, al.subject_id], ['post', f.id]);
   assert.notStrictEqual(await statusOf(f.id), 'removed', 'a flag and a reject never remove the post');

@@ -34,7 +34,7 @@ const H = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 
 // One component, as its own database role.
 const ROLE = { edge: 'dog_rt_edge', wall: 'dog_rt_wall', exploit_researcher: 'dog_rt_reviewer_exploit_researcher',
-  quality_assurance: 'dog_rt_reviewer_quality_assurance', solution_architect: 'dog_rt_reviewer_solution_architect', second_look: 'dog_rt_second_look', third_look: 'dog_rt_third_look',
+  quality_assurance: 'dog_rt_reviewer_quality_assurance', penetration_tester: 'dog_rt_reviewer_penetration_tester', classifier: 'dog_rt_reviewer_classifier', solution_architect: 'dog_rt_reviewer_solution_architect', second_look: 'dog_rt_second_look', third_look: 'dog_rt_third_look',
   cso: 'dog_rt_cso', egress: 'dog_rt_egress', human: 'dog_rt_human', healer: 'dog_heal' };
 const as = (who, fn) => su.begin(async (t) => { await t.unsafe('set local role ' + ROLE[who]); return fn(t); });
 const announce = async (who, kind, ref, hash, to, decision) =>
@@ -77,8 +77,9 @@ async function reviewers({ er = 'on', qa = 'off', cso = 'off' } = {}) {
     update app.oversight_roles set mode = case role when 'exploit_researcher' then '${er}' when 'quality_assurance' then '${qa}' when 'cso' then '${cso}' else 'off' end, daily_call_cap = 500;
     alter table app.oversight_roles enable row level security; alter table app.oversight_settings enable row level security`);
 }
-const claimReviewer = (role) => timer((t) => t`select * from app.oversight_claim(${role}, 3)`);
-const recordReviewer = (role, sub, verdict) => timer((t) => t`select app.oversight_record(${role}, ${sub}::uuid, ${verdict}, 'test reason', null) as r`);
+// 105 (H0b): each reviewer claims and records as its own role (its function does); the site's login can't.
+const claimReviewer = (role) => as(role, (t) => t`select * from app.rv_claim(3)`);
+const recordReviewer = (role, sub, verdict) => as(role, (t) => t`select app.rv_record(${sub}::uuid, ${verdict}, 'test reason', null) as r`);
 
 test.before(async () => {
   server = postgres(SERVER, { max: 1, ssl: false, onnotice: () => {} });
@@ -236,7 +237,7 @@ test('LP6: three refusals for one component in 10 minutes raise one lateral-move
   await reviewers({ er: 'off', cso: 'on' });
   for (let i = 0; i < 3; i++) await accept('solution_architect', crypto.randomUUID(), H('x'));
   assert.deepStrictEqual((await q(`select addressed_to from app.route_alerts where about = 'solution_architect' and kind = 'lateral'`)).map((a) => a.addressed_to), ['cso']);
-  await timer((t) => t`select * from app.cso_claim(3)`);
+  await as('cso', (t) => t`select * from app.cso_claim(3)`);
   assert.ok((await q(`select 1 from app.cso_items where kind = 'route_alert' and from_component = 'solution_architect'`)).length >= 1);
   // Settled here, so the CSO's model in the tests below reads the routed work.
   await q(`update app.cso_items set status = 'decided', verdict = 'closed' where kind = 'route_alert'`);
@@ -275,10 +276,10 @@ test('LP8: live, flagged work: Wall to the reviewer that is on, its concern to t
   tr = await trace('submission', sub);
   assert.deepStrictEqual(hops(tr).slice(2), ['exploit_researcher>cso:announced']);
   assert.strictEqual(tr.passes[2].decision, 'security finding');
-  const items = await timer((t) => t`select * from app.cso_claim(3)`);
+  const items = await as('cso', (t) => t`select * from app.cso_claim(3)`);
   const mine = items.find((i) => i.ref === sub);
   assert.ok(mine && mine.decision === 'security finding' && mine.body.note.includes('bit.ly'), JSON.stringify(items));
-  const [{ r }] = await timer((t) => t`select app.cso_record(${mine.id}::uuid, 'closed', 'Nothing here', null) as r`);
+  const [{ r }] = await as('cso', (t) => t`select app.cso_record(${mine.id}::uuid, 'closed', 'Nothing here', null) as r`);
   assert.strictEqual(r, 'closed');
   await tick();
   tr = await trace('submission', sub);
@@ -306,10 +307,10 @@ test('LP9: live, quality assurance\'s concern goes to Second Look, which clears 
   let tr = await trace('submission', sub);
   assert.deepStrictEqual(hops(tr).slice(2), ['quality_assurance>second_look:announced']);
   // Second Look's claim takes the pass (its queue already holds this work, as every submission's note is queued).
-  await timer((t) => t`select * from app.sl_item_claim(3)`);
+  await as('second_look', (t) => t`select * from app.sl_item_claim(3)`);
   const [it] = await q(`select id from app.sl_items where kind = 'submission' and ref = '${sub}'`);
   assert.strictEqual((await trace('submission', sub)).passes[2].status, 'accepted', 'Second Look accepted the pass');
-  await timer((t) => t`select app.sl_item_decide(${it.id}::uuid, 'test/model', 'clear', 'fine')`);
+  await as('second_look', (t) => t`select app.sl_item_decide(${it.id}::uuid, 'test/model', 'clear', 'fine')`);
   await tick();
   tr = await trace('submission', sub);
   assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>quality_assurance:accepted', 'quality_assurance>second_look:accepted', 'second_look>egress:accepted']);
@@ -320,9 +321,9 @@ test('LP9: live, quality assurance\'s concern goes to Second Look, which clears 
   const sub2 = await submission('Check https://bit.ly/cso2');
   await claimReviewer('exploit_researcher');
   await recordReviewer('exploit_researcher', sub2, 'concern');
-  const items = await timer((t) => t`select * from app.cso_claim(3)`);
+  const items = await as('cso', (t) => t`select * from app.cso_claim(3)`);
   const mine = items.find((i) => i.ref === sub2);
-  await timer((t) => t`select app.cso_record(${mine.id}::uuid, 'exception', 'A person should look', null)`);
+  await as('cso', (t) => t`select app.cso_record(${mine.id}::uuid, 'exception', 'A person should look', null)`);
   assert.ok((await q(`select 1 from app.notices where dedupe_key like 'route:human:%'`)).length >= 1, 'the administrators are told');
   const [{ r: box }] = await db.tx(web, admin.ctx, (t) => t`select app.route_human_inbox() as r`);
   assert.ok(box.passes.some((p) => p.ref === sub2 && p.from === 'cso'));
@@ -338,9 +339,9 @@ test('LP9: live, quality assurance\'s concern goes to Second Look, which clears 
   const sub3 = await submission('Check https://bit.ly/atk3');
   await claimReviewer('exploit_researcher');
   await recordReviewer('exploit_researcher', sub3, 'concern');
-  const items3 = await timer((t) => t`select * from app.cso_claim(3)`);
+  const items3 = await as('cso', (t) => t`select * from app.cso_claim(3)`);
   const m3 = items3.find((i) => i.ref === sub3);
-  await timer((t) => t`select app.cso_record(${m3.id}::uuid, 'attack', 'Looks like an attack', null)`);
+  await as('cso', (t) => t`select app.cso_record(${m3.id}::uuid, 'attack', 'Looks like an attack', null)`);
   await tick();
   tr = await trace('submission', sub3);
   assert.deepStrictEqual(hops(tr).slice(-1), ['cso>human:announced'], 'a person first, never straight to the healer');
@@ -415,9 +416,9 @@ test('LP12 (3e, 099): posts go edge to Wall, then out, or (a flag) to Second Loo
   // 099: a flag goes to Second Look's intake and, while it is on, to the classifier too.
   assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>second_look:announced', 'wall>classifier:announced']);
   assert.deepStrictEqual(tr.passes.slice(1).map((x) => x.decision), ['flag', 'flag']);
-  const got = await timer((t) => t`select * from app.oversight_classify_claim(5)`);
+  const got = await as('classifier', (t) => t`select * from app.oversight_classify_claim(5)`);
   assert.ok(got.some((g) => g.post_id === flagged.id), JSON.stringify(got));
-  await timer((t) => t`select app.oversight_classify_record(${flagged.id}::uuid, 'concern', 'phishing', null)`);
+  await as('classifier', (t) => t`select app.oversight_classify_record(${flagged.id}::uuid, 'concern', 'phishing', null)`);
   tr = await trace('post', flagged.id);
   assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>second_look:announced', 'wall>classifier:accepted', 'classifier>cso:announced']);
   assert.strictEqual(tr.passes[3].decision, 'security finding');
@@ -430,10 +431,10 @@ test('LP12 (3e, 099): posts go edge to Wall, then out, or (a flag) to Second Loo
   assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'route:off:classifier:%'`))[0].n, 1);
   // Second Look takes the post in its item queue and clears it out.
   await q(`alter table app.sl_settings disable row level security; update app.sl_settings set mode = 'shadow'; alter table app.sl_settings enable row level security`);
-  await timer((t) => t`select * from app.sl_item_claim(3)`);
+  await as('second_look', (t) => t`select * from app.sl_item_claim(3)`);
   const [it] = await q(`select id, body from app.sl_items where kind = 'post' and ref = '${a.id}'`);
   assert.ok(it && it.body.includes('bit.ly/p2'));
-  await timer((t) => t`select app.sl_item_decide(${it.id}::uuid, 'test/model', 'clear', 'fine')`);
+  await as('second_look', (t) => t`select app.sl_item_decide(${it.id}::uuid, 'test/model', 'clear', 'fine')`);
   await tick();
   assert.strictEqual((await trace('post', a.id)).out, true);
 });
@@ -484,9 +485,9 @@ test('LP14 (3e): a healer appeal comes in through the edge to the healer; a refu
   await q(`insert into app.sl_items (kind, ref, author_member, body) values ('heal_appeal', '${a2}', '${admin.id}', 'An appeal')`);
   await q(`update app.heal_appeals set status = 'second_look' where id = '${a2}'`);
   assert.deepStrictEqual(hops(await trace('heal_appeal', a2)).slice(2), ['healer>second_look:announced']);
-  await timer((t) => t`select * from app.sl_item_claim(3)`);
+  await as('second_look', (t) => t`select * from app.sl_item_claim(3)`);
   const [it] = await q(`select id from app.sl_items where kind = 'heal_appeal' and ref = '${a2}'`);
-  await timer((t) => t`select app.sl_item_decide(${it.id}::uuid, 'test/model', 'reject', 'unsure')`);
+  await as('second_look', (t) => t`select app.sl_item_decide(${it.id}::uuid, 'test/model', 'reject', 'unsure')`);
   tr = await trace('heal_appeal', a2);
   assert.deepStrictEqual(hops(tr).slice(-1), ['second_look>human:announced']);
   assert.strictEqual(tr.passes.at(-1).decision, 'unsure');
@@ -529,7 +530,7 @@ test('LP16 (3e): flagged tasks, disputes and evidence go to Second Look (no revi
 test('LP17 (3e): a reviewer whose model call fails: sent again once to the same reviewer, then to Second Look', async () => {
   await reviewers({ er: 'on' });
   const sub = await submission('Retry me https://bit.ly/e1');
-  const fail = () => timer((t) => t`select app.oversight_record('exploit_researcher', ${sub}::uuid, null, null, 'timeout')`);
+  const fail = () => as('exploit_researcher', (t) => t`select app.rv_record(${sub}::uuid, null, null, 'timeout')`);
   assert.ok((await claimReviewer('exploit_researcher')).some((g) => g.submission_id === sub));
   await fail();
   let tr = await trace('submission', sub);
@@ -568,7 +569,7 @@ test('LP19 (3e): unrouted readings are never forwarded: a reviewer\'s or Second 
   const refusedBefore = (await q(`select count(*)::int as n from app.route_refusals`))[0].n;
   await recordReviewer('exploit_researcher', sub, 'concern');
   const [it] = await q(`select id from app.sl_items where kind = 'submission' and ref = '${sub}'`);
-  await timer((t) => t`select app.sl_item_decide(${it.id}::uuid, 'test/model', 'reject', 'looks off')`);
+  await as('second_look', (t) => t`select app.sl_item_decide(${it.id}::uuid, 'test/model', 'reject', 'looks off')`);
   assert.strictEqual((await trace('submission', sub)).passes.length, 0, 'no pass from the reviewer or Second Look');
   assert.strictEqual((await q(`select count(*)::int as n from app.route_refusals`))[0].n, refusedBefore, 'and no refusal either: nothing was tried');
   // A component trying to forward it anyway is refused.
@@ -581,9 +582,9 @@ test('LP19 (3e): unrouted readings are never forwarded: a reviewer\'s or Second 
 // The CSO's queue serves oldest first: earlier tests' items are closed out until this one comes up.
 async function csoFind(ref) {
   for (let i = 0; i < 10; i++) {
-    const items = await timer((t) => t`select * from app.cso_claim(3)`);
+    const items = await as('cso', (t) => t`select * from app.cso_claim(3)`);
     const m = items.find((x) => x.ref === ref);
-    for (const x of items) if (x !== m) await timer((t) => t`select app.cso_record(${x.id}::uuid, 'closed', 'test: not this one', null)`);
+    for (const x of items) if (x !== m) await as('cso', (t) => t`select app.cso_record(${x.id}::uuid, 'closed', 'test: not this one', null)`);
     if (m) return m;
   }
   throw new Error('the CSO never got ' + ref);
@@ -658,7 +659,7 @@ test('LP22 (3g): Third Look reads a link sent as work (out when done); the CSO c
   await claimReviewer('exploit_researcher');
   await recordReviewer('exploit_researcher', sub2, 'concern');
   const m = await csoFind(sub2);
-  await timer((t) => t`select app.cso_record(${m.id}::uuid, 'investigate', 'Read the link first', null)`);
+  await as('cso', (t) => t`select app.cso_record(${m.id}::uuid, 'investigate', 'Read the link first', null)`);
   const inv = (await passesTo('submission', sub2, 'third_look')).find((p) => p.decision === 'investigate');
   assert.ok(inv && inv.status === 'announced');
   await q(`insert into app.tl_reviews (submission_id) values ('${sub2}')`);
@@ -798,10 +799,10 @@ test('LP30 (3i, review 1): the CSO\'s "investigate" goes to Third Look only for 
   await classifier('on');
   await promote(su, worker.id);
   const p = await post(worker, 'Investigate this https://bit.ly/inv-post');
-  await timer((t) => t`select * from app.oversight_classify_claim(5)`);
-  await timer((t) => t`select app.oversight_classify_record(${p.id}::uuid, 'concern', 'phishing', null)`);
+  await as('classifier', (t) => t`select * from app.oversight_classify_claim(5)`);
+  await as('classifier', (t) => t`select app.oversight_classify_record(${p.id}::uuid, 'concern', 'phishing', null)`);
   const m = await csoFind(p.id);
-  await timer((t) => t`select app.cso_record(${m.id}::uuid, 'investigate', 'Read it', null)`);
+  await as('cso', (t) => t`select app.cso_record(${m.id}::uuid, 'investigate', 'Read it', null)`);
   let tr = await trace('post', p.id);
   assert.deepStrictEqual([tr.passes.at(-1).from, tr.passes.at(-1).to, tr.passes.at(-1).decision], ['cso', 'human', 'exception']);
   assert.strictEqual((await q(`select verdict from app.cso_items where id = '${m.id}'`))[0].verdict, 'exception', 'recorded as what it did');
@@ -812,7 +813,7 @@ test('LP30 (3i, review 1): the CSO\'s "investigate" goes to Third Look only for 
   await claimReviewer('exploit_researcher');
   await recordReviewer('exploit_researcher', sub, 'concern');
   const m2 = await csoFind(sub);
-  await timer((t) => t`select app.cso_record(${m2.id}::uuid, 'investigate', 'Read it again', null)`);
+  await as('cso', (t) => t`select app.cso_record(${m2.id}::uuid, 'investigate', 'Read it again', null)`);
   tr = await trace('submission', sub);
   assert.deepStrictEqual([tr.passes.at(-1).from, tr.passes.at(-1).to, tr.passes.at(-1).decision], ['cso', 'human', 'exception']);
   await classifier('off');
@@ -949,7 +950,7 @@ test('LP38 (3k): an item already in the CSO\'s queue when its model is switched 
   const m = await csoFind(sub);   // claimed by the CSO's model, not yet decided
   assert.ok(m);
   await reviewers({ er: 'off', cso: 'off' });
-  assert.strictEqual((await timer((t) => t`select * from app.cso_claim(3)`)).length, 0, 'takes nothing while off');
+  assert.strictEqual((await as('cso', (t) => t`select * from app.cso_claim(3)`)).length, 0, 'takes nothing while off');
   const t = await tick();
   assert.ok(t.cso_to_person >= 1, JSON.stringify(t));
   const [it] = await q(`select status, verdict from app.cso_items where id = '${m.id}'`);
@@ -959,6 +960,6 @@ test('LP38 (3k): an item already in the CSO\'s queue when its model is switched 
   const box = await db.tx(web, admin.ctx, (x) => work.personInbox(x));
   assert.ok(box.items.some((i) => i.ref === sub && i.from === 'cso'));
   // A late answer from the model finds nothing to decide.
-  const [{ r }] = await timer((x) => x`select app.cso_record(${m.id}::uuid, 'closed', 'late', null) as r`);
+  const [{ r }] = await as('cso', (x) => x`select app.cso_record(${m.id}::uuid, 'closed', 'late', null) as r`);
   assert.strictEqual(r, 'not_claimed');
 });

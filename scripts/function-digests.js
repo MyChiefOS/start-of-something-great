@@ -85,8 +85,17 @@ function build(root = ROOT) {
   return Object.fromEntries(functions(root).map((n) => [path.join(path.relative(path.join(__dirname, '..'), root), n, DIGEST_FILE), render(n, root)]));
 }
 
+// 105 (H0b): main's digest of each layer-pass component's function (dog-rt-*), for the site's timer, which isolates a
+// component only once its deployed function answers with exactly this (db/components.js).
+const COMPONENT_DIGESTS = 'db/component-digests.json';
+function componentDigests(root = ROOT) {
+  const out = {};
+  for (const n of functions(root).filter((f) => f.startsWith('dog-rt-'))) out[n.slice(7).replace(/-/g, '_')] = digestOf(n, root).digest;
+  return JSON.stringify(out, null, 2) + '\n';
+}
+
 if (require.main === module) {
-  const want = build();
+  const want = { ...build(), [COMPONENT_DIGESTS]: componentDigests() };
   const repo = path.join(__dirname, '..');
   if (process.argv.includes('--check')) {
     const stale = Object.entries(want).filter(([f, text]) => !fs.existsSync(path.join(repo, f)) || fs.readFileSync(path.join(repo, f), 'utf8') !== text);
@@ -97,4 +106,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { build, functions, sources, digestOf, relativeImports, DIGEST_FILE, ROOT };
+module.exports = { componentDigests, COMPONENT_DIGESTS, build, functions, sources, digestOf, relativeImports, DIGEST_FILE, ROOT };

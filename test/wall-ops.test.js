@@ -156,11 +156,11 @@ test('WO6 pay-as-you-go (Aaron, Nov 26): no monthly cap, the four reviewers and 
   for (const r of ['exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect', 'classifier']) assert.strictEqual(roles[r], 'on', r);
   assert.strictEqual(roles.fable_report, 'on', 'turned on by 089, the next PR');
   // With no submissions there is nothing to claim, but the claim runs (no cap refusal).
-  assert.deepStrictEqual([...await anon((t) => t`select * from app.oversight_claim('exploit_researcher', 3)`)], []);
+  assert.deepStrictEqual([...await require('./helpers').asComponent(su, 'exploit_researcher')({}, (t) => t`select * from app.rv_claim(3)`)], []);
   // A daily cap of 0 stops the role.
   await q(`alter table app.oversight_roles disable row level security; update app.oversight_roles set daily_call_cap = 0 where role = 'classifier'; alter table app.oversight_roles enable row level security`);
   const p = await post('hello');
-  assert.deepStrictEqual([...await anon((t) => t`select * from app.oversight_classify_claim(5)`)], [], 'the daily cap still holds');
+  assert.deepStrictEqual([...await require('./helpers').asComponent(su, 'classifier')({}, (t) => t`select * from app.oversight_classify_claim(5)`)], [], 'the daily cap still holds');
   await q(`alter table app.oversight_roles disable row level security; update app.oversight_roles set daily_call_cap = 500 where role = 'classifier'; alter table app.oversight_roles enable row level security`);
   await su.unsafe(`delete from app.oversight_calls where post_id = '${p.id}'`);
 });
@@ -168,13 +168,13 @@ test('WO6 pay-as-you-go (Aaron, Nov 26): no monthly cap, the four reviewers and 
 test('WO7 the AI classifier reads each new post once; a concern goes to the review queue as W48, an ok changes nothing', async () => {
   const a = await post('Your account is locked: verify your password at http://x.test');
   const b = await post('Shipped the date fix today.');
-  const got = await anon((t) => t`select * from app.oversight_classify_claim(5)`);
+  const got = await require('./helpers').asComponent(su, 'classifier')({}, (t) => t`select * from app.oversight_classify_claim(5)`);
   const ids = got.map((x) => x.post_id);
   assert.ok(ids.includes(a.id) && ids.includes(b.id), 'both new posts are read (an earlier test\'s post may be too)');
   assert.ok(got.every((x) => x.model === 'mistral/ministral-14b' && x.body.length > 0));
-  assert.deepStrictEqual([...await anon((t) => t`select * from app.oversight_classify_claim(5)`)], [], 'each post is read once');
-  await anon((t) => t`select app.oversight_classify_record(${a.id}::uuid, 'concern', 'Asks for a password on another site.', null)`);
-  await anon((t) => t`select app.oversight_classify_record(${b.id}::uuid, 'ok', 'An update.', null)`);
+  assert.deepStrictEqual([...await require('./helpers').asComponent(su, 'classifier')({}, (t) => t`select * from app.oversight_classify_claim(5)`)], [], 'each post is read once');
+  await require('./helpers').asComponent(su, 'classifier')({}, (t) => t`select app.oversight_classify_record(${a.id}::uuid, 'concern', 'Asks for a password on another site.', null)`);
+  await require('./helpers').asComponent(su, 'classifier')({}, (t) => t`select app.oversight_classify_record(${b.id}::uuid, 'ok', 'An update.', null)`);
   const flags = await q(`select post_id, source, classifier from app.review_flags where classifier = 'ai'`);
   assert.deepStrictEqual(flags.map((f) => [f.post_id, f.source]), [[a.id, 'classifier']], 'W48: the concern is in the review queue');
   const [why] = await q(`select verdict, reason from app.oversight_calls where post_id = '${a.id}'`);
