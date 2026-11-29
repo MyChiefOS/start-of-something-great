@@ -186,7 +186,8 @@ test.before(async () => {
   for (const r of await server`select rolname from pg_roles where rolname in ('dog_owner', 'dog_app', 'dog_signin', 'dog_public', 'dog_limits', 'dog_erase', 'dog_delegate', 'dog_jevs', 'dog_web', 'dog_timers', 'dog_log', 'dog_work', 'dog_ghsync', 'dog_witness', 'dog_pay', 'dog_heal',
     'dog_rt_edge', 'dog_rt_wall', 'dog_rt_reviewer_classifier', 'dog_rt_reviewer_exploit_researcher', 'dog_rt_reviewer_penetration_tester',
     'dog_rt_reviewer_quality_assurance', 'dog_rt_reviewer_solution_architect', 'dog_rt_second_look', 'dog_rt_third_look', 'dog_rt_cso',
-    'dog_rt_human', 'dog_rt_egress')`) await server.unsafe(`grant ${r.rolname} to ${OWNER} with admin true, inherit false, set false`);
+    'dog_rt_human', 'dog_rt_egress', 'dog_rt_jev_exploit', 'dog_rt_media_review', 'dog_rt_random_auditor', 'dog_rt_blue_team',
+    'dog_rt_lead_agent', 'dog_rt_pen_tester')`) await server.unsafe(`grant ${r.rolname} to ${OWNER} with admin true, inherit false, set false`);
   admin = postgres(at(SERVER, { db: NAME, user: OWNER, password: OWNER_PASSWORD }), { max: 2, ssl: false, onnotice: () => {} });
   su = postgres(at(SERVER, { db: NAME }), { max: 2, ssl: false, onnotice: () => {} });
   await migrate(admin);

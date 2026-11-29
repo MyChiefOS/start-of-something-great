@@ -22,7 +22,10 @@ const ROUTE_COMPONENTS = {
   exploit_researcher: 'dog_rt_reviewer_exploit_researcher', penetration_tester: 'dog_rt_reviewer_penetration_tester',
   quality_assurance: 'dog_rt_reviewer_quality_assurance', solution_architect: 'dog_rt_reviewer_solution_architect',
   second_look: 'dog_rt_second_look', third_look: 'dog_rt_third_look', cso: 'dog_rt_cso', healer: 'dog_heal',
-  human: 'dog_rt_human', egress: 'dog_rt_egress'
+  human: 'dog_rt_human', egress: 'dog_rt_egress',
+  // 102 (H2): the security agents, each its own component.
+  jev_exploit: 'dog_rt_jev_exploit', media_review: 'dog_rt_media_review', random_auditor: 'dog_rt_random_auditor',
+  blue_team: 'dog_rt_blue_team', lead_agent: 'dog_rt_lead_agent', pen_tester: 'dog_rt_pen_tester'
 };
 const ROUTE_ROLES = Object.values(ROUTE_COMPONENTS).filter((r) => r !== 'dog_heal');
 // The roles that requests act as. dog_signin acts only inside the reviewed sign-in functions below.
@@ -723,7 +726,31 @@ const DEFINERS = {
   'app.route_on_hold()': { owner: 'dog_owner', callers: '' },
   'app.route_on_sl_post()': { owner: 'dog_owner', callers: '' },
   'app.route_human_retract(uuid)': { owner: 'dog_owner', callers: 'dog_app' },
-  'app.route_sl_post_ok(uuid)': { owner: 'dog_owner', callers: 'dog_jevs' }
+  'app.route_sl_post_ok(uuid)': { owner: 'dog_owner', callers: 'dog_jevs' },
+  // 102 (H2), the security agents: the timer's entry point and the administrators' status (each checks who is acting);
+  // the random auditor's keyed draw (its role only, and its own wrapper the owner's step calls); the two checks the
+  // pen tester's sandbox probe may run, and the probe itself (owned by the pen tester's role, so it holds only that
+  // role's rights: one test-data table); the readiness check the CSO's triage reads; the Wall's trigger to the JEVs
+  // exploit agent and media review; the agents' readers, records and alerts (called by nobody else); the CSO's triage.
+  'app.sec_run()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.sec_status()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.route_sample_random_auditor(text, uuid, date)': { owner: 'dog_owner', callers: 'dog_rt_random_auditor' },
+  'app.rt_random_auditor_draw(text, uuid, date)': { owner: 'dog_rt_random_auditor', callers: 'dog_owner' },
+  'app.sec_wall_flags(text)': { owner: 'dog_owner', callers: 'dog_rt_pen_tester' },
+  'app.jev_exploit_scan(text)': { owner: 'dog_owner', callers: 'dog_rt_pen_tester' },
+  'app.pen_probe(text)': { owner: 'dog_rt_pen_tester', callers: 'dog_owner' },
+  'app.sec_ready(text)': { owner: 'dog_owner', callers: 'dog_work' },
+  'app.route_on_wall_sec()': { owner: 'dog_owner', callers: '' },
+  'app.sec_text(text, uuid)': { owner: 'dog_owner', callers: '' },
+  'app.sec_owner_of(text, uuid)': { owner: 'dog_owner', callers: '' },
+  'app.media_review_scan(text, uuid)': { owner: 'dog_owner', callers: '' },
+  'app.sec_has_media(text, uuid)': { owner: 'dog_owner', callers: '' },
+  'app.sec_note(text, text, uuid, text, jsonb)': { owner: 'dog_owner', callers: '' },
+  'app.sec_cap_alert(text)': { owner: 'dog_owner', callers: '' },
+  'app.sec_step_failed(text, text)': { owner: 'dog_owner', callers: '' },
+  'app.sec_record_findings(text, text, uuid, jsonb)': { owner: 'dog_owner', callers: '' },
+  'app.sec_raise(text, text, text, text, text, jsonb)': { owner: 'dog_owner', callers: '' },
+  'app.cso_triage()': { owner: 'dog_work', callers: '' }
 };
 // 097: per component, its entry point (only its own role may run it) and its own functions (owned by its role,
 // called by the owner's trigger and tick and by the work role's claim and record functions).
@@ -831,7 +858,12 @@ async function problems(sql, { snapshot } = {}) {
     where (n.nspname in ('app', 'public') or pg_get_userbyid(n.nspowner) = 'dog_owner')
       and c.relkind in ('r', 'p', 'v')
       and coalesce(r.rolname, 'PUBLIC') not in ('dog_owner', 'dog_app', 'dog_signin', 'dog_public', 'dog_limits', 'dog_erase', 'dog_delegate', 'dog_jevs', 'dog_timers', 'dog_log', 'dog_work', 'dog_pay', 'dog_heal')`;
-  for (const g of grants) add(g.name + ' grants ' + g.privilege + ' to ' + g.grantee + '; only dog_owner, dog_app and the narrow roles may hold rights (S1)');
+  // 102 (H2): the one table right a route component holds: the pen tester's sandbox, test data only. Any other right
+  // to any route role is still reported here.
+  for (const g of grants) {
+    if (g.grantee === 'dog_rt_pen_tester' && g.name === 'app.sandbox_test_items' && ['SELECT', 'INSERT', 'DELETE'].includes(g.privilege)) continue;
+    add(g.name + ' grants ' + g.privilege + ' to ' + g.grantee + '; only dog_owner, dog_app and the narrow roles may hold rights (S1)');
+  }
   // dog_signin's rights are pinned exactly by the reviewed snapshot; it holds none on the tables of later features.
 
   // Anywhere outside app: the acting roles may not write, and nothing may be granted to them by name.

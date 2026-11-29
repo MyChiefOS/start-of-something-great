@@ -97,6 +97,9 @@ test.before(async () => {
   // 101 (H1): these tests prove H0's hops alone; H1's hold on security findings and its audit draws are tested in
   // test/reviewer-trust.test.js.
   await q(`update app.reviewer_trust_settings set two_vendor_on = false, audit_one_in = 1000, canaries_on = false`);
+  // 102 (H2): the security agents are their own branches off the Wall and the CSO's triage; these tests are about H0's
+  // own routes, so the agents are off here (with their one alert a day). test/security-agents.test.js covers them on.
+  await q(`alter table app.sec_agents disable row level security; update app.sec_agents set mode = 'off'; alter table app.sec_agents enable row level security`);
 });
 test.after(async () => {
   for (const x of [web, su]) if (x) await x.end({ timeout: 5 });
