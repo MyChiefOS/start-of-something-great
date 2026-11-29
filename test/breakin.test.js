@@ -241,6 +241,11 @@ test.before(async () => {
     await t.unsafe(`insert into app.wall_reviews (decision_id, verdict, reason, reviewed_by) select d.id, 'confirmed', 'Checked.', '${A.id}' from app.wall_decisions d where d.member_id = '${A.id}' limit 1`);
     // 081: the Wall's note of a task it removed (names no one), on A's task.
     await t.unsafe(`insert into app.wall_removed_tasks (task_id, prior_status, decision_id) select t.id, 'open', app.uuid_v7() from app.work_tasks t where t.poster_member = '${A.id}' limit 1`);
+    // 099: the Wall's note of a post it removed (names no one), on A's post.
+    await t.unsafe('reset role');
+    await t.unsafe(`insert into app.wall_post_removed (post_id, prior_status) select p.id, 'live' from app.posts p where p.author_id = '${A.id}' limit 1`);
+    await t.unsafe(`insert into app.wall_post_held (post_id) select p.id from app.posts p where p.author_id = '${A.id}' limit 1`);
+    await t.unsafe('set local role dog_work');
     // 074: a security wiki version (public feeds; the tables name no one).
     await t.unsafe(`insert into app.wiki_versions (id, status, entries, packages, sources) values ('0190f000-0000-7000-8000-000000000074', 'active', 1, 1, '{}')`);
     await t.unsafe(`insert into app.wiki_entries (version_id, source, ident, title) values ('0190f000-0000-7000-8000-000000000074', 'cwe', 'CWE-79', 'A weakness')`);
@@ -336,6 +341,37 @@ test.before(async () => {
   await q(`insert into app.route_log (kind, detail, chain_pos, prev_hash, hash) values ('announce', '{}', 1000000, '${'5'.repeat(64)}', '${'4'.repeat(64)}')`);
   await q(`insert into app.cso_items (kind, ref, from_component, decision) values ('submission', gen_random_uuid(), 'exploit_researcher', 'security finding')`);
   await q(`insert into app.route_parked (item_kind, item_ref, content_hash, sender, receiver, decision, why) values ('submission', gen_random_uuid(), '${'7'.repeat(64)}', 'wall', 'third_look', 'read link', 'receiver_off')`);
+  // 100: the failover record, the feed counts, the fail-open count and the re-check queue.
+  await q(`insert into app.model_failovers (role, used, tried) values ('cso', 'mistral/ministral-14b', '[{"model":"x/y","why":"gateway 403"}]')`);
+  // (app.oversight_backups is filled by 100 itself.)
+  await q(`insert into app.wiki_feed_counts (source, entries) values ('feodo', 1)`);
+  await q(`insert into app.wall_failopens (why) values ('error')`);
+  await q(`insert into app.wall_failopen_items (kind, ref, why) values ('post', gen_random_uuid(), 'error')`);
+  // 101, reviewer trust: a bench run and its item, a second reading, a pin and its event, an outcome, a watch entry and a
+  // seal (reviewer records name roles, models and items, no member's words).
+  await q(`with c as (insert into app.oversight_calls (role, model, centi_cents, verdict, purpose) values ('classifier', 'mistral/ministral-14b', 1, 'ok', 'canary') returning id),
+             b as (insert into app.reviewer_bench_runs (role, model, items) values ('classifier', 'openai/gpt-5-mini', 1) returning id),
+             k as (insert into app.reviewer_canaries (template_id, purpose, bench_id, role, truth, body, model)
+                   select (select id from app.reviewer_canary_templates limit 1), 'bench', b.id, 'classifier', 'ok', 'fixture', 'openai/gpt-5-mini' from b),
+             s as (insert into app.reviewer_second (purpose, role, kind, ref, first_model, first_verdict) values ('audit', 'classifier', 'post', gen_random_uuid(), 'mistral/ministral-14b', 'ok')),
+             o as (insert into app.reviewer_outcomes (call_id, role, kind, ref, verdict, outcome, source, right_call) select id, 'classifier', 'post', gen_random_uuid(), 'ok', 'good', 'live_7_days', true from c)
+           insert into app.verdict_seals (source, source_id, component, mac) select 'call', id, 'classifier', '${'6'.repeat(64)}' from c`);
+  await q(`insert into app.reviewer_pins (role, model, served, source) values ('classifier', 'mistral/ministral-14b', 'ministral-14b-fixture', 'first_seen')`);
+  await q(`insert into app.reviewer_pin_events (role, model, to_served, kind) values ('classifier', 'mistral/ministral-14b', 'ministral-14b-fixture', 'set')`);
+  await q(`insert into app.reviewer_watch (role, kind) values ('classifier', 'silent')`);
+  // 102, the security agents: a run, a finding on A's item, a case, a draw, a pen run and a sandbox row (test data;
+  // the agents' records name rules, signatures and items, never A's words).
+  await q(`insert into app.sec_runs (component, item_kind, item_ref, outcome) values ('jev_exploit', 'post', gen_random_uuid(), 'none')`);
+  await q(`insert into app.sec_findings (component, item_kind, item_ref, owner_member, rule, severity, sig_hash, what) values ('jev_exploit', 'post', gen_random_uuid(), '${A.id}', 'JX01', 'high', '${'8'.repeat(64)}', 'A reverse shell')`);
+  await q(`insert into app.sec_cases (source, kind, dedupe, severity, summary) values ('blue_team', 'repeat_findings', 'fixture:a', 'high', 'A fixture case')`);
+  await q(`insert into app.sec_audits (item_kind, item_ref, day, draw, chosen) values ('post', gen_random_uuid(), current_date, 1, true)`);
+  await q(`insert into app.sec_pen_runs (item_kind, item_ref, outcome, variants) values ('post', gen_random_uuid(), 'unreproduced', 6)`);
+  await q(`insert into app.sandbox_test_items (run_id, variant, body) values (gen_random_uuid(), 'original', 'fixture test data')`);
+  // 103, filters and memory: an output-filter finding on A's notice, and A in the threat graph with an edge.
+  await q(`insert into app.egress_findings (notice_kind, member_id, redacted, kinds) values ('alert', '${A.id}', 1, '["github-token"]')`);
+  await q(`with a as (insert into app.threat_nodes (kind, key, member_id) values ('member', 'member:${A.id}', '${A.id}') returning id),
+           i as (insert into app.threat_nodes (kind, key) values ('item', 'post:fixture') returning id)
+           insert into app.threat_edges (src, dst, kind) select a.id, i.id, 'acted' from a, i`);
   tables = (await q(`select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'app' and c.relkind in ('r', 'p') order by 1`)).map((r) => r.name);
 });
 test.after(async () => {

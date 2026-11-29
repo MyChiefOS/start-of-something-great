@@ -317,6 +317,8 @@ async function healDecide(t, { appeal, decision }) {
 // 097 (H0 3j): the person's inbox, what the routes sent a person (an administrator) to decide, and a decision on one
 // item: out (egress), or, for a post, a submission or a task, to the healer (the person's confirmation of an attack).
 const PERSON_KINDS = ['post', 'submission', 'task', 'dispute', 'evidence', 'pr_files', 'heal_incident', 'heal_refusal'];
+// 103 (H3): an administrator's threat view (the database checks it is an administrator, and logs the read).
+async function threats(t) { const [r] = await call(t, (s) => s`select app.threat_view() as d`); return r.d; }
 async function personInbox(t) {
   await t`select app.audit_admin_read('person_inbox')`;
   const [r] = await call(t, (s) => s`select app.route_human_inbox() as d`);
@@ -335,6 +337,26 @@ async function personDecide(t, { kind, ref, to }) {
   if (dest === 'healer' && !['post', 'submission', 'task'].includes(k)) throw new v.ValidationError('to', 'can be healer only for a post, a submission or a task');
   const [r] = await call(t, (s) => s`select app.route_human_decide(${k}, ${v.uuid('ref', ref)}::uuid, ${dest}) as d`);
   return { result: r.d && r.d.ok ? 'sent to ' + dest : (r.d && r.d.reason) || 'refused' };
+}
+// 101 (H1): reviewer trust, for administrators: the summary, a bench run, a pin.
+const TRUST_ROLES = ['exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect', 'classifier'];
+async function trust(t) {
+  await t`select app.audit_admin_read('reviewer_trust')`;
+  const [r] = await call(t, (s) => s`select app.reviewer_trust_admin() as d`);
+  return r.d;
+}
+function modelId(name, x) {
+  const m = v.text(name, x, { min: 3, max: 80 });
+  if (!/^[a-z0-9-]+\/[a-z0-9.:-]+$/.test(m)) throw new v.ValidationError(name, 'is not a gateway model ID (maker/model)');
+  return m;
+}
+async function trustBench(t, { role, model }) {
+  const [r] = await call(t, (s) => s`select app.reviewer_bench_start(${v.oneOf('role', role, TRUST_ROLES)}, ${modelId('model', model)}) as d`);
+  return r.d;
+}
+async function trustPin(t, { role, model, served }) {
+  const [r] = await call(t, (s) => s`select app.reviewer_pin_set(${v.oneOf('role', role, TRUST_ROLES)}, ${modelId('model', model)}, ${v.text('served', served, { min: 1, max: 80 })}) as d`);
+  return r.d;
 }
 async function healControl(t, { action, fingerprint = null, reason }) {
   const a = v.oneOf('action', action, ['pause', 'resume', 'release', 'rollback']);
@@ -420,5 +442,5 @@ async function remove(t, kind, id) {
   return { result: r.d };
 }
 
-module.exports = { crewSplit, portfolio, auditClose, wallReview, wallAppeal, healAppeal, healDecide, healControl, personInbox, personDecide, score, wiki, wallEdge, linkCheck, wikiRollback, requestPut, requestDecide, requestUse, requestResult, requestsMine, requestStatus, agentDraft, posterRating, failAppeal, peerTake, peerDecide, peerRelease, caseTake, caseDecide, caseRelease, caseAppeal, market, bountyOf, summary, plan, milestoneAdd, milestoneMove, console: console_, unlock, tasks, task, taskOf, rooms, room, projects, project, projectTasks, board, citizen, network, disputes, disputeOne, evidence, DISPUTE_STATES, BOARD_KINDS, BOARD_SORTS, mine, projectCreate, taskCreate, claim, release, handoff, submit,
+module.exports = { trust, trustBench, trustPin, crewSplit, portfolio, auditClose, wallReview, wallAppeal, healAppeal, healDecide, healControl, personInbox, personDecide, threats, score, wiki, wallEdge, linkCheck, wikiRollback, requestPut, requestDecide, requestUse, requestResult, requestsMine, requestStatus, agentDraft, posterRating, failAppeal, peerTake, peerDecide, peerRelease, caseTake, caseDecide, caseRelease, caseAppeal, market, bountyOf, summary, plan, milestoneAdd, milestoneMove, console: console_, unlock, tasks, task, taskOf, rooms, room, projects, project, projectTasks, board, citizen, network, disputes, disputeOne, evidence, DISPUTE_STATES, BOARD_KINDS, BOARD_SORTS, mine, projectCreate, taskCreate, claim, release, handoff, submit,
   approve, cancel, posterCheck, dispute, admin, decide, settle, review, remove, clean, codesIn, newCode, refusal, call, WorkError, LIMIT, ROOM, CLASSES, SIZES, TASK_STATES, PROJECT_STATES, REPO_PR };

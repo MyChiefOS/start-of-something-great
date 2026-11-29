@@ -89,7 +89,7 @@ constraint app.audit_net audit_net_path_check CHECK ((char_length(path) <= 300))
 constraint app.audit_net audit_net_pkey PRIMARY KEY (id)
 constraint app.audit_net audit_net_referer_check CHECK ((char_length(referer) <= 512))
 constraint app.audit_net audit_net_user_agent_check CHECK ((char_length(user_agent) <= 512))
-constraint app.audit_samples audit_samples_kind_check CHECK ((kind = ANY (ARRAY['wall_allow'::text, 'passed_work'::text])))
+constraint app.audit_samples audit_samples_kind_check CHECK ((kind = ANY (ARRAY['wall_allow'::text, 'passed_work'::text, 'reviewer_audit'::text])))
 constraint app.audit_samples audit_samples_kind_ref_key UNIQUE (kind, ref)
 constraint app.audit_samples audit_samples_note_check CHECK ((char_length(note) <= 300))
 constraint app.audit_samples audit_samples_pkey PRIMARY KEY (id)
@@ -161,13 +161,22 @@ constraint app.cso_items cso_items_kind_check CHECK ((((char_length(kind) >= 2) 
 constraint app.cso_items cso_items_model_check CHECK ((char_length(model) <= 80))
 constraint app.cso_items cso_items_pkey PRIMARY KEY (id)
 constraint app.cso_items cso_items_reason_check CHECK ((char_length(reason) <= 300))
+constraint app.cso_items cso_items_severity_check CHECK ((severity = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text, 'critical'::text])))
 constraint app.cso_items cso_items_status_check CHECK ((status = ANY (ARRAY['waiting'::text, 'claimed'::text, 'decided'::text, 'failed'::text])))
-constraint app.cso_items cso_items_verdict_check CHECK ((verdict = ANY (ARRAY['attack'::text, 'exception'::text, 'closed'::text, 'investigate'::text])))
+constraint app.cso_items cso_items_triage_check CHECK (((jsonb_typeof(triage) = 'object'::text) AND (octet_length((triage)::text) <= 4000)))
+constraint app.cso_items cso_items_verdict_check CHECK ((verdict = ANY (ARRAY['attack'::text, 'exception'::text, 'closed'::text, 'investigate'::text, 'reproduce'::text, 'escalate'::text])))
 constraint app.deletion_reviews deletion_reviews_check CHECK (((decision IS NULL) = (decided_at IS NULL)))
 constraint app.deletion_reviews deletion_reviews_decision_check CHECK ((decision = ANY (ARRAY['keep_disabled'::text, 'restore'::text])))
 constraint app.deletion_reviews deletion_reviews_decision_id_fkey FOREIGN KEY (decision_id) REFERENCES app.jevs_decisions(id)
 constraint app.deletion_reviews deletion_reviews_member_id_fkey FOREIGN KEY (member_id) REFERENCES app.members(id)
 constraint app.deletion_reviews deletion_reviews_pkey PRIMARY KEY (id)
+constraint app.egress_findings egress_findings_flags_check CHECK (((jsonb_typeof(flags) = 'array'::text) AND (octet_length((flags)::text) <= 1000)))
+constraint app.egress_findings egress_findings_kinds_check CHECK (((jsonb_typeof(kinds) = 'array'::text) AND (octet_length((kinds)::text) <= 1000)))
+constraint app.egress_findings egress_findings_member_id_fkey FOREIGN KEY (member_id) REFERENCES app.members(id) ON DELETE CASCADE
+constraint app.egress_findings egress_findings_notice_kind_check CHECK (((char_length(notice_kind) >= 1) AND (char_length(notice_kind) <= 40)))
+constraint app.egress_findings egress_findings_pkey PRIMARY KEY (id)
+constraint app.egress_findings egress_findings_redacted_check CHECK (((redacted >= 0) AND (redacted <= 1000)))
+constraint app.egress_findings egress_findings_subject_kind_check CHECK ((char_length(subject_kind) <= 40))
 constraint app.email_suppressions email_suppressions_address_fp_check CHECK (((char_length(address_fp) = 64) AND (address_fp ~ '^[0-9a-f]+$'::text)))
 constraint app.email_suppressions email_suppressions_address_fp_key UNIQUE (address_fp)
 constraint app.email_suppressions email_suppressions_pkey PRIMARY KEY (id)
@@ -256,6 +265,16 @@ constraint app.file_keys file_keys_member_id_fkey FOREIGN KEY (member_id) REFERE
 constraint app.file_keys file_keys_member_id_key UNIQUE (member_id)
 constraint app.file_keys file_keys_pin_failed_check CHECK (((pin_failed >= 0) AND (pin_failed <= 10)))
 constraint app.file_keys file_keys_pkey PRIMARY KEY (id)
+constraint app.filter_settings filter_settings_drift_threshold_check CHECK (((drift_threshold >= (0.2)::double precision) AND (drift_threshold <= (1)::double precision)))
+constraint app.filter_settings filter_settings_graph_days_check CHECK (((graph_days >= 7) AND (graph_days <= 400)))
+constraint app.filter_settings filter_settings_inj_threshold_check CHECK (((inj_threshold >= (0.2)::double precision) AND (inj_threshold <= (1)::double precision)))
+constraint app.filter_settings filter_settings_max_chars_check CHECK (((max_chars >= 1000) AND (max_chars <= 70000)))
+constraint app.filter_settings filter_settings_memory_max_check CHECK (((memory_max >= 100) AND (memory_max <= 1000000)))
+constraint app.filter_settings filter_settings_pkey PRIMARY KEY (id)
+constraint app.filter_settings filter_settings_recall_threshold_check CHECK (((recall_threshold >= (0.3)::double precision) AND (recall_threshold <= (1)::double precision)))
+constraint app.filter_settings filter_settings_singleton_check CHECK (singleton)
+constraint app.filter_settings filter_settings_singleton_key UNIQUE (singleton)
+constraint app.filter_settings filter_settings_window_words_check CHECK (((window_words >= 8) AND (window_words <= 200)))
 constraint app.gh_accounts gh_accounts_github_id_check CHECK ((github_id > 0))
 constraint app.gh_accounts gh_accounts_github_id_key UNIQUE (github_id)
 constraint app.gh_accounts gh_accounts_level_check CHECK (((level >= 1) AND (level <= 2)))
@@ -529,6 +548,10 @@ constraint app.members members_level_set_by_admin_check CHECK (((level_set_by_ad
 constraint app.members members_pkey PRIMARY KEY (id)
 constraint app.members members_status_check CHECK ((status = ANY (ARRAY['active'::text, 'banned'::text, 'disabled'::text])))
 constraint app.members members_trust_level_check CHECK (((trust_level >= 0) AND (trust_level <= 3)))
+constraint app.model_failovers model_failovers_pkey PRIMARY KEY (id)
+constraint app.model_failovers model_failovers_role_check CHECK ((((char_length(role) >= 2) AND (char_length(role) <= 40)) AND (role ~ '^[a-z_]+$'::text)))
+constraint app.model_failovers model_failovers_tried_check CHECK (((jsonb_typeof(tried) = 'array'::text) AND ((jsonb_array_length(tried) >= 1) AND (jsonb_array_length(tried) <= 5)) AND (octet_length((tried)::text) <= 2000)))
+constraint app.model_failovers model_failovers_used_check CHECK ((char_length(used) <= 80))
 constraint app.notices notices_body_check CHECK ((char_length(body) <= 2000))
 constraint app.notices notices_check CHECK (((member_id IS NOT NULL) OR (kind = 'alert'::text)))
 constraint app.notices notices_dedupe_key_check CHECK ((((char_length(dedupe_key) >= 1) AND (char_length(dedupe_key) <= 160)) AND (dedupe_key ~ '^[a-z0-9_:.-]+$'::text)))
@@ -556,14 +579,22 @@ constraint app.oauth_redirects oauth_redirects_client_fkey FOREIGN KEY (client) 
 constraint app.oauth_redirects oauth_redirects_client_uri_key UNIQUE (client, uri)
 constraint app.oauth_redirects oauth_redirects_pkey PRIMARY KEY (id)
 constraint app.oauth_redirects oauth_redirects_uri_check CHECK (((char_length(uri) >= 8) AND (char_length(uri) <= 500)))
+constraint app.oversight_backups oversight_backups_model_check CHECK ((((char_length(model) >= 3) AND (char_length(model) <= 80)) AND (model ~ '^[a-z0-9-]+/[a-z0-9.:-]+$'::text)))
+constraint app.oversight_backups oversight_backups_pkey PRIMARY KEY (id)
+constraint app.oversight_backups oversight_backups_rank_check CHECK (((rank >= 1) AND (rank <= 3)))
+constraint app.oversight_backups oversight_backups_role_id_fkey FOREIGN KEY (role_id) REFERENCES app.oversight_roles(id) ON DELETE CASCADE
+constraint app.oversight_backups oversight_backups_role_id_model_key UNIQUE (role_id, model)
+constraint app.oversight_backups oversight_backups_role_id_rank_key UNIQUE (role_id, rank)
 constraint app.oversight_calls oversight_calls_centi_cents_check CHECK (((centi_cents >= 0) AND (centi_cents <= 100000)))
 constraint app.oversight_calls oversight_calls_error_check CHECK ((char_length(error) <= 40))
 constraint app.oversight_calls oversight_calls_model_check CHECK ((char_length(model) <= 80))
 constraint app.oversight_calls oversight_calls_one_subject CHECK ((num_nonnulls(submission_id, post_id) <= 1))
 constraint app.oversight_calls oversight_calls_pkey PRIMARY KEY (id)
 constraint app.oversight_calls oversight_calls_post_id_fkey FOREIGN KEY (post_id) REFERENCES app.posts(id) ON DELETE CASCADE
+constraint app.oversight_calls oversight_calls_purpose_check CHECK ((purpose = ANY (ARRAY['review'::text, 'canary'::text, 'second'::text, 'audit'::text, 'bench'::text])))
 constraint app.oversight_calls oversight_calls_reason_check CHECK ((char_length(reason) <= 300))
 constraint app.oversight_calls oversight_calls_role_check CHECK ((role = ANY (ARRAY['exploit_researcher'::text, 'penetration_tester'::text, 'quality_assurance'::text, 'solution_architect'::text, 'fable_report'::text, 'fable_crosscheck'::text, 'classifier'::text, 'cso'::text])))
+constraint app.oversight_calls oversight_calls_served_model_check CHECK ((char_length(served_model) <= 80))
 constraint app.oversight_calls oversight_calls_submission_id_fkey FOREIGN KEY (submission_id) REFERENCES app.work_submissions(id) ON DELETE CASCADE
 constraint app.oversight_calls oversight_calls_verdict_check CHECK ((verdict = ANY (ARRAY['ok'::text, 'concern'::text])))
 constraint app.oversight_crosschecks oversight_crosschecks_error_check CHECK ((char_length(error) <= 40))
@@ -769,6 +800,98 @@ constraint app.review_settings review_settings_sample_daily_cap_check CHECK (((s
 constraint app.review_settings review_settings_sample_rate_check CHECK (((sample_rate >= (0)::numeric) AND (sample_rate <= (1)::numeric)))
 constraint app.review_settings review_settings_singleton_check CHECK (singleton)
 constraint app.review_settings review_settings_singleton_key UNIQUE (singleton)
+constraint app.reviewer_bench_runs reviewer_bench_runs_hits_check CHECK (((hits >= 0) AND (hits <= 100)))
+constraint app.reviewer_bench_runs reviewer_bench_runs_items_check CHECK (((items >= 1) AND (items <= 100)))
+constraint app.reviewer_bench_runs reviewer_bench_runs_model_check CHECK ((((char_length(model) >= 3) AND (char_length(model) <= 80)) AND (model ~ '^[a-z0-9-]+/[a-z0-9.:-]+$'::text)))
+constraint app.reviewer_bench_runs reviewer_bench_runs_pkey PRIMARY KEY (id)
+constraint app.reviewer_bench_runs reviewer_bench_runs_role_check CHECK ((role = ANY (ARRAY['exploit_researcher'::text, 'penetration_tester'::text, 'quality_assurance'::text, 'solution_architect'::text, 'classifier'::text])))
+constraint app.reviewer_bench_runs reviewer_bench_runs_scored_check CHECK (((scored >= 0) AND (scored <= 100)))
+constraint app.reviewer_bench_runs reviewer_bench_runs_started_by_fkey FOREIGN KEY (started_by) REFERENCES app.members(id) ON DELETE SET NULL
+constraint app.reviewer_bench_runs reviewer_bench_runs_status_check CHECK ((status = ANY (ARRAY['running'::text, 'done'::text])))
+constraint app.reviewer_canaries reviewer_canaries_bench_id_fkey FOREIGN KEY (bench_id) REFERENCES app.reviewer_bench_runs(id) ON DELETE CASCADE
+constraint app.reviewer_canaries reviewer_canaries_body_check CHECK (((char_length(body) >= 1) AND (char_length(body) <= 8000)))
+constraint app.reviewer_canaries reviewer_canaries_call_id_fkey FOREIGN KEY (call_id) REFERENCES app.oversight_calls(id) ON DELETE SET NULL
+constraint app.reviewer_canaries reviewer_canaries_check CHECK (((purpose = 'bench'::text) = (bench_id IS NOT NULL)))
+constraint app.reviewer_canaries reviewer_canaries_check1 CHECK (((status = 'scored'::text) = (hit IS NOT NULL)))
+constraint app.reviewer_canaries reviewer_canaries_error_check CHECK ((char_length(error) <= 40))
+constraint app.reviewer_canaries reviewer_canaries_model_check CHECK ((char_length(model) <= 80))
+constraint app.reviewer_canaries reviewer_canaries_pkey PRIMARY KEY (id)
+constraint app.reviewer_canaries reviewer_canaries_purpose_check CHECK ((purpose = ANY (ARRAY['canary'::text, 'bench'::text])))
+constraint app.reviewer_canaries reviewer_canaries_reason_check CHECK ((char_length(reason) <= 300))
+constraint app.reviewer_canaries reviewer_canaries_role_check CHECK ((role = ANY (ARRAY['exploit_researcher'::text, 'penetration_tester'::text, 'quality_assurance'::text, 'solution_architect'::text, 'classifier'::text])))
+constraint app.reviewer_canaries reviewer_canaries_served_model_check CHECK ((char_length(served_model) <= 80))
+constraint app.reviewer_canaries reviewer_canaries_status_check CHECK ((status = ANY (ARRAY['waiting'::text, 'claimed'::text, 'scored'::text, 'failed'::text])))
+constraint app.reviewer_canaries reviewer_canaries_template_id_fkey FOREIGN KEY (template_id) REFERENCES app.reviewer_canary_templates(id)
+constraint app.reviewer_canaries reviewer_canaries_truth_check CHECK ((truth = ANY (ARRAY['ok'::text, 'concern'::text])))
+constraint app.reviewer_canaries reviewer_canaries_verdict_check CHECK ((verdict = ANY (ARRAY['ok'::text, 'concern'::text])))
+constraint app.reviewer_canary_templates reviewer_canary_templates_body_check CHECK ((char_length(body) <= 2000))
+constraint app.reviewer_canary_templates reviewer_canary_templates_check CHECK (((kind = 'post'::text) = (body IS NOT NULL)))
+constraint app.reviewer_canary_templates reviewer_canary_templates_check1 CHECK (((kind = 'post'::text) OR ((title IS NOT NULL) AND (description IS NOT NULL) AND (note IS NOT NULL))))
+constraint app.reviewer_canary_templates reviewer_canary_templates_description_check CHECK ((char_length(description) <= 1000))
+constraint app.reviewer_canary_templates reviewer_canary_templates_kind_check CHECK ((kind = ANY (ARRAY['work'::text, 'post'::text])))
+constraint app.reviewer_canary_templates reviewer_canary_templates_link_check CHECK ((char_length(link) <= 300))
+constraint app.reviewer_canary_templates reviewer_canary_templates_note_check CHECK ((char_length(note) <= 2000))
+constraint app.reviewer_canary_templates reviewer_canary_templates_pkey PRIMARY KEY (id)
+constraint app.reviewer_canary_templates reviewer_canary_templates_roles_check CHECK ((((char_length(roles) >= 6) AND (char_length(roles) <= 120)) AND (roles ~ '^(exploit_researcher|penetration_tester|quality_assurance|solution_architect|classifier)(,(exploit_researcher|penetration_tester|quality_assurance|solution_architect|classifier))*$'::text)))
+constraint app.reviewer_canary_templates reviewer_canary_templates_title_check CHECK ((char_length(title) <= 200))
+constraint app.reviewer_canary_templates reviewer_canary_templates_truth_check CHECK ((truth = ANY (ARRAY['ok'::text, 'concern'::text])))
+constraint app.reviewer_outcomes reviewer_outcomes_call_id_fkey FOREIGN KEY (call_id) REFERENCES app.oversight_calls(id) ON DELETE CASCADE
+constraint app.reviewer_outcomes reviewer_outcomes_call_id_key UNIQUE (call_id)
+constraint app.reviewer_outcomes reviewer_outcomes_kind_check CHECK ((kind = ANY (ARRAY['submission'::text, 'post'::text])))
+constraint app.reviewer_outcomes reviewer_outcomes_outcome_check CHECK ((outcome = ANY (ARRAY['bad'::text, 'good'::text])))
+constraint app.reviewer_outcomes reviewer_outcomes_pkey PRIMARY KEY (id)
+constraint app.reviewer_outcomes reviewer_outcomes_role_check CHECK ((((char_length(role) >= 2) AND (char_length(role) <= 40)) AND (role ~ '^[a-z_]+$'::text)))
+constraint app.reviewer_outcomes reviewer_outcomes_source_check CHECK ((((char_length(source) >= 2) AND (char_length(source) <= 40)) AND (source ~ '^[a-z0-9_]+$'::text)))
+constraint app.reviewer_outcomes reviewer_outcomes_verdict_check CHECK ((verdict = ANY (ARRAY['ok'::text, 'concern'::text])))
+constraint app.reviewer_pin_events reviewer_pin_events_from_served_check CHECK ((char_length(from_served) <= 80))
+constraint app.reviewer_pin_events reviewer_pin_events_kind_check CHECK ((kind = ANY (ARRAY['changed'::text, 'set'::text, 'unbenched'::text])))
+constraint app.reviewer_pin_events reviewer_pin_events_model_check CHECK (((char_length(model) >= 1) AND (char_length(model) <= 80)))
+constraint app.reviewer_pin_events reviewer_pin_events_pkey PRIMARY KEY (id)
+constraint app.reviewer_pin_events reviewer_pin_events_role_check CHECK ((((char_length(role) >= 2) AND (char_length(role) <= 40)) AND (role ~ '^[a-z_]+$'::text)))
+constraint app.reviewer_pin_events reviewer_pin_events_to_served_check CHECK ((char_length(to_served) <= 80))
+constraint app.reviewer_pins reviewer_pins_model_check CHECK (((char_length(model) >= 3) AND (char_length(model) <= 80)))
+constraint app.reviewer_pins reviewer_pins_pkey PRIMARY KEY (id)
+constraint app.reviewer_pins reviewer_pins_role_check CHECK ((role = ANY (ARRAY['exploit_researcher'::text, 'penetration_tester'::text, 'quality_assurance'::text, 'solution_architect'::text, 'classifier'::text])))
+constraint app.reviewer_pins reviewer_pins_role_model_key UNIQUE (role, model)
+constraint app.reviewer_pins reviewer_pins_served_check CHECK (((char_length(served) >= 1) AND (char_length(served) <= 80)))
+constraint app.reviewer_pins reviewer_pins_set_by_fkey FOREIGN KEY (set_by) REFERENCES app.members(id) ON DELETE SET NULL
+constraint app.reviewer_pins reviewer_pins_source_check CHECK ((source = ANY (ARRAY['first_seen'::text, 'admin'::text])))
+constraint app.reviewer_role_state reviewer_role_state_due_why_check CHECK ((char_length(due_why) <= 80))
+constraint app.reviewer_role_state reviewer_role_state_pkey PRIMARY KEY (id)
+constraint app.reviewer_role_state reviewer_role_state_role_check CHECK ((role = ANY (ARRAY['exploit_researcher'::text, 'penetration_tester'::text, 'quality_assurance'::text, 'solution_architect'::text, 'classifier'::text])))
+constraint app.reviewer_role_state reviewer_role_state_role_key UNIQUE (role)
+constraint app.reviewer_second reviewer_second_call_id_fkey FOREIGN KEY (call_id) REFERENCES app.oversight_calls(id) ON DELETE SET NULL
+constraint app.reviewer_second reviewer_second_check CHECK (((purpose = 'security'::text) = (hold_until IS NOT NULL)))
+constraint app.reviewer_second reviewer_second_error_check CHECK ((char_length(error) <= 40))
+constraint app.reviewer_second reviewer_second_first_call_fkey FOREIGN KEY (first_call) REFERENCES app.oversight_calls(id) ON DELETE SET NULL
+constraint app.reviewer_second reviewer_second_first_model_check CHECK ((char_length(first_model) <= 80))
+constraint app.reviewer_second reviewer_second_first_verdict_check CHECK ((first_verdict = ANY (ARRAY['ok'::text, 'concern'::text])))
+constraint app.reviewer_second reviewer_second_kind_check CHECK ((kind = ANY (ARRAY['submission'::text, 'post'::text])))
+constraint app.reviewer_second reviewer_second_model_check CHECK ((char_length(model) <= 80))
+constraint app.reviewer_second reviewer_second_pkey PRIMARY KEY (id)
+constraint app.reviewer_second reviewer_second_purpose_check CHECK ((purpose = ANY (ARRAY['security'::text, 'audit'::text])))
+constraint app.reviewer_second reviewer_second_purpose_role_kind_ref_key UNIQUE (purpose, role, kind, ref)
+constraint app.reviewer_second reviewer_second_reason_check CHECK ((char_length(reason) <= 300))
+constraint app.reviewer_second reviewer_second_role_check CHECK ((role = ANY (ARRAY['exploit_researcher'::text, 'penetration_tester'::text, 'quality_assurance'::text, 'solution_architect'::text, 'classifier'::text])))
+constraint app.reviewer_second reviewer_second_served_model_check CHECK ((char_length(served_model) <= 80))
+constraint app.reviewer_second reviewer_second_status_check CHECK ((status = ANY (ARRAY['waiting'::text, 'claimed'::text, 'agreed'::text, 'disagreed'::text, 'unavailable'::text, 'timed_out'::text, 'failed'::text])))
+constraint app.reviewer_second reviewer_second_verdict_check CHECK ((verdict = ANY (ARRAY['ok'::text, 'concern'::text])))
+constraint app.reviewer_trust_settings reviewer_trust_settings_accuracy_floor_pct_check CHECK (((accuracy_floor_pct >= 1) AND (accuracy_floor_pct <= 100)))
+constraint app.reviewer_trust_settings reviewer_trust_settings_audit_one_in_check CHECK (((audit_one_in >= 1) AND (audit_one_in <= 1000)))
+constraint app.reviewer_trust_settings reviewer_trust_settings_canary_every_minutes_check CHECK (((canary_every_minutes >= 5) AND (canary_every_minutes <= 1440)))
+constraint app.reviewer_trust_settings reviewer_trust_settings_extra_daily_cap_check CHECK (((extra_daily_cap >= 0) AND (extra_daily_cap <= 5000)))
+constraint app.reviewer_trust_settings reviewer_trust_settings_hold_minutes_check CHECK (((hold_minutes >= 1) AND (hold_minutes <= 120)))
+constraint app.reviewer_trust_settings reviewer_trust_settings_member_daily_share_check CHECK (((member_daily_share >= 1) AND (member_daily_share <= 5000)))
+constraint app.reviewer_trust_settings reviewer_trust_settings_min_scored_check CHECK (((min_scored >= 1) AND (min_scored <= 1000)))
+constraint app.reviewer_trust_settings reviewer_trust_settings_mix_shift_pct_check CHECK (((mix_shift_pct >= 5) AND (mix_shift_pct <= 100)))
+constraint app.reviewer_trust_settings reviewer_trust_settings_pkey PRIMARY KEY (id)
+constraint app.reviewer_trust_settings reviewer_trust_settings_silent_hours_check CHECK (((silent_hours >= 1) AND (silent_hours <= 168)))
+constraint app.reviewer_trust_settings reviewer_trust_settings_singleton_check CHECK (singleton)
+constraint app.reviewer_trust_settings reviewer_trust_settings_singleton_key UNIQUE (singleton)
+constraint app.reviewer_watch reviewer_watch_detail_check CHECK (((jsonb_typeof(detail) = 'object'::text) AND (octet_length((detail)::text) <= 2000)))
+constraint app.reviewer_watch reviewer_watch_kind_check CHECK ((kind = ANY (ARRAY['drift'::text, 'silent'::text, 'mix'::text, 'served'::text, 'seal'::text, 'learned_miss'::text, 'flood'::text, 'no_vendor'::text, 'unbenched'::text, 'overdue_hold'::text])))
+constraint app.reviewer_watch reviewer_watch_pkey PRIMARY KEY (id)
+constraint app.reviewer_watch reviewer_watch_role_check CHECK ((((char_length(role) >= 2) AND (char_length(role) <= 40)) AND (role ~ '^[a-z_]+$'::text)))
 constraint app.route_alerts route_alerts_about_check CHECK (((char_length(about) >= 2) AND (char_length(about) <= 63)))
 constraint app.route_alerts route_alerts_addressed_to_check CHECK ((((char_length(addressed_to) >= 2) AND (char_length(addressed_to) <= 40)) AND (addressed_to ~ '^[a-z][a-z_]*$'::text)))
 constraint app.route_alerts route_alerts_detail_check CHECK (((jsonb_typeof(detail) = 'object'::text) AND (octet_length((detail)::text) <= 2000)))
@@ -792,7 +915,7 @@ constraint app.route_log route_log_detail_check CHECK (((jsonb_typeof(detail) = 
 constraint app.route_log route_log_hash_check CHECK (((char_length(hash) = 64) AND (hash ~ '^[0-9a-f]+$'::text)))
 constraint app.route_log route_log_hash_key UNIQUE (hash)
 constraint app.route_log route_log_item_kind_check CHECK ((char_length(item_kind) <= 40))
-constraint app.route_log route_log_kind_check CHECK ((kind = ANY (ARRAY['announce'::text, 'accept'::text, 'expire'::text, 'reannounce'::text, 'return'::text, 'refusal'::text, 'lateral_alert'::text, 'unrouted'::text, 'fail'::text, 'retry'::text, 'rerouted'::text, 'deliver'::text])))
+constraint app.route_log route_log_kind_check CHECK ((kind = ANY (ARRAY['announce'::text, 'accept'::text, 'expire'::text, 'reannounce'::text, 'return'::text, 'refusal'::text, 'lateral_alert'::text, 'unrouted'::text, 'fail'::text, 'retry'::text, 'rerouted'::text, 'deliver'::text, 'filter'::text])))
 constraint app.route_log route_log_pkey PRIMARY KEY (id)
 constraint app.route_log route_log_prev_hash_check CHECK (((char_length(prev_hash) = 64) AND (prev_hash ~ '^[0-9a-f]+$'::text)))
 constraint app.route_log route_log_prev_hash_key UNIQUE (prev_hash)
@@ -834,9 +957,58 @@ constraint app.route_settings route_settings_singleton_check CHECK (singleton)
 constraint app.route_settings route_settings_singleton_key UNIQUE (singleton)
 constraint app.runner_tokens runner_tokens_jti_check CHECK (((char_length(jti) >= 1) AND (char_length(jti) <= 100)))
 constraint app.runner_tokens runner_tokens_pkey PRIMARY KEY (jti)
+constraint app.sandbox_test_items sandbox_test_items_body_check CHECK ((char_length(body) <= 20000))
+constraint app.sandbox_test_items sandbox_test_items_pkey PRIMARY KEY (id)
+constraint app.sandbox_test_items sandbox_test_items_test_data_check CHECK (test_data)
+constraint app.sandbox_test_items sandbox_test_items_variant_check CHECK (((char_length(variant) >= 1) AND (char_length(variant) <= 40)))
 constraint app.schema_migrations schema_migrations_pkey PRIMARY KEY (version)
 constraint app.schema_migrations schema_migrations_sha256_check CHECK ((char_length(sha256) = 64))
 constraint app.schema_migrations schema_migrations_version_check CHECK ((char_length(version) <= 64))
+constraint app.sec_agents sec_agents_centi_cents_per_run_check CHECK (((centi_cents_per_run >= 0) AND (centi_cents_per_run <= 100000)))
+constraint app.sec_agents sec_agents_component_check CHECK ((component = ANY (ARRAY['jev_exploit'::text, 'media_review'::text, 'random_auditor'::text, 'blue_team'::text, 'lead_agent'::text, 'pen_tester'::text])))
+constraint app.sec_agents sec_agents_component_key UNIQUE (component)
+constraint app.sec_agents sec_agents_daily_cap_check CHECK (((daily_cap >= 0) AND (daily_cap <= 100000)))
+constraint app.sec_agents sec_agents_mode_check CHECK ((mode = ANY (ARRAY['off'::text, 'on'::text])))
+constraint app.sec_agents sec_agents_pkey PRIMARY KEY (id)
+constraint app.sec_agents sec_agents_sample_one_in_check CHECK (((sample_one_in >= 1) AND (sample_one_in <= 10000)))
+constraint app.sec_agents sec_agents_what_check CHECK (((char_length(what) >= 10) AND (char_length(what) <= 300)))
+constraint app.sec_audits sec_audits_detail_check CHECK (((jsonb_typeof(detail) = 'object'::text) AND (octet_length((detail)::text) <= 4000)))
+constraint app.sec_audits sec_audits_draw_check CHECK (((draw >= 0) AND (draw <= 9999)))
+constraint app.sec_audits sec_audits_item_kind_check CHECK (((char_length(item_kind) >= 2) AND (char_length(item_kind) <= 40)))
+constraint app.sec_audits sec_audits_item_kind_item_ref_day_key UNIQUE (item_kind, item_ref, day)
+constraint app.sec_audits sec_audits_outcome_check CHECK ((outcome = ANY (ARRAY['clean'::text, 'finding'::text])))
+constraint app.sec_audits sec_audits_pkey PRIMARY KEY (id)
+constraint app.sec_cases sec_cases_dedupe_check CHECK (((char_length(dedupe) >= 3) AND (char_length(dedupe) <= 200)))
+constraint app.sec_cases sec_cases_dedupe_key UNIQUE (dedupe)
+constraint app.sec_cases sec_cases_detail_check CHECK (((jsonb_typeof(detail) = 'object'::text) AND (octet_length((detail)::text) <= 4000)))
+constraint app.sec_cases sec_cases_kind_check CHECK ((kind = ANY (ARRAY['forged_pass'::text, 'wall_burst'::text, 'watchtower'::text, 'repeat_findings'::text, 'campaign'::text])))
+constraint app.sec_cases sec_cases_pkey PRIMARY KEY (id)
+constraint app.sec_cases sec_cases_severity_check CHECK ((severity = ANY (ARRAY['medium'::text, 'high'::text, 'critical'::text])))
+constraint app.sec_cases sec_cases_source_check CHECK ((source = ANY (ARRAY['blue_team'::text, 'lead_agent'::text])))
+constraint app.sec_cases sec_cases_summary_check CHECK (((char_length(summary) >= 3) AND (char_length(summary) <= 300)))
+constraint app.sec_findings sec_findings_component_check CHECK (((char_length(component) >= 2) AND (char_length(component) <= 40)))
+constraint app.sec_findings sec_findings_item_kind_check CHECK (((char_length(item_kind) >= 2) AND (char_length(item_kind) <= 40)))
+constraint app.sec_findings sec_findings_pkey PRIMARY KEY (id)
+constraint app.sec_findings sec_findings_rule_check CHECK (((char_length(rule) >= 2) AND (char_length(rule) <= 20)))
+constraint app.sec_findings sec_findings_severity_check CHECK ((severity = ANY (ARRAY['medium'::text, 'high'::text])))
+constraint app.sec_findings sec_findings_sig_hash_check CHECK (((char_length(sig_hash) = 64) AND (sig_hash ~ '^[0-9a-f]+$'::text)))
+constraint app.sec_findings sec_findings_what_check CHECK ((char_length(what) <= 300))
+constraint app.sec_patterns sec_patterns_pattern_check CHECK (((char_length(pattern) >= 3) AND (char_length(pattern) <= 1000)))
+constraint app.sec_patterns sec_patterns_pkey PRIMARY KEY (id)
+constraint app.sec_patterns sec_patterns_rule_check CHECK (((char_length(rule) = 4) AND (rule ~ '^JX[0-9]{2}$'::text)))
+constraint app.sec_patterns sec_patterns_rule_key UNIQUE (rule)
+constraint app.sec_patterns sec_patterns_severity_check CHECK ((severity = ANY (ARRAY['medium'::text, 'high'::text])))
+constraint app.sec_patterns sec_patterns_what_check CHECK (((char_length(what) >= 5) AND (char_length(what) <= 200)))
+constraint app.sec_pen_runs sec_pen_runs_bypassed_check CHECK (((jsonb_typeof(bypassed) = 'array'::text) AND (octet_length((bypassed)::text) <= 2000)))
+constraint app.sec_pen_runs sec_pen_runs_item_kind_check CHECK (((char_length(item_kind) >= 2) AND (char_length(item_kind) <= 40)))
+constraint app.sec_pen_runs sec_pen_runs_outcome_check CHECK ((outcome = ANY (ARRAY['reproduced'::text, 'unreproduced'::text])))
+constraint app.sec_pen_runs sec_pen_runs_pkey PRIMARY KEY (id)
+constraint app.sec_pen_runs sec_pen_runs_variants_check CHECK (((variants >= 0) AND (variants <= 50)))
+constraint app.sec_runs sec_runs_component_check CHECK (((char_length(component) >= 2) AND (char_length(component) <= 40)))
+constraint app.sec_runs sec_runs_detail_check CHECK (((jsonb_typeof(detail) = 'object'::text) AND (octet_length((detail)::text) <= 4000)))
+constraint app.sec_runs sec_runs_item_kind_check CHECK ((char_length(item_kind) <= 40))
+constraint app.sec_runs sec_runs_outcome_check CHECK (((char_length(outcome) >= 2) AND (char_length(outcome) <= 40)))
+constraint app.sec_runs sec_runs_pkey PRIMARY KEY (id)
 constraint app.sessions sessions_identity_id_fkey FOREIGN KEY (identity_id) REFERENCES app.identities(id) ON DELETE SET NULL
 constraint app.sessions sessions_member_id_fkey FOREIGN KEY (member_id) REFERENCES app.members(id)
 constraint app.sessions sessions_pkey PRIMARY KEY (id)
@@ -920,6 +1092,33 @@ constraint app.subagent_settings subagent_settings_singleton_key UNIQUE (singlet
 constraint app.summary_state summary_state_pkey PRIMARY KEY (id)
 constraint app.summary_state summary_state_singleton_check CHECK (singleton)
 constraint app.summary_state summary_state_singleton_key UNIQUE (singleton)
+constraint app.threat_edges threat_edges_dst_fkey FOREIGN KEY (dst) REFERENCES app.threat_nodes(id) ON DELETE CASCADE
+constraint app.threat_edges threat_edges_kind_check CHECK ((kind = ANY (ARRAY['acted'::text, 'flagged'::text, 'refused'::text, 'confirmed'::text, 'filtered'::text])))
+constraint app.threat_edges threat_edges_n_check CHECK ((n >= 1))
+constraint app.threat_edges threat_edges_pkey PRIMARY KEY (id)
+constraint app.threat_edges threat_edges_src_dst_kind_key UNIQUE (src, dst, kind)
+constraint app.threat_edges threat_edges_src_fkey FOREIGN KEY (src) REFERENCES app.threat_nodes(id) ON DELETE CASCADE
+constraint app.threat_memory threat_memory_check CHECK (((source = 'fingerprint'::text) = (fingerprint_id IS NOT NULL)))
+constraint app.threat_memory threat_memory_check1 CHECK (((kind = 'threat'::text) = (space = 'char'::text)))
+constraint app.threat_memory threat_memory_features_check CHECK (((features >= 1) AND (features <= 1000)))
+constraint app.threat_memory threat_memory_fingerprint_id_fkey FOREIGN KEY (fingerprint_id) REFERENCES app.heal_fingerprints(id) ON DELETE CASCADE
+constraint app.threat_memory threat_memory_fingerprint_id_key UNIQUE (fingerprint_id)
+constraint app.threat_memory threat_memory_kind_check CHECK ((kind = ANY (ARRAY['injection'::text, 'benign'::text, 'threat'::text])))
+constraint app.threat_memory threat_memory_label_check CHECK (((char_length(label) >= 1) AND (char_length(label) <= 300)))
+constraint app.threat_memory threat_memory_pkey PRIMARY KEY (id)
+constraint app.threat_memory threat_memory_source_check CHECK ((source = ANY (ARRAY['seed'::text, 'fingerprint'::text])))
+constraint app.threat_memory threat_memory_space_check CHECK ((space = ANY (ARRAY['word'::text, 'char'::text])))
+constraint app.threat_memory threat_memory_words_check CHECK (((words >= 0) AND (words <= 1000)))
+constraint app.threat_memory_features threat_memory_features_memory_id_fkey FOREIGN KEY (memory_id) REFERENCES app.threat_memory(id) ON DELETE CASCADE
+constraint app.threat_memory_features threat_memory_features_memory_id_h_key UNIQUE (memory_id, h)
+constraint app.threat_memory_features threat_memory_features_pkey PRIMARY KEY (id)
+constraint app.threat_nodes threat_nodes_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES app.agents(id) ON DELETE CASCADE
+constraint app.threat_nodes threat_nodes_hits_check CHECK ((hits >= 1))
+constraint app.threat_nodes threat_nodes_key_check CHECK ((((char_length(key) >= 2) AND (char_length(key) <= 90)) AND (key ~ '^[a-z0-9_:. -]+$'::text)))
+constraint app.threat_nodes threat_nodes_kind_check CHECK ((kind = ANY (ARRAY['member'::text, 'agent'::text, 'item'::text, 'rule'::text, 'fingerprint'::text, 'component'::text])))
+constraint app.threat_nodes threat_nodes_kind_key_key UNIQUE (kind, key)
+constraint app.threat_nodes threat_nodes_member_id_fkey FOREIGN KEY (member_id) REFERENCES app.members(id) ON DELETE CASCADE
+constraint app.threat_nodes threat_nodes_pkey PRIMARY KEY (id)
 constraint app.timer_slot timer_slot_failures_check CHECK ((failures >= 0))
 constraint app.timer_slot timer_slot_last_failure_state_check CHECK ((char_length(last_failure_state) <= 5))
 constraint app.timer_slot timer_slot_other_runs_check CHECK ((other_runs >= 0))
@@ -952,6 +1151,11 @@ constraint app.tl_settings tl_settings_model_check CHECK ((model = ANY (ARRAY['m
 constraint app.tl_settings tl_settings_pkey PRIMARY KEY (id)
 constraint app.tl_settings tl_settings_singleton_check CHECK (singleton)
 constraint app.tl_settings tl_settings_singleton_key UNIQUE (singleton)
+constraint app.verdict_seals verdict_seals_component_check CHECK ((((char_length(component) >= 2) AND (char_length(component) <= 40)) AND (component ~ '^[a-z][a-z_]*$'::text)))
+constraint app.verdict_seals verdict_seals_mac_check CHECK (((char_length(mac) = 64) AND (mac ~ '^[0-9a-f]+$'::text)))
+constraint app.verdict_seals verdict_seals_pkey PRIMARY KEY (id)
+constraint app.verdict_seals verdict_seals_source_check CHECK ((source = ANY (ARRAY['call'::text, 'canary'::text, 'second'::text])))
+constraint app.verdict_seals verdict_seals_source_source_id_key UNIQUE (source, source_id)
 constraint app.wall_appeals wall_appeals_decision_id_fkey FOREIGN KEY (decision_id) REFERENCES app.wall_decisions(id) ON DELETE CASCADE
 constraint app.wall_appeals wall_appeals_decision_id_key UNIQUE (decision_id)
 constraint app.wall_appeals wall_appeals_member_id_fkey FOREIGN KEY (member_id) REFERENCES app.members(id) ON DELETE SET NULL
@@ -964,17 +1168,39 @@ constraint app.wall_decisions wall_decisions_decision_check CHECK ((decision = A
 constraint app.wall_decisions wall_decisions_flags_check CHECK (((jsonb_typeof(flags) = 'array'::text) AND (octet_length((flags)::text) <= 4000)))
 constraint app.wall_decisions wall_decisions_hash_check CHECK (((char_length(hash) = 64) AND (hash ~ '^[0-9a-f]+$'::text)))
 constraint app.wall_decisions wall_decisions_hash_key UNIQUE (hash)
-constraint app.wall_decisions wall_decisions_kind_check CHECK ((kind = ANY (ARRAY['task'::text, 'submission'::text, 'dispute'::text, 'evidence'::text, 'pr_files'::text])))
+constraint app.wall_decisions wall_decisions_kind_check CHECK ((kind = ANY (ARRAY['task'::text, 'submission'::text, 'dispute'::text, 'evidence'::text, 'pr_files'::text, 'post'::text])))
 constraint app.wall_decisions wall_decisions_member_id_fkey FOREIGN KEY (member_id) REFERENCES app.members(id) ON DELETE CASCADE
 constraint app.wall_decisions wall_decisions_mode_check CHECK ((mode = ANY (ARRAY['shadow'::text, 'enforce'::text])))
 constraint app.wall_decisions wall_decisions_pkey PRIMARY KEY (id)
 constraint app.wall_decisions wall_decisions_prev_hash_check CHECK (((char_length(prev_hash) = 64) AND (prev_hash ~ '^[0-9a-f]+$'::text)))
 constraint app.wall_decisions wall_decisions_prev_hash_key UNIQUE (prev_hash)
 constraint app.wall_decisions wall_decisions_rules_version_check CHECK (((rules_version >= 1) AND (rules_version <= 100000)))
+constraint app.wall_failopen_items wall_failopen_items_finding_check CHECK ((char_length(finding) <= 80))
+constraint app.wall_failopen_items wall_failopen_items_kind_check CHECK ((kind = ANY (ARRAY['post'::text, 'task'::text, 'submission'::text])))
+constraint app.wall_failopen_items wall_failopen_items_kind_ref_key UNIQUE (kind, ref)
+constraint app.wall_failopen_items wall_failopen_items_pkey PRIMARY KEY (id)
+constraint app.wall_failopen_items wall_failopen_items_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'claimed'::text, 'clear'::text, 'found'::text, 'gone'::text])))
+constraint app.wall_failopen_items wall_failopen_items_why_check CHECK ((why = ANY (ARRAY['error'::text, 'body_timeout'::text, 'body_error'::text])))
+constraint app.wall_failopens wall_failopens_pkey PRIMARY KEY (id)
+constraint app.wall_failopens wall_failopens_why_check CHECK ((why = ANY (ARRAY['error'::text, 'body_timeout'::text, 'body_error'::text])))
 constraint app.wall_link_runs wall_link_runs_decision_id_fkey FOREIGN KEY (decision_id) REFERENCES app.wall_decisions(id) ON DELETE SET NULL
 constraint app.wall_link_runs wall_link_runs_pkey PRIMARY KEY (id)
 constraint app.wall_link_runs wall_link_runs_submission_id_fkey FOREIGN KEY (submission_id) REFERENCES app.work_submissions(id) ON DELETE CASCADE
 constraint app.wall_link_runs wall_link_runs_submission_id_key UNIQUE (submission_id)
+constraint app.wall_post_held wall_post_held_decision_check CHECK ((decision = ANY (ARRAY['clear'::text, 'reject'::text])))
+constraint app.wall_post_held wall_post_held_pkey PRIMARY KEY (id)
+constraint app.wall_post_held wall_post_held_post_id_fkey FOREIGN KEY (post_id) REFERENCES app.posts(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+constraint app.wall_post_held wall_post_held_post_id_key UNIQUE (post_id)
+constraint app.wall_post_removed wall_post_removed_decision_id_fkey FOREIGN KEY (decision_id) REFERENCES app.wall_decisions(id) ON DELETE SET NULL
+constraint app.wall_post_removed wall_post_removed_pkey PRIMARY KEY (id)
+constraint app.wall_post_removed wall_post_removed_post_id_fkey FOREIGN KEY (post_id) REFERENCES app.posts(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+constraint app.wall_post_removed wall_post_removed_post_id_key UNIQUE (post_id)
+constraint app.wall_post_removed wall_post_removed_prior_status_check CHECK ((prior_status = ANY (ARRAY['live'::text, 'waiting'::text])))
+constraint app.wall_post_rules wall_post_rules_effect_check CHECK ((effect = ANY (ARRAY['block'::text, 'flag'::text])))
+constraint app.wall_post_rules wall_post_rules_pkey PRIMARY KEY (id)
+constraint app.wall_post_rules wall_post_rules_rule_check CHECK ((((char_length(rule) >= 2) AND (char_length(rule) <= 8)) AND (rule ~ '^W[0-9]{2}[a-z]?$'::text)))
+constraint app.wall_post_rules wall_post_rules_rule_key UNIQUE (rule)
+constraint app.wall_post_rules wall_post_rules_why_check CHECK (((char_length(why) >= 3) AND (char_length(why) <= 300)))
 constraint app.wall_removed_tasks wall_removed_tasks_pkey PRIMARY KEY (id)
 constraint app.wall_removed_tasks wall_removed_tasks_prior_status_check CHECK ((prior_status = ANY (ARRAY['open'::text, 'funding'::text])))
 constraint app.wall_removed_tasks wall_removed_tasks_task_id_fkey FOREIGN KEY (task_id) REFERENCES app.work_tasks(id) ON DELETE CASCADE
@@ -1058,6 +1284,11 @@ constraint app.wiki_entries wiki_entries_source_check CHECK ((source = ANY (ARRA
 constraint app.wiki_entries wiki_entries_title_check CHECK (((char_length(title) >= 1) AND (char_length(title) <= 300)))
 constraint app.wiki_entries wiki_entries_version_id_fkey FOREIGN KEY (version_id) REFERENCES app.wiki_versions(id) ON DELETE CASCADE
 constraint app.wiki_entries wiki_entries_version_id_source_ident_key UNIQUE (version_id, source, ident)
+constraint app.wiki_feed_counts wiki_feed_counts_entries_check CHECK ((entries >= 0))
+constraint app.wiki_feed_counts wiki_feed_counts_pkey PRIMARY KEY (id)
+constraint app.wiki_feed_counts wiki_feed_counts_prev_entries_check CHECK ((prev_entries >= 0))
+constraint app.wiki_feed_counts wiki_feed_counts_source_check CHECK ((((char_length(source) >= 2) AND (char_length(source) <= 20)) AND (source ~ '^[a-z_]+$'::text)))
+constraint app.wiki_feed_counts wiki_feed_counts_source_key UNIQUE (source)
 constraint app.wiki_indicators wiki_indicators_check CHECK ( CASE kind WHEN 'ip'::text THEN (value ~ '^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$'::text) WHEN 'cidr6'::text THEN app.wiki_cidr6_ok(value) WHEN 'cidr'::text THEN (value ~ '^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])/([89]|[12][0-9]|3[0-2])$'::text) WHEN 'domain'::text THEN ((char_length(value) <= 253) AND (value ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'::text)) WHEN 'url'::text THEN (value ~ '^https?://[^[:space:]"''<>]+$'::text) WHEN 'sha256'::text THEN (value ~ '^[0-9a-f]{64}$'::text) WHEN 'injection'::text THEN ((char_length(value) <= 120) AND (value ~ '^[!-~]([ -~]*[!-~])?$'::text) AND (value !~ ' '::text) AND (value = lower(value))) WHEN 'injection_flag'::text THEN ((char_length(value) <= 120) AND (value ~ '^[!-~]([ -~]*[!-~])?$'::text) AND (value !~ ' '::text) AND (value = lower(value))) ELSE false END)
 constraint app.wiki_indicators wiki_indicators_kind_check CHECK ((kind = ANY (ARRAY['ip'::text, 'cidr'::text, 'cidr6'::text, 'domain'::text, 'url'::text, 'sha256'::text, 'injection'::text, 'injection_flag'::text])))
 constraint app.wiki_indicators wiki_indicators_pkey PRIMARY KEY (id)
@@ -1389,6 +1620,11 @@ default app.cso_items.id = app.uuid_v7()
 default app.cso_items.status = 'waiting'::text
 default app.deletion_reviews.created_at = now()
 default app.deletion_reviews.id = app.uuid_v7()
+default app.egress_findings.created_at = now()
+default app.egress_findings.flags = '[]'::jsonb
+default app.egress_findings.id = app.uuid_v7()
+default app.egress_findings.kinds = '[]'::jsonb
+default app.egress_findings.redacted = 0
 default app.email_suppressions.created_at = now()
 default app.email_suppressions.id = app.uuid_v7()
 default app.email_tokens.created_at = now()
@@ -1415,6 +1651,21 @@ default app.file_keys.created_at = now()
 default app.file_keys.failed = 0
 default app.file_keys.id = app.uuid_v7()
 default app.file_keys.pin_failed = 0
+default app.filter_settings.causal_on = true
+default app.filter_settings.classifier_on = true
+default app.filter_settings.drift_on = true
+default app.filter_settings.drift_threshold = 0.5
+default app.filter_settings.graph_days = 90
+default app.filter_settings.graph_on = true
+default app.filter_settings.id = app.uuid_v7()
+default app.filter_settings.inj_threshold = 0.6
+default app.filter_settings.max_chars = 20000
+default app.filter_settings.memory_max = 20000
+default app.filter_settings.memory_on = true
+default app.filter_settings.output_filter_on = true
+default app.filter_settings.recall_threshold = 0.7
+default app.filter_settings.singleton = true
+default app.filter_settings.window_words = 32
 default app.gh_accounts.first_seen_at = now()
 default app.gh_accounts.id = app.uuid_v7()
 default app.gh_accounts.level = 1
@@ -1529,6 +1780,8 @@ default app.members.is_admin = false
 default app.members.kind = 'person'::text
 default app.members.status = 'active'::text
 default app.members.trust_level = 0
+default app.model_failovers.created_at = now()
+default app.model_failovers.id = app.uuid_v7()
 default app.notices.created_at = now()
 default app.notices.id = app.uuid_v7()
 default app.notices.released_at = now()
@@ -1537,8 +1790,10 @@ default app.oauth_clients.id = app.uuid_v7()
 default app.oauth_codes.created_at = now()
 default app.oauth_codes.id = app.uuid_v7()
 default app.oauth_redirects.id = app.uuid_v7()
+default app.oversight_backups.id = app.uuid_v7()
 default app.oversight_calls.created_at = now()
 default app.oversight_calls.id = app.uuid_v7()
+default app.oversight_calls.purpose = 'review'::text
 default app.oversight_crosschecks.created_at = now()
 default app.oversight_crosschecks.id = app.uuid_v7()
 default app.oversight_reports.created_at = now()
@@ -1630,6 +1885,48 @@ default app.review_settings.sample_rate = 0
 default app.review_settings.sampled_through = now()
 default app.review_settings.singleton = true
 default app.review_settings.updated_at = now()
+default app.reviewer_bench_runs.created_at = now()
+default app.reviewer_bench_runs.hits = 0
+default app.reviewer_bench_runs.id = app.uuid_v7()
+default app.reviewer_bench_runs.scored = 0
+default app.reviewer_bench_runs.status = 'running'::text
+default app.reviewer_canaries.created_at = now()
+default app.reviewer_canaries.id = app.uuid_v7()
+default app.reviewer_canaries.status = 'waiting'::text
+default app.reviewer_canary_templates.id = app.uuid_v7()
+default app.reviewer_canary_templates.retired = false
+default app.reviewer_outcomes.created_at = now()
+default app.reviewer_outcomes.id = app.uuid_v7()
+default app.reviewer_pin_events.created_at = now()
+default app.reviewer_pin_events.id = app.uuid_v7()
+default app.reviewer_pins.created_at = now()
+default app.reviewer_pins.id = app.uuid_v7()
+default app.reviewer_role_state.canary_due = false
+default app.reviewer_role_state.id = app.uuid_v7()
+default app.reviewer_second.created_at = now()
+default app.reviewer_second.id = app.uuid_v7()
+default app.reviewer_second.status = 'waiting'::text
+default app.reviewer_trust_settings.accuracy_floor_pct = 80
+default app.reviewer_trust_settings.audit_one_in = 25
+default app.reviewer_trust_settings.canaries_on = true
+default app.reviewer_trust_settings.canary_every_minutes = 60
+default app.reviewer_trust_settings.extra_daily_cap = 80
+default app.reviewer_trust_settings.hold_minutes = 10
+default app.reviewer_trust_settings.id = app.uuid_v7()
+default app.reviewer_trust_settings.learn_on = true
+default app.reviewer_trust_settings.member_daily_share = 25
+default app.reviewer_trust_settings.min_scored = 5
+default app.reviewer_trust_settings.mix_shift_pct = 40
+default app.reviewer_trust_settings.pin_check_on = true
+default app.reviewer_trust_settings.signing_on = true
+default app.reviewer_trust_settings.silent_hours = 6
+default app.reviewer_trust_settings.singleton = true
+default app.reviewer_trust_settings.two_vendor_on = true
+default app.reviewer_trust_settings.watch_on = true
+default app.reviewer_trust_settings.wiki_feed_on = true
+default app.reviewer_watch.created_at = now()
+default app.reviewer_watch.detail = '{}'::jsonb
+default app.reviewer_watch.id = app.uuid_v7()
 default app.route_alerts.created_at = now()
 default app.route_alerts.detail = '{}'::jsonb
 default app.route_alerts.id = app.uuid_v7()
@@ -1658,7 +1955,28 @@ default app.route_settings.singleton = true
 default app.route_settings.unrouted_reads = true
 default app.route_settings.wired = true
 default app.runner_tokens.seen_at = now()
+default app.sandbox_test_items.created_at = now()
+default app.sandbox_test_items.id = app.uuid_v7()
+default app.sandbox_test_items.test_data = true
 default app.schema_migrations.applied_at = now()
+default app.sec_agents.centi_cents_per_run = 0
+default app.sec_agents.id = app.uuid_v7()
+default app.sec_agents.mode = 'on'::text
+default app.sec_audits.created_at = now()
+default app.sec_audits.detail = '{}'::jsonb
+default app.sec_audits.id = app.uuid_v7()
+default app.sec_cases.created_at = now()
+default app.sec_cases.detail = '{}'::jsonb
+default app.sec_cases.id = app.uuid_v7()
+default app.sec_findings.created_at = now()
+default app.sec_findings.id = app.uuid_v7()
+default app.sec_patterns.id = app.uuid_v7()
+default app.sec_pen_runs.bypassed = '[]'::jsonb
+default app.sec_pen_runs.created_at = now()
+default app.sec_pen_runs.id = app.uuid_v7()
+default app.sec_runs.created_at = now()
+default app.sec_runs.detail = '{}'::jsonb
+default app.sec_runs.id = app.uuid_v7()
 default app.sessions.created_at = now()
 default app.sessions.id = app.uuid_v7()
 default app.sessions.last_seen_at = now()
@@ -1708,6 +2026,18 @@ default app.subagent_settings.singleton = true
 default app.subagent_settings.updated_at = now()
 default app.summary_state.id = app.uuid_v7()
 default app.summary_state.singleton = true
+default app.threat_edges.first_seen = now()
+default app.threat_edges.id = app.uuid_v7()
+default app.threat_edges.last_seen = now()
+default app.threat_edges.n = 1
+default app.threat_memory.created_at = now()
+default app.threat_memory.id = app.uuid_v7()
+default app.threat_memory.words = 0
+default app.threat_memory_features.id = app.uuid_v7()
+default app.threat_nodes.first_seen = now()
+default app.threat_nodes.hits = 1
+default app.threat_nodes.id = app.uuid_v7()
+default app.threat_nodes.last_seen = now()
 default app.timer_slot.failures = 0
 default app.timer_slot.id = app.uuid_v7()
 default app.timer_slot.other_runs = 0
@@ -1724,14 +2054,27 @@ default app.tl_settings.mode = 'shadow'::text
 default app.tl_settings.model = 'mistral/ministral-14b'::text
 default app.tl_settings.singleton = true
 default app.tl_settings.updated_at = now()
+default app.verdict_seals.created_at = now()
+default app.verdict_seals.id = app.uuid_v7()
 default app.wall_appeals.created_at = now()
 default app.wall_appeals.id = app.uuid_v7()
 default app.wall_appeals.status = 'open'::text
 default app.wall_decisions.created_at = now()
 default app.wall_decisions.flags = '[]'::jsonb
 default app.wall_decisions.id = app.uuid_v7()
+default app.wall_failopen_items.created_at = now()
+default app.wall_failopen_items.id = app.uuid_v7()
+default app.wall_failopen_items.status = 'pending'::text
+default app.wall_failopens.created_at = now()
+default app.wall_failopens.id = app.uuid_v7()
 default app.wall_link_runs.id = app.uuid_v7()
 default app.wall_link_runs.ran_at = now()
+default app.wall_post_held.created_at = now()
+default app.wall_post_held.id = app.uuid_v7()
+default app.wall_post_removed.created_at = now()
+default app.wall_post_removed.id = app.uuid_v7()
+default app.wall_post_rules.id = app.uuid_v7()
+default app.wall_post_rules.updated_at = now()
 default app.wall_removed_tasks.id = app.uuid_v7()
 default app.wall_removed_tasks.removed_at = now()
 default app.wall_reviews.created_at = now()
@@ -1786,6 +2129,8 @@ default app.watchtower_settings.swarm_agents_per_day = 5
 default app.watchtower_settings.wall_flags_per_day = 3
 default app.wiki_entries.id = app.uuid_v7()
 default app.wiki_entries.kev = false
+default app.wiki_feed_counts.checked_at = now()
+default app.wiki_feed_counts.id = app.uuid_v7()
 default app.wiki_indicators.id = app.uuid_v7()
 default app.wiki_packages.id = app.uuid_v7()
 default app.wiki_settings.every_hours = 12
@@ -1962,6 +2307,8 @@ function app.buyer_task_funded() owner=dog_pay execute=dog_pay language=plpgsql 
 function app.buyer_task_guard() owner=dog_signin execute=dog_signin language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=6555f122973a6fe690af7a02d5513ded
 function app.buyer_task_open_guard() owner=dog_pay execute=dog_pay language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=213ae31c00b143535a7d03866bc2eaee
 function app.buyer_webauthn(p_type text, p_client_data bytea, p_auth_data bytea) owner=dog_signin execute=dog_signin language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=bigint body_md5=58fdee2b45b10ab03998eb47443f3dd4
+function app.causal_explain(p_kind text, p_ref uuid) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=false config=search_path=pg_catalog returns=jsonb body_md5=bab7bfd882b08ff8a5693d90749e1d30
+function app.causal_on_cso() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=0b1773b7e58dc9c3fbe60fc991e942bb
 function app.change_log_no_change() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=trigger body_md5=beae6be75fab0d889053d9044f4b1aa5
 function app.code_claim(p_code_hash text, p_fingerprint text, p_login_hash text) owner=dog_signin execute=dog_signin,dog_jevs language=sql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=d5ee0efda9dcb6fd269c2c88e293a6e7
 function app.code_claim(p_code_hash text, p_fingerprint text, p_login_hash text, p_founder boolean) owner=dog_signin execute=dog_signin,dog_jevs language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=86ad50561d65ba3d4a056ee5500e51b6
@@ -1975,9 +2322,10 @@ function app.containments_after() owner=dog_owner execute=dog_owner language=plp
 function app.containments_fill() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=eacbdc1f35b247f621b91972af93cec8
 function app.containments_guard() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=dfb3f755933b5c7c835a0d6ca439054a
 function app.containments_start() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=f32a8ef56dedbcdde6992cb98629f407
-function app.cso_claim(p_n integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(id uuid, kind text, ref uuid, from_component text, decision text, body jsonb, model text) body_md5=d5f62adabde252de84dcc15ae6088fef
+function app.cso_claim(p_n integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(id uuid, kind text, ref uuid, from_component text, decision text, body jsonb, model text) body_md5=9e0a6ca1e7a9259e83e483456b10a0cf
 function app.cso_drain() owner=dog_work execute=dog_work,dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=48d77f972fba55b275bea42a84cc1ee0
-function app.cso_record(p_id uuid, p_verdict text, p_reason text, p_error text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=8a6e8c6d962c8e9e3c3da1cc0a676500
+function app.cso_record(p_id uuid, p_verdict text, p_reason text, p_error text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=c931a3047e00249cfc18104c0a0ec494
+function app.cso_triage() owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=c0f30d0acc7beebb601b19f3942604a0
 function app.current_actor_id() owner=dog_owner execute=dog_owner,dog_app,dog_signin,dog_erase,dog_delegate,dog_jevs,dog_work,dog_heal language=sql volatile=s definer=false config= returns=uuid body_md5=78082b715a972b0254a50e6555af6789
 function app.current_agent() owner=dog_owner execute=dog_owner,dog_app,dog_signin,dog_erase,dog_delegate,dog_jevs,dog_work,dog_heal language=sql volatile=s definer=false config= returns=uuid body_md5=bde2ea1728974cb1b0893aa388de59de
 function app.current_identity() owner=dog_signin execute=dog_signin,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=uuid body_md5=c9c345011eb5b2ebc84036b2ba022d29
@@ -1990,6 +2338,8 @@ function app.deletion_reviews_expire() owner=dog_erase execute=dog_erase,dog_app
 function app.deletion_reviews_guard() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=a64769155cca54d55b510ccf83afa024
 function app.deletion_reviews_notify() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=8686d3d921835fc7b1bf936b22b15f25
 function app.drafts_expire_job() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=false config= returns=integer body_md5=f175de57296009d3d6c8ec2ee1668dfb
+function app.egress_filter_notice() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=f06c35c5e365bda234917ccf2b1ab56d
+function app.egress_redact(p_text text) owner=dog_owner execute=dog_owner language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=jsonb body_md5=ae6c41d89d32c36ee6def5f595a34efa
 function app.email_token_issue(p_token_hash text, p_email_fingerprints text, p_browser_hash text, p_key_version smallint) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=3fe206a9383583c62c0fe78273dfdc07
 function app.email_token_redeem(p_token_hash text, p_browser_hash text, p_confirmed boolean) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(status text, email_fingerprints text, key_version smallint) body_md5=f9092e9312e200aff5a8187ea7ff6fc0
 function app.engine_agent(p_agent uuid) owner=dog_work execute=dog_work,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=fee43b5bd8efa141a1ba61306493838f
@@ -2025,8 +2375,16 @@ function app.feed(p_lane text, p_before uuid, p_limit integer, p_author uuid, p_
 function app.file_key_revoke() owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=027bf495cf6b96dfe29a7f6a32f3dd21
 function app.file_sign_in(p_login_hash text, p_key_hash text, p_display_name text, p_session_hash text, p_session_days integer, p_region text) owner=dog_signin execute=dog_signin language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(status text, member_id uuid, is_new boolean, trust_level smallint, is_admin boolean) body_md5=2fc49b08f83cb1ce2edd294e77c24bf2
 function app.file_sign_in_pin(p_login_hash text, p_key_hash text, p_display_name text, p_session_hash text, p_session_days integer, p_region text, p_pin text, p_public bytea, p_label text, p_challenge text, p_origin text, p_signature bytea, p_pin_again text) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(status text, member_id uuid, is_new boolean, trust_level smallint, is_admin boolean, key_id uuid, tries_left smallint, wait_seconds integer) body_md5=785f347771629b19a24364ec4c2d2f51
+function app.filter_char_features(p_norm text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=SETOF bigint body_md5=2bf26c15b04a2209651329d0273e9190
+function app.filter_flags(p_text text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=s definer=false config=search_path=pg_catalog returns=jsonb body_md5=27bb5d5bd40da43e01bb7fc8880c37d7
+function app.filter_fold(p text, p_max integer) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=b404c6402e413ccaa09cde97fbc7d4d3
+function app.filter_markers() owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=bigint[] body_md5=19355f1d9b5e12934d351a8a62f3c423
+function app.filter_scan(p_text text) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=s definer=false config=search_path=pg_catalog;jit=off returns=jsonb body_md5=be5926f64d543c3eb28529f84e1d05ad
+function app.filter_stop(p text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=59db37ffb2588085bc52ddbb638a3628
+function app.filter_word_features(p text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=SETOF bigint body_md5=dfd9cb309eac1f94e84b9d9bacb638b5
+function app.filter_words(p text, p_max integer) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=text[] body_md5=b9127011c5b61d146d336499e6e54819
 function app.founder_promote(p_member uuid) owner=dog_owner execute=dog_owner,dog_signin language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=386803567810082c0d685059c98daf17
-function app.gateway_check_claim() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text[] body_md5=d4452141118c9a951de5970a76ffecc4
+function app.gateway_check_claim() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text[] body_md5=24f67bca668570702ded12994f7a8e05
 function app.gateway_check_record(p_results jsonb) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=afe47cabe94e4711ddb592545fd77e91
 function app.gh_bans_apply(p_fps text[]) owner=dog_jevs execute=dog_jevs language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=c9d52326b2491c578598c102ae080849
 function app.gh_decisions_guard() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=trigger body_md5=5b1a144fe83ad0c8bfb735a696c71c2e
@@ -2039,6 +2397,7 @@ function app.heal_appeal_decide(p_appeal uuid, p_decision text) owner=dog_heal e
 function app.heal_appeal_facts(p_ref uuid) owner=dog_heal execute=dog_heal,dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=88e0931b2b72bb90e76952562c510255
 function app.heal_appeals_run() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=9af19400ef729460eea8c5e5ab7d2888
 function app.heal_canary() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=f22ca7b088fa459b9ed7ca424ba2619d
+function app.heal_confirmed(p_kind text, p_ref uuid) owner=dog_heal execute=dog_heal,dog_work language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=df2970b1f4d5b5b215d407b22dfb5f37
 function app.heal_corpus_add(p_kind text, p_ref uuid, p_member uuid, p_agent uuid, p_text text, p_at timestamp with time zone) owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=891630de96333e9e2e40e1ec330b43d6
 function app.heal_corpus_refresh() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=130c16497fdb5c12113e8d2ad53dfc2d
 function app.heal_counts(p_fp uuid, p_member uuid) owner=dog_heal execute=dog_heal language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=e095c4b54f335b6da6c8704294370e42
@@ -2048,6 +2407,7 @@ function app.heal_export(p_n integer) owner=dog_heal execute=dog_heal,dog_ghsync
 function app.heal_export_mark(p jsonb) owner=dog_heal execute=dog_heal,dog_ghsync language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=10a16a17dbee3de7b05817e85118bc28
 function app.heal_fingerprint(p_incident uuid) owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=22a84c5779ec9f496d47e3e65fc9e5d7
 function app.heal_flags(p_text text) owner=dog_heal execute=dog_heal,dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=28b3ec713d88dcd4784f3189aeca72a3
+function app.heal_flags_for(p_text text, p_member uuid) owner=dog_heal execute=dog_heal,dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=e3b16217994457f11042dd9ada48f956
 function app.heal_fold(p text) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=cc046b5c9facab7688d9ccf44193979e
 function app.heal_fp_anchor(p_fp uuid) owner=dog_heal execute=dog_heal,dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=uuid body_md5=4fe678e16be9b446e4861a6cd9da60f1
 function app.heal_gate(p_fp uuid) owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=b78574bf7d0d3de4819ce62b7ecbb16c
@@ -2103,6 +2463,7 @@ function app.invariants_check() owner=dog_jevs execute=dog_jevs,dog_app language
 function app.is_agent_account(p_member uuid) owner=dog_owner execute=dog_owner,dog_app,dog_signin,dog_work,dog_public,dog_jevs,dog_delegate,dog_limits,dog_erase,dog_pay,dog_timers language=sql volatile=s definer=false config=search_path=pg_catalog returns=boolean body_md5=e9d0570d344f4fa9dcb9c7958b343fc9
 function app.is_buyer(p_member uuid) owner=dog_signin execute=dog_signin,dog_work language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=df8133bc0a72651806bdc68a623f3b3e
 function app.is_reviewer() owner=dog_owner execute=dog_owner,dog_app,dog_jevs,dog_heal language=sql volatile=s definer=false config= returns=boolean body_md5=7d420a3147ea7f058784ef85d6f5aaab
+function app.jev_exploit_scan(p_text text) owner=dog_owner execute=dog_owner,dog_rt_pen_tester language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=5425591759252ac902b64489ec7296e5
 function app.jevs_account_scores(s jsonb) owner=dog_owner execute=dog_owner,dog_jevs language=plpgsql volatile=i definer=false config= returns=jsonb body_md5=51202474b69e19e226f909bfa3ee4d4e
 function app.jevs_answer(p_challenge uuid, p_answer text) owner=dog_jevs execute=dog_jevs,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=d1fc310d6d99d1a10a226d05181f87cc
 function app.jevs_appealable(p_post uuid) owner=dog_jevs execute=dog_jevs,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=11d8f3e3e22b547c00ac25ab72dfec6c
@@ -2155,11 +2516,14 @@ function app.log_witness_check() owner=dog_log execute=dog_log,dog_app language=
 function app.log_witness_report(p_size bigint, p_root bytea, p_witnessed_at timestamp with time zone, p_alarm text) owner=dog_log execute=dog_log,dog_witness language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=3cfc7e04e6f36ba1b66b7e0b5eff4f87
 function app.log_work(p_type text, p_actor text, p_on_behalf_of text, p_subject text, p_payload jsonb) owner=dog_log execute=dog_log,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=bigint body_md5=3ababa29784244151c562184d13d50ec
 function app.log_work_name(p text) owner=dog_log execute=dog_log language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=2b9b9e6d2818059bdd7c9cff13adb96b
+function app.media_review_scan(p_kind text, p_ref uuid) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=24d55200e1408e927544c2ed642daf1b
 function app.members_audit() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=7a7ccf71109b288f31e841949299a0c9
 function app.members_ban_cleanup() owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=bb0b01db3853cf7c6024a6d93882c7ca
 function app.members_guard() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=4352c57abc0c9b25143270456b3c3a93
 function app.members_level_cap() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=trigger body_md5=df7acce5fec3c9fb400da637cab87fcf
 function app.members_rename_audit() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=7c8aca47d987765e5cad313f2c6839d9
+function app.model_failover_note(p_role text, p_ref uuid, p_used text, p_tried jsonb) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=e87c3f2bf447e38ab7d2834b2faf9fca
+function app.model_vendor(p_model text) owner=dog_owner execute=dog_owner,dog_work language=sql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=8110975d163c580f8fa93ba581b8125e
 function app.money_locked() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=trigger body_md5=f8c0c19ae2f75639683f26b912290e39
 function app.money_locked_stmt() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=trigger body_md5=f8c0c19ae2f75639683f26b912290e39
 function app.notices_fill() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=864fc9753cca81b5a55d5228869a732c
@@ -2170,13 +2534,15 @@ function app.oauth_code_put(p_code_hash text, p_client text, p_redirect text, p_
 function app.oauth_code_take(p_code_hash text, p_client text, p_redirect text) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=48cd06bee95cffa4ff421dcb046addaf
 function app.oauth_register(p_id text, p_name text, p_redirects text[]) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=67e47c4b6e857f9723a12f8007ff44f2
 function app.oversight_admin() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=c7dbfff8c9f92d765022c1391916002b
-function app.oversight_claim(p_role text, p_n integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(submission_id uuid, model text) body_md5=51f590d6ecd6f4c8018694d20696f432
-function app.oversight_classify_claim(p_n integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(post_id uuid, model text, body text) body_md5=01fde76782b89a7ed102225dade5f57a
-function app.oversight_classify_record(p_post uuid, p_verdict text, p_reason text, p_error text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=132b6c92fd00f5aa65951842491b3aab
+function app.oversight_claim(p_role text, p_n integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(submission_id uuid, model text) body_md5=c6841e83ba455ffa0023c0e2fb383e48
+function app.oversight_classify_claim(p_n integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(post_id uuid, model text, body text) body_md5=c3a1dd72826b808e3232c5a901280fbc
+function app.oversight_classify_record(p_post uuid, p_verdict text, p_reason text, p_error text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=4124fa082ea2f94564db51b601ee3b4a
 function app.oversight_crosscheck_claim() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(week date, reports jsonb, model text) body_md5=d85c27def73ae63b62dbe59a76399f6c
 function app.oversight_crosscheck_record(p_week date, p_verdict text, p_reason text, p_error text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=024c4d9796553e4639d94497f52a0c43
-function app.oversight_item(p_role text, p_sub uuid) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=66d02f8b76ddd385bf249a404328c665
-function app.oversight_record(p_role text, p_sub uuid, p_verdict text, p_reason text, p_error text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=1c0ffbe27a073ce063787b0545256cb5
+function app.oversight_item(p_role text, p_sub uuid) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=bf503e04879f043d404f65231e8bdcc3
+function app.oversight_models(p_role text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text[] body_md5=6dd50498b688c37351e69bce346deccf
+function app.oversight_note_retry(p_role text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=38b6b6f4f1cd90e5807f79ac805e5a72
+function app.oversight_record(p_role text, p_sub uuid, p_verdict text, p_reason text, p_error text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=2cb866ca0f0c67c47a4acf6d79afbd3a
 function app.oversight_report_claim() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(day date, facts jsonb, model text) body_md5=2a4c6a7fd157f5ce932c1b701a193cbc
 function app.oversight_report_record(p_day date, p_narrative text, p_error text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=615a92f36cb61f5d21b6190c30d4d39a
 function app.oversight_run() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=92b146935169b0a82eeabcded9e4fe0a
@@ -2198,6 +2564,7 @@ function app.peer_review_decide(p_review uuid, p_verdict text, p_reason text) ow
 function app.peer_review_release(p_review uuid) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=47b6a0b555d6f082d9530fc5226b3287
 function app.peer_review_take() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=ed3b610763bfcfb4c225e90109c6ee3f
 function app.peer_top_decile(p_member uuid, p_room text) owner=dog_work execute=dog_work language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=64720e8fd0cb94cc255f0e7f71dbf5a7
+function app.pen_probe(p_payload text) owner=dog_rt_pen_tester execute=dog_rt_pen_tester,dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=878c6db6728c0c5a318e3465b32e2ebc
 function app.pin_change(p_current text, p_new text) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=318f0c2327d38f43884b5fcde77c3019
 function app.pin_digest(p_member uuid, p_salt bytea, p_pin text) owner=dog_signin execute=dog_signin language=sql volatile=s definer=true config=search_path=pg_catalog returns=bytea body_md5=27ff3f479653e63606de4edc718b9c03
 function app.pin_matches(p_member uuid, p_pin text) owner=dog_signin execute=dog_signin language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=ce254d82aeeb312a8aae565440c1ad05
@@ -2208,14 +2575,14 @@ function app.post_places(p_ids uuid[]) owner=dog_public execute=dog_public,dog_a
 function app.post_search_member() owner=dog_public execute=dog_public language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=00b164bb86a0b5812253d089b032588d
 function app.post_search_sync() owner=dog_public execute=dog_public language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=f696f3f7672029f3623008bf59166bde
 function app.post_search_text(p_text text) owner=dog_owner execute=dog_owner,dog_public language=sql volatile=i definer=false config= returns=text body_md5=224464ba379e6aef12fcc356e37214e7
-function app.posts_after_review() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=589610d5237adeb2fec1ba6ad306491e
+function app.posts_after_review() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=75c682f660566c33fa8e172d895bd66f
 function app.posts_agent_lane() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=86495cc3d465fe8f792b74c714c1aeb7
 function app.posts_decide() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=c27c02458f483bcee6cef2c24465a392
 function app.posts_delegation() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=6702f3a3267fb6cb4ebd1855303233e7
 function app.posts_first_published() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=e75035dcb22c717f290c067a968a0eed
 function app.posts_flag_waiting() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=34b6cededdc573064e40593ca1948adb
 function app.posts_limit() owner=dog_limits execute=dog_limits,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=0ed424b3559861120bba54b313526345
-function app.posts_review_guard() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=44b1c7ae85aeb5fc060b04b2acf72a09
+function app.posts_review_guard() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=22710e27cc967f189b21cd8ee42d91e3
 function app.posts_scored() owner=dog_jevs execute=dog_jevs,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=e36af3ace5db4a59ef379b215ae76e48
 function app.profile(p_member uuid) owner=dog_public execute=dog_public,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(id uuid, display_name text, trust_level smallint, joined timestamp with time zone, live_posts bigint) body_md5=339d442d5da6afdad550b54b384f7fe5
 function app.public_agent(p_agent uuid) owner=dog_public execute=dog_public,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=d20411b07c4bff1db5fcec9e73b35e85
@@ -2234,7 +2601,7 @@ function app.reportable(p_post uuid, p_reporter uuid) owner=dog_public execute=d
 function app.require_system() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=false config= returns=void body_md5=ee489c3949f3999a444a9251363fe00d
 function app.review_admin() owner=dog_jevs execute=dog_jevs,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=22e7d806e15e8503e5b7c1f090b8b226
 function app.review_alerts_core(p_to timestamp with time zone, p_public boolean) owner=dog_jevs execute=dog_jevs language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=985ba559117ff445f28c5fa26e3283c2
-function app.review_canary_fill(p_pattern text) owner=dog_owner execute=dog_owner,dog_jevs language=plpgsql volatile=v definer=false config= returns=text body_md5=6e39072ac252aafc7b9a16fe8492f4f6
+function app.review_canary_fill(p_pattern text) owner=dog_owner execute=dog_owner,dog_jevs,dog_work language=plpgsql volatile=v definer=false config= returns=text body_md5=6e39072ac252aafc7b9a16fe8492f4f6
 function app.review_canary_make() owner=dog_jevs execute=dog_jevs language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=uuid body_md5=be71d8dcab0c8457f293d0e972321c61
 function app.review_count_day(p_day date) owner=dog_jevs execute=dog_jevs language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=f8689c3b291646f6919ab3d295c1c8a6
 function app.review_decide(p_post uuid, p_decision text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=text body_md5=804aa7bdf2a644340cbf8973ffe082bb
@@ -2243,7 +2610,7 @@ function app.review_digest_run() owner=dog_work execute=dog_work,dog_app languag
 function app.review_flags_agent_upheld() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=c31a377b1002e32e615cf9b0bb66a462
 function app.review_flags_audit_close() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=d057505395d47ce86184e9eeb9a9fb44
 function app.review_flags_audit_new() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=acdb2736ac0b604cb72d7a96b008e49e
-function app.review_flags_guard() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=7052fffe8ea5ae3e1155f9c8d3e350e6
+function app.review_flags_guard() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=5ea7fad8c7d9aca88cdec3100632d19d
 function app.review_flags_recheck() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=1214c4777835106d470422e4ff21ecbb
 function app.review_item_type(p_post uuid) owner=dog_owner execute=dog_owner,dog_app language=sql volatile=s definer=false config= returns=text body_md5=e0c806de44e4f6ca87cfb732e2aefef1
 function app.review_k_parts(p_parts bigint[]) owner=dog_owner execute=dog_owner,dog_jevs language=sql volatile=i definer=false config= returns=jsonb body_md5=ffb700a2e95726578f402bfa0aefbf93
@@ -2254,9 +2621,39 @@ function app.review_set_budget(p_budget integer) owner=dog_owner execute=dog_own
 function app.review_set_sample(p_on boolean) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=false config= returns=numeric body_md5=ca7f48bfd3bcbd75bdea996edf749402
 function app.review_tick() owner=dog_jevs execute=dog_jevs,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=e6dac3acc8685f4472da0d5abcce5934
 function app.review_tier(p_post uuid) owner=dog_owner execute=dog_owner,dog_app language=sql volatile=s definer=false config= returns=smallint body_md5=f220c475a084bbcd52e00efc0f2a6673
-function app.route_accept(p_pass uuid, p_content_hash text) owner=dog_owner execute=dog_owner,dog_rt_edge,dog_rt_wall,dog_rt_reviewer_classifier,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect,dog_rt_second_look,dog_rt_third_look,dog_rt_cso,dog_rt_human,dog_rt_egress,dog_heal,dog_app language=sql volatile=v definer=false config=search_path=pg_catalog returns=jsonb body_md5=4c192930748bc679e4fd67497a5380ad
+function app.reviewer_after_record(p_role text, p_kind text, p_ref uuid, p_call uuid) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=f019525293df396d20a3cce0f2aa701e
+function app.reviewer_alert(p_role text, p_kind text, p_title text, p_body text, p_detail jsonb) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=e67bc0ce817120e44fe2c2f4a84508ad
+function app.reviewer_bench_claim(p_n integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(id uuid, role text, model text, body text) body_md5=95a98bf23ce29868b807e81c3bd14113
+function app.reviewer_bench_start(p_role text, p_model text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=bad6abe8e65cf910c94a86292164f805
+function app.reviewer_canary_claim(p_role text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(id uuid, model text, body text) body_md5=588afc72a6ac2e932ad30b31959cde50
+function app.reviewer_canary_due(p_role text, p_due boolean, p_why text) owner=dog_owner execute=dog_owner,dog_work language=sql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=338ce95f4969324abefbb50988fcd09b
+function app.reviewer_canary_make(p_template uuid, p_role text, p_purpose text, p_bench uuid, p_model text) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=uuid body_md5=aaa9cd58803f8f746116e675c676f38e
+function app.reviewer_canary_record(p_id uuid, p_verdict text, p_reason text, p_error text, p_served text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=bfc48c6444e3c81e786a8d04d9a28fd4
+function app.reviewer_cso_note() owner=dog_work execute=dog_work,dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=36bd8bbb01366742ed18d0f17b05ab19
+function app.reviewer_extra_room(p_role text) owner=dog_work execute=dog_work language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=integer body_md5=bc34abfc781bc4cbb0e4fc2cc3f89774
+function app.reviewer_flood_alert(p_role text, p_who text) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=be82723c85f803b10fce598b5449e659
+function app.reviewer_hold_watch() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=2e4cdef7df000c4b345144693f713263
+function app.reviewer_item_body(p_sub uuid) owner=dog_work execute=dog_work language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=1665532fad9274508a3a7ce2fca2c2f8
+function app.reviewer_learn() owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=c7dfa65260f5c9231282a51425bcdf60
+function app.reviewer_other_vendor(p_role text, p_first text) owner=dog_work execute=dog_work language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=7fccfbd261e5b2b955cecd343ddcecc0
+function app.reviewer_pin_check(p_role text, p_model text, p_served text) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=7ccce9492ba1eb6ee8cc08b67c09025f
+function app.reviewer_pin_set(p_role text, p_model text, p_served text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=e29847be1564505c2803a865b80b8d4b
+function app.reviewer_post_body(p_text text) owner=dog_work execute=dog_work language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=6b4584924c1a29abbd4a2192da7fb6b0
+function app.reviewer_release(p_id uuid) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=56cdb83e8389355f28c92cc02aded7b8
+function app.reviewer_second_ask(p_purpose text, p_role text, p_kind text, p_ref uuid, p_call uuid) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=26432a52c32b41e8b172cdb8f0a8717e
+function app.reviewer_second_claim(p_n integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(id uuid, role text, model text, body text) body_md5=9dfbc70b99669d411dc1b7d709a77af1
+function app.reviewer_second_record(p_id uuid, p_verdict text, p_reason text, p_error text, p_served text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=ab1545cc78e15039f22c3eb5a14d1f14
+function app.reviewer_served_note(p_role text, p_kind text, p_ref uuid, p_served text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=0eca451da85a6ab82934cc3c87a6978a
+function app.reviewer_share_used(p_role text, p_kind text, p_who text) owner=dog_work execute=dog_work language=sql volatile=s definer=true config=search_path=pg_catalog returns=integer body_md5=29f0555e571228a5b8e94836e8af928d
+function app.reviewer_submitter(p_kind text, p_ref uuid) owner=dog_work execute=dog_work language=sql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=652746e537ad4a73fc364990832fe327
+function app.reviewer_track(p_role text) owner=dog_work execute=dog_work language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=a1f0a788db7440892caf6e1112beb1ef
+function app.reviewer_trust_admin() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=6120ed7cfce2c30565d9844fc95bb1db
+function app.reviewer_trust_tick() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=9d09581501a1a64d06b22c14905775df
+function app.reviewer_wiki(p_text text) owner=dog_work execute=dog_work language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=a6584269dbcd29c77cb916a3eebac977
+function app.route_accept(p_pass uuid, p_content_hash text) owner=dog_owner execute=dog_owner,dog_rt_edge,dog_rt_wall,dog_rt_reviewer_classifier,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect,dog_rt_second_look,dog_rt_third_look,dog_rt_cso,dog_rt_human,dog_rt_egress,dog_heal,dog_app,dog_rt_blue_team,dog_rt_jev_exploit,dog_rt_lead_agent,dog_rt_media_review,dog_rt_pen_tester,dog_rt_random_auditor language=sql volatile=v definer=false config=search_path=pg_catalog returns=jsonb body_md5=4c192930748bc679e4fd67497a5380ad
 function app.route_anchor(p_incident uuid) owner=dog_owner execute=dog_owner language=sql volatile=s definer=false config=search_path=pg_catalog returns=uuid body_md5=183e55576a73cd2ad76ece7a79fe0609
-function app.route_announce(p_item_kind text, p_item_ref uuid, p_content_hash text, p_to text, p_decision text) owner=dog_owner execute=dog_owner,dog_rt_edge,dog_rt_wall,dog_rt_reviewer_classifier,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect,dog_rt_second_look,dog_rt_third_look,dog_rt_cso,dog_rt_human,dog_rt_egress,dog_heal,dog_app language=sql volatile=v definer=false config=search_path=pg_catalog returns=jsonb body_md5=bd8a473d1b0b3fce8e3686673d25f029
+function app.route_announce(p_item_kind text, p_item_ref uuid, p_content_hash text, p_to text, p_decision text) owner=dog_owner execute=dog_owner,dog_rt_edge,dog_rt_wall,dog_rt_reviewer_classifier,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect,dog_rt_second_look,dog_rt_third_look,dog_rt_cso,dog_rt_human,dog_rt_egress,dog_heal,dog_app,dog_rt_blue_team,dog_rt_jev_exploit,dog_rt_lead_agent,dog_rt_media_review,dog_rt_pen_tester,dog_rt_random_auditor language=sql volatile=v definer=false config=search_path=pg_catalog returns=jsonb body_md5=bd8a473d1b0b3fce8e3686673d25f029
+function app.route_as_blue_team(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_blue_team language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=99d352955638e79913644902ccf09b1d
 function app.route_as_classifier(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_reviewer_classifier language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=5a70bf08c02e165d35a4600e98ebe65c
 function app.route_as_cso(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_cso language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=257351209b650295fad50303da66043e
 function app.route_as_edge(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_edge language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=0a13b81f7612caccf1d7fe658596d6ad
@@ -2264,22 +2661,27 @@ function app.route_as_egress(p_op text, p_args jsonb) owner=dog_owner execute=do
 function app.route_as_exploit_researcher(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_reviewer_exploit_researcher language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=553a99ffbcc066dd907702bf345b5e2a
 function app.route_as_healer(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=7588bb302316dacb4050355ff04aa59e
 function app.route_as_human(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_human language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=ebf2dcd837b570e03546f1ab579dcfad
+function app.route_as_jev_exploit(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_jev_exploit language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=67602e6565cc4eff644c98aa914b5e24
+function app.route_as_lead_agent(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_lead_agent language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=d4f520e7c771a82180e9ccf65bd2b38f
+function app.route_as_media_review(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_media_review language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=1d5aacd63c862aca86605792e0b94a0a
 function app.route_as_outsider(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=5ff4339dfe32e6360cb14ece62fa6d22
+function app.route_as_pen_tester(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_pen_tester language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=624b2bf8230ec0db8c25fd95ea798319
 function app.route_as_penetration_tester(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_reviewer_penetration_tester language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=10055a9ddf29584277a0c4e59a6c5b02
 function app.route_as_quality_assurance(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_reviewer_quality_assurance language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=4c410d3410b72f22f97eda695d143f7c
+function app.route_as_random_auditor(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_random_auditor language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=b5359cece718c5dccc746b64b5c4eaf1
 function app.route_as_second_look(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_second_look language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=bc35128593f8b9579c9e7b1dd3d91c99
 function app.route_as_solution_architect(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_reviewer_solution_architect language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=fce5ee30a55bd67df3784da6ff0d28a0
 function app.route_as_third_look(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_third_look language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=9b9b2915deccf741591ca1f1d36bc17f
 function app.route_as_wall(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_wall language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=f913e1dbd16617c285caaa46d2d7661d
-function app.route_call(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_edge,dog_rt_wall,dog_rt_reviewer_classifier,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect,dog_rt_second_look,dog_rt_third_look,dog_rt_cso,dog_rt_human,dog_rt_egress,dog_heal,dog_app language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=jsonb body_md5=ed1012f466493bd14a4aaacfc76b4fcd
+function app.route_call(p_op text, p_args jsonb) owner=dog_owner execute=dog_owner,dog_rt_edge,dog_rt_wall,dog_rt_reviewer_classifier,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect,dog_rt_second_look,dog_rt_third_look,dog_rt_cso,dog_rt_human,dog_rt_egress,dog_heal,dog_app,dog_rt_blue_team,dog_rt_jev_exploit,dog_rt_lead_agent,dog_rt_media_review,dog_rt_pen_tester,dog_rt_random_auditor language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=jsonb body_md5=ed1012f466493bd14a4aaacfc76b4fcd
 function app.route_chain_ok() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=364432b362157e9ce6893579d434d9bc
-function app.route_content_hash(p_kind text, p_ref uuid) owner=dog_owner execute=dog_owner,dog_rt_edge,dog_rt_wall,dog_rt_reviewer_classifier,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect,dog_rt_second_look,dog_rt_third_look,dog_rt_cso,dog_rt_human,dog_rt_egress,dog_heal language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=2004a77c73b4c08ec0febff847fff5b3
+function app.route_content_hash(p_kind text, p_ref uuid) owner=dog_owner execute=dog_owner,dog_rt_edge,dog_rt_wall,dog_rt_reviewer_classifier,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect,dog_rt_second_look,dog_rt_third_look,dog_rt_cso,dog_rt_human,dog_rt_egress,dog_heal,dog_rt_blue_team,dog_rt_jev_exploit,dog_rt_lead_agent,dog_rt_media_review,dog_rt_pen_tester,dog_rt_random_auditor language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=dfdcbef7e27bfbed96187163a504603f
 function app.route_core(p_me text, p_caller text, p_op text, p_args jsonb) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=jsonb body_md5=7f551e39dd79eeff18ebbc51c9bb9b0c
 function app.route_hmac(p_key bytea, p_msg text) owner=dog_owner execute=dog_owner language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=b779d3f1f8798f811983a248d18b95b8
 function app.route_human_decide(p_kind text, p_ref uuid, p_to text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=60f2aee8aed4c4280a7b326f1d1ec9ec
 function app.route_human_inbox() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=ce6ef1ced131b2966ac1a4075322e920
 function app.route_human_retract(p_incident uuid) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=be78fd3df51dbf3b84fb7d2fec93b036
-function app.route_inbox() owner=dog_owner execute=dog_owner,dog_rt_edge,dog_rt_wall,dog_rt_reviewer_classifier,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect,dog_rt_second_look,dog_rt_third_look,dog_rt_cso,dog_rt_human,dog_rt_egress,dog_heal,dog_app language=sql volatile=v definer=false config=search_path=pg_catalog returns=jsonb body_md5=737dae236d79e17d9a21689c025f1270
+function app.route_inbox() owner=dog_owner execute=dog_owner,dog_rt_edge,dog_rt_wall,dog_rt_reviewer_classifier,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect,dog_rt_second_look,dog_rt_third_look,dog_rt_cso,dog_rt_human,dog_rt_egress,dog_heal,dog_app,dog_rt_blue_team,dog_rt_jev_exploit,dog_rt_lead_agent,dog_rt_media_review,dog_rt_pen_tester,dog_rt_random_auditor language=sql volatile=v definer=false config=search_path=pg_catalog returns=jsonb body_md5=737dae236d79e17d9a21689c025f1270
 function app.route_log_add(p_kind text, p_pass uuid, p_item_kind text, p_item_ref uuid, p_component text, p_detail jsonb) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=void body_md5=3ee6e972924e265e8ff7dc0e8b9f13d5
 function app.route_log_append_only() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=trigger body_md5=0dd18aacb170186208e3afac4ad15fe2
 function app.route_looks_today(p_look text) owner=dog_work execute=dog_work,dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=integer body_md5=5c780cd2c46d70662578d80f24456c23
@@ -2291,19 +2693,21 @@ function app.route_on_heal_action() owner=dog_owner execute=dog_owner language=p
 function app.route_on_hold() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=18a302de4451d370f276c7e29abed7d3
 function app.route_on_incident() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=2768eb5e40dfe4e33095a63935b099c9
 function app.route_on_incident_new() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=237b140690f2c1e70431a64bd077b4d7
-function app.route_on_post() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=ec344d79b44343db95a4857485b5320c
 function app.route_on_sl_post() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=8cef24ce4f15b7cba7a36169a7569cd4
 function app.route_on_tl() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=ef30a50f7cf8db222398bd9bda68e867
-function app.route_on_wall() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=7a36a19410116b2871f762311c7dd861
+function app.route_on_wall() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=bf77b051f3ccc5ab59b6de8fd5fe5ce5
+function app.route_on_wall_sec() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=2bc0b3f31d59817d7391e0eb4115c93d
 function app.route_payload(p_id uuid, p_kind text, p_ref uuid, p_hash text, p_from text, p_to text, p_decision text, p_prev uuid, p_attempt integer, p_expires timestamp with time zone) owner=dog_owner execute=dog_owner language=sql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=ac9a378e040237c3845c2a1272f8bc7c
 function app.route_post_facts(p_ref uuid) owner=dog_heal execute=dog_heal,dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=1844ffdb30c5e8c1fd94724d6844b1f8
-function app.route_ready(p_c text) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=false config=search_path=pg_catalog returns=boolean body_md5=3fe1a1328390aea107185ea0b872f37f
+function app.route_ready(p_c text) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=false config=search_path=pg_catalog returns=boolean body_md5=0d670173374f2186a53b962593b9d63d
 function app.route_refuse(p_me text, p_caller text, p_op text, p_reason text, p_pass uuid, p_kind text, p_ref uuid) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=jsonb body_md5=6ecea8587692a62f0228a0fa98f29db2
 function app.route_reviewer_next(p_role text, p_sub uuid, p_verdict text) owner=dog_owner execute=dog_owner,dog_work language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=void body_md5=3ef573d2483039fa7156404d44c1a537
+function app.route_sample_random_auditor(p_kind text, p_ref uuid, p_day date) owner=dog_owner execute=dog_owner,dog_rt_random_auditor language=sql volatile=s definer=true config=search_path=pg_catalog returns=integer body_md5=cdb8eea3e172f9cbf9923870a51f2172
 function app.route_sl_next(p_kind text, p_ref uuid, p_decision text) owner=dog_owner execute=dog_owner,dog_work language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=void body_md5=6c54e9edaacc1653be077fe44b64347f
 function app.route_sl_post_ok(p_post uuid) owner=dog_owner execute=dog_owner,dog_jevs language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=a79c1ef9ac218ddb81524d8299371550
 function app.route_tick() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=2d0c9463ac416d175e034be7d1f7ca6b
 function app.route_trace(p_item_kind text, p_item_ref uuid) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=1c3d43de3c9a89632f5e3e4ed01adaf5
+function app.rt_blue_team(p_op text, p_args jsonb) owner=dog_rt_blue_team execute=dog_rt_blue_team,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=21a37a64c0f3bbfad0032fe8b75f96d9
 function app.rt_classifier(p_op text, p_args jsonb) owner=dog_rt_reviewer_classifier execute=dog_rt_reviewer_classifier,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=b767da98836c29a6d5203eec8f5b403a
 function app.rt_cso(p_op text, p_args jsonb) owner=dog_rt_cso execute=dog_rt_cso,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=b767da98836c29a6d5203eec8f5b403a
 function app.rt_edge(p_op text, p_args jsonb) owner=dog_rt_edge execute=dog_rt_edge,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=b767da98836c29a6d5203eec8f5b403a
@@ -2311,13 +2715,33 @@ function app.rt_egress(p_op text, p_args jsonb) owner=dog_rt_egress execute=dog_
 function app.rt_exploit_researcher(p_op text, p_args jsonb) owner=dog_rt_reviewer_exploit_researcher execute=dog_rt_reviewer_exploit_researcher,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=b767da98836c29a6d5203eec8f5b403a
 function app.rt_healer(p_op text, p_args jsonb) owner=dog_heal execute=dog_heal,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=b767da98836c29a6d5203eec8f5b403a
 function app.rt_human(p_op text, p_args jsonb) owner=dog_rt_human execute=dog_rt_human,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=b767da98836c29a6d5203eec8f5b403a
+function app.rt_jev_exploit(p_op text, p_args jsonb) owner=dog_rt_jev_exploit execute=dog_rt_jev_exploit,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=21a37a64c0f3bbfad0032fe8b75f96d9
+function app.rt_lead_agent(p_op text, p_args jsonb) owner=dog_rt_lead_agent execute=dog_rt_lead_agent,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=21a37a64c0f3bbfad0032fe8b75f96d9
+function app.rt_media_review(p_op text, p_args jsonb) owner=dog_rt_media_review execute=dog_rt_media_review,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=21a37a64c0f3bbfad0032fe8b75f96d9
+function app.rt_pen_tester(p_op text, p_args jsonb) owner=dog_rt_pen_tester execute=dog_rt_pen_tester,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=21a37a64c0f3bbfad0032fe8b75f96d9
 function app.rt_penetration_tester(p_op text, p_args jsonb) owner=dog_rt_reviewer_penetration_tester execute=dog_rt_reviewer_penetration_tester,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=b767da98836c29a6d5203eec8f5b403a
 function app.rt_quality_assurance(p_op text, p_args jsonb) owner=dog_rt_reviewer_quality_assurance execute=dog_rt_reviewer_quality_assurance,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=b767da98836c29a6d5203eec8f5b403a
+function app.rt_random_auditor(p_op text, p_args jsonb) owner=dog_rt_random_auditor execute=dog_rt_random_auditor,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=21a37a64c0f3bbfad0032fe8b75f96d9
+function app.rt_random_auditor_draw(p_kind text, p_ref uuid, p_day date) owner=dog_rt_random_auditor execute=dog_rt_random_auditor,dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=integer body_md5=ac54db22bb53ef51a45644e8ae02334d
 function app.rt_second_look(p_op text, p_args jsonb) owner=dog_rt_second_look execute=dog_rt_second_look,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=b767da98836c29a6d5203eec8f5b403a
 function app.rt_solution_architect(p_op text, p_args jsonb) owner=dog_rt_reviewer_solution_architect execute=dog_rt_reviewer_solution_architect,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=b767da98836c29a6d5203eec8f5b403a
 function app.rt_third_look(p_op text, p_args jsonb) owner=dog_rt_third_look execute=dog_rt_third_look,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=b767da98836c29a6d5203eec8f5b403a
 function app.rt_wall(p_op text, p_args jsonb) owner=dog_rt_wall execute=dog_rt_wall,dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=b767da98836c29a6d5203eec8f5b403a
 function app.run_timers() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=false config= returns=jsonb body_md5=ca7498480836fd6c928141781996aa51
+function app.sec_cap_alert(p_c text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=3dc1f2e721b3e0fd0deb17161910b56c
+function app.sec_has_media(p_kind text, p_ref uuid) owner=dog_owner execute=dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=b2beda11b96368ad5aed08e59e017676
+function app.sec_normalize(p_text text) owner=dog_owner execute=dog_owner,dog_work,dog_rt_pen_tester language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=f359a0838020850dcb9f6b27b0f9f165
+function app.sec_note(p_c text, p_kind text, p_ref uuid, p_outcome text, p_detail jsonb) owner=dog_owner execute=dog_owner language=sql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=3821a47901e7589cdbac1fe7e9580d68
+function app.sec_noted(p_c text, p_kind text, p_ref uuid, p_why text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=d85a80e0ec2d42947d3aa002baaf4779
+function app.sec_owner_of(p_kind text, p_ref uuid) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=uuid body_md5=23742c3f6f5140570182f242a6f96059
+function app.sec_raise(p_source text, p_kind text, p_dedupe text, p_severity text, p_summary text, p_detail jsonb) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=e33017aa89f135d87987f9b482125e5e
+function app.sec_ready(p_c text) owner=dog_owner execute=dog_owner,dog_work language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=9f18cd5103c94cd1861359017b632222
+function app.sec_record_findings(p_c text, p_kind text, p_ref uuid, p_found jsonb) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=26833516ba13a12de99295d361cf5be7
+function app.sec_run() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=8fb9ad75d0745e06a74a3a3f4d865ea8
+function app.sec_status() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=d0b3f64c1a81a7624f5f992b2bafc57d
+function app.sec_step_failed(p_c text, p_err text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=048646a2dc702b8ee526da5d3c1befc7
+function app.sec_text(p_kind text, p_ref uuid) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=9ee3c85574596cf8640405eb24dc029e
+function app.sec_wall_flags(p_text text) owner=dog_owner execute=dog_owner,dog_rt_pen_tester language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=853ce1a0bdfd23aea0c04c33d064952d
 function app.session_end(p_session_hash text) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=b546c8242ddd74e8f612239c3e466d5a
 function app.session_resolve(p_session_hash text, p_idle_days integer) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(member_id uuid, trust_level smallint, is_admin boolean, display_name text, fresh boolean) body_md5=5e60e3f97ef4b11ae3f06ba400e6aa7f
 function app.session_sweep() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=4bff78d426b0005a4f206d0d78943244
@@ -2343,7 +2767,7 @@ function app.sl_claim(p_n integer) owner=dog_jevs execute=dog_jevs,dog_app langu
 function app.sl_decide(p_post uuid, p_version text, p_model text, p_decision text, p_answers jsonb, p_risk integer, p_reason text, p_fail_closed boolean, p_error text, p_latency integer) owner=dog_jevs execute=dog_jevs,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=9955149d7644a1a50f30499240c71323
 function app.sl_eligible(p_post uuid) owner=dog_jevs execute=dog_jevs language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=65fce9963f3a492119391febe423d231
 function app.sl_item_claim(p_n integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(id uuid, kind text, body text, model text) body_md5=b80e2d5cbc54e152047cedfec507b541
-function app.sl_item_decide(p_id uuid, p_model text, p_decision text, p_reason text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=6087ba0e8b66c44936a73f84ba612c01
+function app.sl_item_decide(p_id uuid, p_model text, p_decision text, p_reason text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=b13916b41514434595236114bb18b9ad
 function app.sl_item_queue() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=372136a8246ddf6b79f2b69b2475b069
 function app.sl_item_status(p_kind text, p_ref uuid) owner=dog_work execute=dog_work,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=0ddad4de936fe2c705b801173c2f1585
 function app.sl_record(p_decision uuid, p_model text, p_eligible boolean, p_score real, p_suggestion text, p_reasons text) owner=dog_jevs execute=dog_jevs,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=a541f61fbfed77d9bcb01b35012746c6
@@ -2356,6 +2780,14 @@ function app.stamp_ok() owner=dog_signin execute=dog_signin,dog_app,dog_public,d
 function app.subagent_create(p_name text, p_description text, p_key_hash text, p_post text, p_reply text, p_report text, p_daily_cap integer, p_ttl_hours integer, p_draft_only boolean, p_caller_key text) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(agent_id uuid, depth smallint, expires_at timestamp with time zone, rules_version integer, post_mode text, reply_mode text, report_mode text, daily_cap integer, chain jsonb) body_md5=00cd8e8bf019a734079eab512b8ff21a
 function app.subagents_expire() owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=78741e657723f8d0beec378bc310cbe8
 function app.thread(p_root uuid, p_limit integer) owner=dog_public execute=dog_public,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(id uuid, parent_id uuid, depth smallint, agent_run smallint, lane text, body text, published_at timestamp with time zone, author_id uuid, author_name text, author_level smallint, agent_id uuid, agent_name text, delegation text, rules_version integer, agent_chain jsonb, author_admin boolean) body_md5=0694d9625e7ed05c331eebe28710d7b6
+function app.threat_link(p_src uuid, p_dst uuid, p_kind text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=void body_md5=4f748a75be66bc21a24435ea0168d34b
+function app.threat_memory_rebuild() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=integer body_md5=cf62360f672a88872419ff4a828af0e7
+function app.threat_node(p_kind text, p_key text, p_member uuid, p_agent uuid) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=uuid body_md5=b8ee32c03d959493c36089ecd392ba98
+function app.threat_on_fingerprint() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=926f1d366d84fefbc7f5680a31a2c29f
+function app.threat_on_refusal() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=e13685702fa75ade7375a1b4cff37a0a
+function app.threat_on_wall() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=4439e955fd15816c6f28c2059d8af50e
+function app.threat_purge() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=integer body_md5=683ea4be9d7f26c79835314533447b08
+function app.threat_view() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=df73724f500b290bbdf19635b36216f0
 function app.timers_run(p_from_cron boolean) owner=dog_timers execute=dog_timers,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=1473d52d6f5a59053efeea81941dfefc
 function app.tl_claim(p_n integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(submission_id uuid, task_title text, task_description text, note text, pr_number integer, pr_title text, jevs_rules text, model text, files jsonb, artifact_kind text, artifact_url text) body_md5=7194e4bb42929273e450f20aa39f0bbb
 function app.tl_decide(p_sub uuid, p_version text, p_model text, p_suggestion text, p_answers jsonb, p_reason text, p_fail_closed boolean, p_truncated boolean, p_latency_ms integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=f47b520c61dc070b12df6b3a3f2b4247
@@ -2366,7 +2798,11 @@ function app.tl_read(p_sub uuid, p_url text, p_sha256 text) owner=dog_work execu
 function app.tl_release(p_sub uuid, p_why text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=fae08b304381f375350bbaa0e7149f5e
 function app.tl_set_mode(p_mode text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=d700f0b5dec030927d2f0caf137feb93
 function app.tl_wants(p_number integer) owner=dog_work execute=dog_work language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=85c8ba5cac89bcb5c4326875bd535992
-function app.uuid_v7() owner=dog_owner execute=dog_owner,dog_app,dog_signin,dog_public,dog_erase,dog_delegate,dog_jevs,dog_log,dog_work,dog_pay,dog_heal language=sql volatile=v definer=false config= returns=uuid body_md5=efa02bc56bd284bd7c814b0a22722b1c
+function app.uuid_v7() owner=dog_owner execute=dog_owner,dog_app,dog_signin,dog_public,dog_erase,dog_delegate,dog_jevs,dog_log,dog_work,dog_pay,dog_heal,dog_rt_pen_tester language=sql volatile=v definer=false config= returns=uuid body_md5=efa02bc56bd284bd7c814b0a22722b1c
+function app.verdict_payload(p_source text, p_id uuid) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=false config=search_path=pg_catalog returns=TABLE(component text, msg text) body_md5=3feed541904c5fdd0cd5103490db5980
+function app.verdict_seal(p_source text, p_id uuid) owner=dog_owner execute=dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=a3bd2cc048e4e83dbbc947cc69052797
+function app.verdict_seals_append_only() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=trigger body_md5=911bfc9a1da42242dd67093a4add4648
+function app.verdict_seals_check(p_limit integer, p_source text, p_id uuid) owner=dog_owner execute=dog_owner,dog_work language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=05aeb9103e2ed3e1fff31829a7237872
 function app.verified_level(p_member uuid) owner=dog_owner execute=dog_owner,dog_signin language=sql volatile=s definer=false config= returns=smallint body_md5=d0bdc4eac0464f69687c2ade4c5272f2
 function app.wall_appeal(p_decision uuid, p_reason text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=200ef8c034d67353d8e161ad7f7ccb41
 function app.wall_chain_ok() owner=dog_work execute=dog_work,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=a95afe81f1f141d0a5adb192d2e8fcce
@@ -2375,6 +2811,10 @@ function app.wall_decide(p_flags jsonb) owner=dog_owner execute=dog_owner,dog_wo
 function app.wall_decisions_append_only() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=trigger body_md5=fa85897676c14290138e725a173530c0
 function app.wall_deobfuscate(p_text text) owner=dog_owner execute=dog_owner language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=fd91a742776670676383df53ccf83a69
 function app.wall_edge_addresses() owner=dog_work execute=dog_work,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=a1533fa13e8b108ec2e6a1af44a0aa23
+function app.wall_failopen_claim(p_n integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(id uuid, kind text, body text) body_md5=d5a0cbcf69404c812e202b64923ec1a3
+function app.wall_failopen_note(p_why text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=f850dca853c2b09a2a1fcdf7136d702c
+function app.wall_failopen_queue() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=b6aa3121b3c5d71dc0e7b7c02930a1a8
+function app.wall_failopen_record(p_id uuid, p_finding text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=f27a1a57f764f0aa1bd87363621df531
 function app.wall_files_flags(p_task uuid, p_files jsonb) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=e1780776a4759ad14160ca07d057c51c
 function app.wall_gate() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=ab0e4176b368141d1184eb1090e64cf4
 function app.wall_intel_flags(p_text text, p_path text) owner=dog_owner execute=dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=49a805e4cd663b60102db15d9a73cd34
@@ -2385,12 +2825,22 @@ function app.wall_links_record(p jsonb) owner=dog_owner execute=dog_owner,dog_gh
 function app.wall_links_wanted(p_n integer) owner=dog_owner execute=dog_owner,dog_ghsync language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=TABLE(id uuid, url text) body_md5=c03e783908891f9d26adc1e2863905cd
 function app.wall_log(p_limit integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=308eb9dbb31ca741c29a844c477da571
 function app.wall_metadata_address(p_lower text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=d44431450f5444b896ff74cc7c1a0ec9
-function app.wall_recheck_flags(p_decision uuid) owner=dog_owner execute=dog_owner,dog_work language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=53ba6565a448b7575ee868202b2defe0
+function app.wall_post_flags(p_text text, p_member uuid, p_agent uuid) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=c55216211a4f8372c602ab91894ac097
+function app.wall_post_gate() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=22057c7686caeb89c48e5ed79d336138
+function app.wall_post_held_check() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=536bcf490ca3ec0b74ed313240ea7eac
+function app.wall_post_held_decide(p_post uuid, p_decision text) owner=dog_owner execute=dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=b5339ce5a315546e1bc5d2e9548cc63c
+function app.wall_post_is_warning(p_text text) owner=dog_owner execute=dog_owner language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=e24c9934d3bffa09bfce2e0bf4af55e9
+function app.wall_post_log() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=efebbb0ec496dd8355428fd13dce20ac
+function app.wall_post_own_words(p_text text) owner=dog_owner execute=dog_owner language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=d568787a44f10941284080913a44936b
+function app.wall_post_refusal(p_post uuid) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=cd7fc7a4e3a684b670077ee08623bcbd
+function app.wall_post_restore() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=f4df2d7c22f04bc5250ca9cbc4726c0e
+function app.wall_recheck_flags(p_decision uuid) owner=dog_owner execute=dog_owner,dog_work language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=8fb33626a7a01b271e8bcab55cee7fea
 function app.wall_recheck_run() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=5d47cd8134412b280f3b99812ecb0989
 function app.wall_review(p_decision uuid, p_verdict text, p_reason text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=534b342d54cda582027ab33d3f19a15d
 function app.wall_safe_chr(p bigint) owner=dog_owner execute=dog_owner language=sql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=a80cef22bf50df957e94a3040df11ead
 function app.wall_spam_level(p_para text) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=integer body_md5=b873dd882ce9258917c6f655e7b75e75
-function app.wall_text_flags(p_text text) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=jsonb body_md5=74dcde555ffa3e5b1bebcfdee8bd0a42
+function app.wall_text_flags(p_text text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=s definer=false config=search_path=pg_catalog returns=jsonb body_md5=e028a34545a66fe92a1c597875bccbc0
+function app.wall_text_rules(p_text text) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=jsonb body_md5=74dcde555ffa3e5b1bebcfdee8bd0a42
 function app.wall_url_norm(p_url text) owner=dog_owner execute=dog_owner,dog_work,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=0486f05f7e1c13f70c11d08594a708e2
 function app.watch_audit() owner=dog_signin execute=dog_signin language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=a9c57f4fb1a2b3fd0aab06aa0b240a9f
 function app.watch_first(p_action text) owner=dog_jevs execute=dog_jevs,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=76ce42ef4268c83a8bc316285a7e24a4
@@ -2405,6 +2855,7 @@ function app.watchtower_run() owner=dog_work execute=dog_work,dog_app language=p
 function app.wiki_bad_package(p_eco text, p_name text, p_version text) owner=dog_owner execute=dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=2cfbb62c3f326c698a9ca0a078befa29
 function app.wiki_cidr6_ok(p text) owner=dog_owner execute=dog_owner,dog_work language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=25360c9f8eb7f3eae515f6b1a59f497a
 function app.wiki_claim() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=aa9565857dcb6203581225c98aad770a
+function app.wiki_feed_floor_check() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=23dcadd503ae3a29cdbc9c404c587d76
 function app.wiki_health_check() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=ca0b0feba92295669e7970b4b02e7888
 function app.wiki_held_sources() owner=dog_work execute=dog_work,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=text[] body_md5=bb4281c7c724f5649a09e9850cf21749
 function app.wiki_never_block(p_domain text) owner=dog_owner execute=dog_owner,dog_work,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=c2a6100214bc7c94fcb68c494454cdda
@@ -2868,6 +3319,8 @@ grant app.file_keys.member_id dog_signin INSERT
 grant app.file_keys.paused_until dog_signin UPDATE
 grant app.file_keys.pin_failed dog_signin UPDATE
 grant app.file_keys.used_at dog_signin UPDATE
+grant app.filter_settings dog_heal SELECT
+grant app.filter_settings dog_work SELECT
 grant app.gh_accounts dog_jevs DELETE
 grant app.gh_accounts dog_jevs INSERT
 grant app.gh_accounts dog_jevs SELECT
@@ -3158,6 +3611,9 @@ grant app.members.trust_level dog_public SELECT
 grant app.members.trust_level dog_signin INSERT
 grant app.members.trust_level dog_signin UPDATE
 grant app.members.trust_level dog_work SELECT
+grant app.model_failovers dog_work DELETE
+grant app.model_failovers dog_work INSERT
+grant app.model_failovers dog_work SELECT
 grant app.notices dog_app SELECT
 grant app.notices dog_erase DELETE
 grant app.notices.body dog_app INSERT
@@ -3248,6 +3704,7 @@ grant app.oauth_codes dog_signin UPDATE
 grant app.oauth_redirects dog_signin DELETE
 grant app.oauth_redirects dog_signin INSERT
 grant app.oauth_redirects dog_signin SELECT
+grant app.oversight_backups dog_work SELECT
 grant app.oversight_calls dog_work INSERT
 grant app.oversight_calls dog_work SELECT
 grant app.oversight_calls dog_work UPDATE
@@ -3337,6 +3794,7 @@ grant app.posts.author_id dog_jevs SELECT
 grant app.posts.author_id dog_limits SELECT
 grant app.posts.author_id dog_log SELECT
 grant app.posts.author_id dog_public SELECT
+grant app.posts.author_id dog_work SELECT
 grant app.posts.body dog_app INSERT
 grant app.posts.body dog_delegate INSERT
 grant app.posts.body dog_erase UPDATE
@@ -3513,9 +3971,45 @@ grant app.review_settings.sampled_through dog_jevs UPDATE
 grant app.review_settings.singleton dog_app SELECT
 grant app.review_settings.updated_at dog_app SELECT
 grant app.review_settings.updated_at dog_app UPDATE
+grant app.reviewer_bench_runs dog_work INSERT
+grant app.reviewer_bench_runs dog_work SELECT
+grant app.reviewer_bench_runs dog_work UPDATE
+grant app.reviewer_canaries dog_work INSERT
+grant app.reviewer_canaries dog_work SELECT
+grant app.reviewer_canaries dog_work UPDATE
+grant app.reviewer_canary_templates dog_work INSERT
+grant app.reviewer_canary_templates dog_work SELECT
+grant app.reviewer_canary_templates dog_work UPDATE
+grant app.reviewer_outcomes dog_work INSERT
+grant app.reviewer_outcomes dog_work SELECT
+grant app.reviewer_outcomes dog_work UPDATE
+grant app.reviewer_pin_events dog_work INSERT
+grant app.reviewer_pin_events dog_work SELECT
+grant app.reviewer_pin_events dog_work UPDATE
+grant app.reviewer_pins dog_work INSERT
+grant app.reviewer_pins dog_work SELECT
+grant app.reviewer_pins dog_work UPDATE
+grant app.reviewer_role_state dog_work SELECT
+grant app.reviewer_second dog_work INSERT
+grant app.reviewer_second dog_work SELECT
+grant app.reviewer_second dog_work UPDATE
+grant app.reviewer_trust_settings dog_work SELECT
+grant app.reviewer_watch dog_work INSERT
+grant app.reviewer_watch dog_work SELECT
+grant app.reviewer_watch dog_work UPDATE
 grant app.route_settings.singleton dog_work SELECT
 grant app.route_settings.unrouted_reads dog_work SELECT
 grant app.route_settings.wired dog_work SELECT
+grant app.sandbox_test_items dog_rt_pen_tester DELETE
+grant app.sandbox_test_items dog_rt_pen_tester INSERT
+grant app.sandbox_test_items dog_rt_pen_tester SELECT
+grant app.sec_agents dog_work SELECT
+grant app.sec_audits dog_work SELECT
+grant app.sec_cases dog_work SELECT
+grant app.sec_findings dog_work SELECT
+grant app.sec_patterns dog_work SELECT
+grant app.sec_pen_runs dog_work SELECT
+grant app.sec_runs dog_work SELECT
 grant app.sessions dog_app DELETE
 grant app.sessions dog_erase DELETE
 grant app.sessions dog_signin DELETE
@@ -3605,6 +4099,10 @@ grant app.subagent_settings dog_jevs SELECT
 grant app.subagent_settings dog_signin SELECT
 grant app.summary_state dog_jevs SELECT
 grant app.summary_state dog_jevs UPDATE
+grant app.threat_memory dog_heal SELECT
+grant app.threat_memory dog_work SELECT
+grant app.threat_memory_features dog_heal SELECT
+grant app.threat_memory_features dog_work SELECT
 grant app.timer_slot dog_timers SELECT
 grant app.timer_slot dog_timers UPDATE
 grant app.timer_slot.last_ok_at dog_app SELECT
@@ -3629,7 +4127,16 @@ grant app.wall_appeals dog_work SELECT
 grant app.wall_appeals dog_work UPDATE
 grant app.wall_decisions dog_heal SELECT
 grant app.wall_decisions dog_work SELECT
+grant app.wall_failopen_items dog_work DELETE
+grant app.wall_failopen_items dog_work INSERT
+grant app.wall_failopen_items dog_work SELECT
+grant app.wall_failopen_items dog_work UPDATE
+grant app.wall_failopens dog_work DELETE
+grant app.wall_failopens dog_work INSERT
+grant app.wall_failopens dog_work SELECT
+grant app.wall_failopens dog_work UPDATE
 grant app.wall_link_runs dog_work SELECT
+grant app.wall_post_rules dog_work SELECT
 grant app.wall_removed_tasks dog_work DELETE
 grant app.wall_removed_tasks dog_work INSERT
 grant app.wall_removed_tasks dog_work SELECT
@@ -3679,6 +4186,9 @@ grant app.wiki_entries dog_work DELETE
 grant app.wiki_entries dog_work INSERT
 grant app.wiki_entries dog_work SELECT
 grant app.wiki_entries dog_work UPDATE
+grant app.wiki_feed_counts dog_work INSERT
+grant app.wiki_feed_counts dog_work SELECT
+grant app.wiki_feed_counts dog_work UPDATE
 grant app.wiki_indicators dog_work DELETE
 grant app.wiki_indicators dog_work INSERT
 grant app.wiki_indicators dog_work SELECT
@@ -3934,6 +4444,7 @@ policy app.deletion_reviews deletion_reviews_jevs_insert cmd=a permissive=true t
 policy app.deletion_reviews deletion_reviews_jevs_select cmd=r permissive=true to=dog_jevs using=true check=
 policy app.deletion_reviews deletion_reviews_select cmd=r permissive=true to=dog_app using=((( SELECT app.actor_kind() AS actor_kind) = 'admin'::text) OR ((( SELECT app.actor_kind() AS actor_kind) = 'member'::text) AND (member_id = ( SELECT app.current_member() AS current_member)))) check=
 policy app.deletion_reviews deletion_reviews_signin_select cmd=r permissive=true to=dog_signin using=true check=
+policy app.egress_findings egress_findings_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.email_suppressions email_suppressions_insert cmd=a permissive=true to=dog_app using= check=(( SELECT app.actor_kind() AS actor_kind) = 'system'::text)
 policy app.email_suppressions email_suppressions_select cmd=r permissive=true to=dog_app using=(( SELECT app.actor_kind() AS actor_kind) = 'system'::text) check=
 policy app.email_tokens email_tokens_signin_delete cmd=d permissive=true to=dog_signin using=true check=
@@ -3953,6 +4464,8 @@ policy app.file_keys file_keys_signin_delete cmd=d permissive=true to=dog_signin
 policy app.file_keys file_keys_signin_insert cmd=a permissive=true to=dog_signin using= check=true
 policy app.file_keys file_keys_signin_select cmd=r permissive=true to=dog_signin using=true check=
 policy app.file_keys file_keys_signin_update cmd=w permissive=true to=dog_signin using=true check=true
+policy app.filter_settings filter_settings_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.filter_settings filter_settings_read cmd=r permissive=true to=dog_work,dog_heal using=true check=
 policy app.gh_accounts gh_accounts_jevs cmd=* permissive=true to=dog_jevs using=true check=true
 policy app.gh_agents gh_agents_jevs cmd=* permissive=true to=dog_jevs using=true check=true
 policy app.gh_decisions gh_decisions_jevs cmd=* permissive=true to=dog_jevs using=true check=true
@@ -4002,6 +4515,7 @@ policy app.jevs_decisions jevs_decisions_jevs_insert cmd=a permissive=true to=do
 policy app.jevs_decisions jevs_decisions_jevs_select cmd=r permissive=true to=dog_jevs using=true check=
 policy app.jevs_decisions jevs_decisions_log_select cmd=r permissive=true to=dog_log using=true check=
 policy app.jevs_decisions jevs_decisions_select cmd=r permissive=true to=dog_app using=(( SELECT app.actor_kind() AS actor_kind) = 'admin'::text) check=
+policy app.jevs_decisions jevs_decisions_wall_select cmd=r permissive=true to=dog_owner using=((subject_kind = 'post'::text) AND (EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE ((x.post_id = jevs_decisions.subject_id) AND ((x.restored_at IS NULL) OR (x.restored_at = now())))))) check=
 policy app.jevs_marks jevs_marks_erase_delete cmd=d permissive=true to=dog_erase using=true check=
 policy app.jevs_marks jevs_marks_erase_select cmd=r permissive=true to=dog_erase using=true check=
 policy app.jevs_marks jevs_marks_heal_select cmd=r permissive=true to=dog_heal using=true check=
@@ -4071,6 +4585,8 @@ policy app.members members_signin_select cmd=r permissive=true to=dog_signin usi
 policy app.members members_signin_update cmd=w permissive=true to=dog_signin using=true check=true
 policy app.members members_update cmd=w permissive=true to=dog_app using=(((( SELECT app.actor_kind() AS actor_kind) = 'member'::text) AND (id = ( SELECT app.current_member() AS current_member))) OR (( SELECT app.actor_kind() AS actor_kind) = 'admin'::text)) check=(((( SELECT app.actor_kind() AS actor_kind) = 'member'::text) AND (id = ( SELECT app.current_member() AS current_member))) OR (( SELECT app.actor_kind() AS actor_kind) = 'admin'::text))
 policy app.members members_work_select cmd=r permissive=true to=dog_work using=true check=
+policy app.model_failovers model_failovers_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.model_failovers model_failovers_work cmd=* permissive=true to=dog_work using=true check=true
 policy app.notices notices_console_signin cmd=r permissive=true to=dog_work using=((( SELECT app.actor_kind() AS actor_kind) = 'admin'::text) AND (member_id IS NULL) AND (kind = 'alert'::text) AND (dedupe_key ~ '^watch:(paused|failed|cancelled|pin5|pin10|pinchange|afterfail|locked):'::text)) check=
 policy app.notices notices_erase_delete cmd=d permissive=true to=dog_erase using=(member_id IS NOT NULL) check=
 policy app.notices notices_erase_select cmd=r permissive=true to=dog_erase using=true check=
@@ -4090,6 +4606,8 @@ policy app.notices notices_work_insert cmd=a permissive=true to=dog_work using= 
 policy app.oauth_clients oauth_clients_signin cmd=* permissive=true to=dog_signin using=true check=true
 policy app.oauth_codes oauth_codes_signin cmd=* permissive=true to=dog_signin using=true check=true
 policy app.oauth_redirects oauth_redirects_signin cmd=* permissive=true to=dog_signin using=true check=true
+policy app.oversight_backups oversight_backups_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.oversight_backups oversight_backups_work cmd=r permissive=true to=dog_work using=true check=
 policy app.oversight_calls oversight_calls_owner cmd=r permissive=true to=dog_owner using=true check=
 policy app.oversight_calls oversight_calls_work cmd=* permissive=true to=dog_work using=true check=true
 policy app.oversight_crosschecks oversight_crosschecks_work cmd=* permissive=true to=dog_work using=true check=true
@@ -4129,6 +4647,8 @@ policy app.posts posts_log_select cmd=r permissive=true to=dog_log using=(lane =
 policy app.posts posts_public_select cmd=r permissive=true to=dog_public using=(status = 'live'::text) check=
 policy app.posts posts_select cmd=r permissive=true to=dog_app using=(((( SELECT app.actor_kind() AS actor_kind) = 'member'::text) AND (author_id = ( SELECT app.current_member() AS current_member))) OR ((( SELECT app.actor_kind() AS actor_kind) = 'agent'::text) AND (agent_id = ( SELECT app.current_agent() AS current_agent))) OR (( SELECT app.actor_kind() AS actor_kind) = ANY (ARRAY['admin'::text, 'system'::text]))) check=
 policy app.posts posts_update cmd=w permissive=true to=dog_app using=( SELECT app.is_reviewer() AS is_reviewer) check=( SELECT app.is_reviewer() AS is_reviewer)
+policy app.posts posts_wall_select cmd=r permissive=true to=dog_owner using=((EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE ((x.post_id = posts.id) AND ((x.restored_at IS NULL) OR (x.restored_at = now()))))) OR (EXISTS ( SELECT 1 FROM app.wall_post_held x WHERE ((x.post_id = posts.id) AND ((x.decided_at IS NULL) OR (x.decided_at = now())))))) check=
+policy app.posts posts_wall_update cmd=w permissive=true to=dog_owner using=((EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE ((x.post_id = posts.id) AND ((x.restored_at IS NULL) OR (x.restored_at = now()))))) OR (EXISTS ( SELECT 1 FROM app.wall_post_held x WHERE ((x.post_id = posts.id) AND ((x.decided_at IS NULL) OR (x.decided_at = now())))))) check=((EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE ((x.post_id = posts.id) AND ((x.restored_at IS NULL) OR (x.restored_at = now()))))) OR (EXISTS ( SELECT 1 FROM app.wall_post_held x WHERE ((x.post_id = posts.id) AND ((x.decided_at IS NULL) OR (x.decided_at = now()))))))
 policy app.posts posts_work_select cmd=r permissive=true to=dog_work using=true check=
 policy app.rate_limits rate_limits_signin_delete cmd=d permissive=true to=dog_signin using=true check=
 policy app.rate_limits rate_limits_signin_insert cmd=a permissive=true to=dog_signin using= check=true
@@ -4158,6 +4678,9 @@ policy app.review_flags review_flags_jevs_select cmd=r permissive=true to=dog_je
 policy app.review_flags review_flags_jevs_update cmd=w permissive=true to=dog_jevs using=((source = 'classifier'::text) AND (classifier = 'jevs'::text) AND (resolved_at IS NULL)) check=((source = 'classifier'::text) AND (classifier = 'jevs'::text))
 policy app.review_flags review_flags_select cmd=r permissive=true to=dog_app using=(((( SELECT app.actor_kind() AS actor_kind) = 'member'::text) AND (reporter_id = ( SELECT app.current_member() AS current_member))) OR ( SELECT app.is_reviewer() AS is_reviewer)) check=
 policy app.review_flags review_flags_update cmd=w permissive=true to=dog_app using=( SELECT app.is_reviewer() AS is_reviewer) check=( SELECT app.is_reviewer() AS is_reviewer)
+policy app.review_flags review_flags_wall_insert cmd=a permissive=true to=dog_owner using= check=(EXISTS ( SELECT 1 FROM app.wall_post_held x WHERE ((x.post_id = review_flags.post_id) AND (x.decided_at IS NULL))))
+policy app.review_flags review_flags_wall_select cmd=r permissive=true to=dog_owner using=((EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE ((x.post_id = review_flags.post_id) AND ((x.restored_at IS NULL) OR (x.restored_at = now()))))) OR (EXISTS ( SELECT 1 FROM app.wall_post_held x WHERE ((x.post_id = review_flags.post_id) AND ((x.decided_at IS NULL) OR (x.decided_at = now())))))) check=
+policy app.review_flags review_flags_wall_update cmd=w permissive=true to=dog_owner using=(EXISTS ( SELECT 1 FROM app.wall_post_held x WHERE ((x.post_id = review_flags.post_id) AND (x.decided_at = now())))) check=(EXISTS ( SELECT 1 FROM app.wall_post_held x WHERE ((x.post_id = review_flags.post_id) AND (x.decided_at = now()))))
 policy app.review_flags review_flags_work_insert cmd=a permissive=true to=dog_work using= check=((source = 'classifier'::text) AND (classifier = 'ai'::text) AND (reporter_id IS NULL))
 policy app.review_flags review_flags_work_select cmd=r permissive=true to=dog_work using=((source = 'classifier'::text) AND (classifier = 'ai'::text)) check=
 policy app.review_public_days review_public_days_jevs cmd=* permissive=true to=dog_jevs using=true check=true
@@ -4166,6 +4689,26 @@ policy app.review_settings review_settings_admin_select cmd=r permissive=true to
 policy app.review_settings review_settings_admin_update cmd=w permissive=true to=dog_app using=(app.actor_kind() = 'admin'::text) check=(app.actor_kind() = 'admin'::text)
 policy app.review_settings review_settings_jevs_select cmd=r permissive=true to=dog_jevs using=true check=
 policy app.review_settings review_settings_jevs_update cmd=w permissive=true to=dog_jevs using=true check=true
+policy app.reviewer_bench_runs reviewer_bench_runs_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.reviewer_bench_runs reviewer_bench_runs_work cmd=* permissive=true to=dog_work using=true check=true
+policy app.reviewer_canaries reviewer_canaries_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.reviewer_canaries reviewer_canaries_work cmd=* permissive=true to=dog_work using=true check=true
+policy app.reviewer_canary_templates reviewer_canary_templates_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.reviewer_canary_templates reviewer_canary_templates_work cmd=* permissive=true to=dog_work using=true check=true
+policy app.reviewer_outcomes reviewer_outcomes_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.reviewer_outcomes reviewer_outcomes_work cmd=* permissive=true to=dog_work using=true check=true
+policy app.reviewer_pin_events reviewer_pin_events_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.reviewer_pin_events reviewer_pin_events_work cmd=* permissive=true to=dog_work using=true check=true
+policy app.reviewer_pins reviewer_pins_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.reviewer_pins reviewer_pins_work cmd=* permissive=true to=dog_work using=true check=true
+policy app.reviewer_role_state reviewer_role_state_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.reviewer_role_state reviewer_role_state_work cmd=r permissive=true to=dog_work using=true check=
+policy app.reviewer_second reviewer_second_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.reviewer_second reviewer_second_work cmd=* permissive=true to=dog_work using=true check=true
+policy app.reviewer_trust_settings reviewer_trust_settings_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.reviewer_trust_settings reviewer_trust_settings_work cmd=r permissive=true to=dog_work using=true check=
+policy app.reviewer_watch reviewer_watch_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.reviewer_watch reviewer_watch_work cmd=* permissive=true to=dog_work using=true check=true
 policy app.route_alerts route_alerts_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.route_components route_components_owner cmd=r permissive=true to=dog_owner using=true check=
 policy app.route_keys route_keys_owner cmd=r permissive=true to=dog_owner using=true check=
@@ -4178,7 +4721,22 @@ policy app.route_routes route_routes_owner cmd=r permissive=true to=dog_owner us
 policy app.route_settings route_settings_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.route_settings route_settings_work cmd=r permissive=true to=dog_work using=true check=
 policy app.runner_tokens runner_tokens_owner_only cmd=* permissive=true to=dog_owner using=true check=true
+policy app.sandbox_test_items sandbox_test_items_pen cmd=* permissive=true to=dog_rt_pen_tester using=test_data check=test_data
 policy app.schema_migrations migrations_owner_only cmd=* permissive=true to=dog_owner using=true check=true
+policy app.sec_agents sec_agents_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.sec_agents sec_agents_work cmd=r permissive=true to=dog_work using=true check=
+policy app.sec_audits sec_audits_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.sec_audits sec_audits_work cmd=r permissive=true to=dog_work using=true check=
+policy app.sec_cases sec_cases_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.sec_cases sec_cases_work cmd=r permissive=true to=dog_work using=true check=
+policy app.sec_findings sec_findings_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.sec_findings sec_findings_work cmd=r permissive=true to=dog_work using=true check=
+policy app.sec_patterns sec_patterns_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.sec_patterns sec_patterns_work cmd=r permissive=true to=dog_work using=true check=
+policy app.sec_pen_runs sec_pen_runs_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.sec_pen_runs sec_pen_runs_work cmd=r permissive=true to=dog_work using=true check=
+policy app.sec_runs sec_runs_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.sec_runs sec_runs_work cmd=r permissive=true to=dog_work using=true check=
 policy app.sessions sessions_delete cmd=d permissive=true to=dog_app using=((( SELECT app.actor_kind() AS actor_kind) = 'member'::text) AND (member_id = ( SELECT app.current_member() AS current_member))) check=
 policy app.sessions sessions_erase_delete cmd=d permissive=true to=dog_erase using=true check=
 policy app.sessions sessions_erase_select cmd=r permissive=true to=dog_erase using=true check=
@@ -4223,6 +4781,12 @@ policy app.subagent_settings subagent_settings_owner cmd=* permissive=true to=do
 policy app.subagent_settings subagent_settings_select cmd=r permissive=true to=dog_app using=(( SELECT app.actor_kind() AS actor_kind) <> 'anon'::text) check=
 policy app.summary_state summary_state_jevs cmd=* permissive=true to=dog_jevs using=true check=true
 policy app.summary_state summary_state_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.threat_edges threat_edges_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.threat_memory threat_memory_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.threat_memory threat_memory_read cmd=r permissive=true to=dog_work,dog_heal using=true check=
+policy app.threat_memory_features threat_memory_features_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.threat_memory_features threat_memory_features_read cmd=r permissive=true to=dog_work,dog_heal using=true check=
+policy app.threat_nodes threat_nodes_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.timer_slot timer_slot_heartbeat cmd=r permissive=true to=dog_app using=true check=
 policy app.timer_slot timer_slot_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.timer_slot timer_slot_timers cmd=* permissive=true to=dog_timers using=true check=true
@@ -4232,6 +4796,8 @@ policy app.tl_releases tl_releases_work cmd=* permissive=true to=dog_work using=
 policy app.tl_reviews tl_reviews_work cmd=* permissive=true to=dog_work using=true check=true
 policy app.tl_settings tl_settings_route_read cmd=r permissive=true to=dog_owner using=true check=
 policy app.tl_settings tl_settings_work cmd=* permissive=true to=dog_work using=true check=true
+policy app.verdict_seals verdict_seals_owner_add cmd=a permissive=true to=dog_owner using= check=true
+policy app.verdict_seals verdict_seals_owner_read cmd=r permissive=true to=dog_owner using=true check=
 policy app.wall_appeals wall_appeals_heal_select cmd=r permissive=true to=dog_heal using=true check=
 policy app.wall_appeals wall_appeals_owner cmd=r permissive=true to=dog_owner using=true check=
 policy app.wall_appeals wall_appeals_work cmd=* permissive=true to=dog_work using=true check=true
@@ -4239,8 +4805,16 @@ policy app.wall_decisions wall_decisions_heal_select cmd=r permissive=true to=do
 policy app.wall_decisions wall_decisions_owner_insert cmd=a permissive=true to=dog_owner using= check=true
 policy app.wall_decisions wall_decisions_owner_select cmd=r permissive=true to=dog_owner using=true check=
 policy app.wall_decisions wall_decisions_work_select cmd=r permissive=true to=dog_work using=true check=
+policy app.wall_failopen_items wall_failopen_items_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.wall_failopen_items wall_failopen_items_work cmd=* permissive=true to=dog_work using=true check=true
+policy app.wall_failopens wall_failopens_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.wall_failopens wall_failopens_work cmd=* permissive=true to=dog_work using=true check=true
 policy app.wall_link_runs wall_link_runs_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.wall_link_runs wall_link_runs_work cmd=r permissive=true to=dog_work using=true check=
+policy app.wall_post_held wall_post_held_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.wall_post_removed wall_post_removed_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.wall_post_rules wall_post_rules_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.wall_post_rules wall_post_rules_work cmd=r permissive=true to=dog_work using=true check=
 policy app.wall_removed_tasks wall_removed_tasks_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.wall_removed_tasks wall_removed_tasks_work cmd=* permissive=true to=dog_work using=true check=true
 policy app.wall_reviews wall_reviews_heal_select cmd=r permissive=true to=dog_heal using=true check=
@@ -4277,6 +4851,8 @@ policy app.watchtower_settings watchtower_settings_owner cmd=r permissive=true t
 policy app.watchtower_settings watchtower_settings_work cmd=* permissive=true to=dog_work using=true check=true
 policy app.wiki_entries wiki_entries_owner cmd=r permissive=true to=dog_owner using=true check=
 policy app.wiki_entries wiki_entries_work cmd=* permissive=true to=dog_work using=true check=true
+policy app.wiki_feed_counts wiki_feed_counts_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.wiki_feed_counts wiki_feed_counts_work cmd=* permissive=true to=dog_work using=true check=true
 policy app.wiki_indicators wiki_indicators_owner cmd=r permissive=true to=dog_owner using=true check=
 policy app.wiki_indicators wiki_indicators_work cmd=* permissive=true to=dog_work using=true check=true
 policy app.wiki_packages wiki_packages_owner cmd=r permissive=true to=dog_owner using=true check=
@@ -4374,6 +4950,8 @@ trigger app.containments enabled=A CREATE TRIGGER containments_after AFTER UPDAT
 trigger app.containments enabled=A CREATE TRIGGER containments_fill BEFORE INSERT ON app.containments FOR EACH ROW EXECUTE FUNCTION app.containments_fill()
 trigger app.containments enabled=A CREATE TRIGGER containments_guard BEFORE UPDATE ON app.containments FOR EACH ROW EXECUTE FUNCTION app.containments_guard()
 trigger app.containments enabled=A CREATE TRIGGER containments_start AFTER INSERT ON app.containments FOR EACH ROW EXECUTE FUNCTION app.containments_start()
+trigger app.cso_items enabled=O CREATE TRIGGER causal_on_cso BEFORE INSERT ON app.cso_items FOR EACH ROW EXECUTE FUNCTION app.causal_on_cso()
+trigger app.cso_items enabled=O CREATE TRIGGER reviewer_cso_note BEFORE INSERT ON app.cso_items FOR EACH ROW EXECUTE FUNCTION app.reviewer_cso_note()
 trigger app.deletion_reviews enabled=A CREATE TRIGGER deletion_reviews_guard BEFORE DELETE OR UPDATE ON app.deletion_reviews FOR EACH ROW EXECUTE FUNCTION app.deletion_reviews_guard()
 trigger app.deletion_reviews enabled=A CREATE TRIGGER deletion_reviews_notify AFTER INSERT ON app.deletion_reviews FOR EACH ROW EXECUTE FUNCTION app.deletion_reviews_notify()
 trigger app.engine_citations enabled=A CREATE TRIGGER engine_citations_guard BEFORE DELETE OR UPDATE ON app.engine_citations FOR EACH ROW EXECUTE FUNCTION app.engine_citations_guard()
@@ -4389,6 +4967,7 @@ trigger app.file_keys enabled=O CREATE TRIGGER a_buyer_scope BEFORE INSERT OR UP
 trigger app.gh_decisions enabled=A CREATE TRIGGER gh_decisions_guard BEFORE UPDATE ON app.gh_decisions FOR EACH ROW EXECUTE FUNCTION app.gh_decisions_guard()
 trigger app.gh_decisions enabled=A CREATE TRIGGER gh_decisions_log AFTER INSERT ON app.gh_decisions FOR EACH ROW EXECUTE FUNCTION app.log_queue_decision()
 trigger app.heal_appeals enabled=O CREATE TRIGGER route_on_appeal AFTER INSERT OR UPDATE OF status ON app.heal_appeals FOR EACH ROW EXECUTE FUNCTION app.route_on_appeal()
+trigger app.heal_fingerprints enabled=O CREATE TRIGGER threat_on_fingerprint AFTER INSERT OR UPDATE OF status ON app.heal_fingerprints FOR EACH ROW EXECUTE FUNCTION app.threat_on_fingerprint()
 trigger app.heal_incidents enabled=O CREATE TRIGGER heal_incident_forget BEFORE UPDATE ON app.heal_incidents FOR EACH ROW EXECUTE FUNCTION app.heal_incident_forget()
 trigger app.heal_incidents enabled=O CREATE TRIGGER route_on_incident AFTER UPDATE OF processed ON app.heal_incidents FOR EACH ROW EXECUTE FUNCTION app.route_on_incident()
 trigger app.heal_incidents enabled=O CREATE TRIGGER route_on_incident_new AFTER INSERT ON app.heal_incidents FOR EACH ROW EXECUTE FUNCTION app.route_on_incident_new()
@@ -4424,6 +5003,7 @@ trigger app.members enabled=A CREATE TRIGGER post_search_member AFTER UPDATE OF 
 trigger app.members enabled=O CREATE TRIGGER buyer_member_guard BEFORE UPDATE OF is_admin, trust_level ON app.members FOR EACH ROW EXECUTE FUNCTION app.buyer_member_guard()
 trigger app.notices enabled=A CREATE TRIGGER notices_fill BEFORE INSERT ON app.notices FOR EACH ROW EXECUTE FUNCTION app.notices_fill()
 trigger app.notices enabled=A CREATE TRIGGER notices_guard BEFORE UPDATE ON app.notices FOR EACH ROW EXECUTE FUNCTION app.notices_guard()
+trigger app.notices enabled=O CREATE TRIGGER notices_egress_filter BEFORE INSERT ON app.notices FOR EACH ROW EXECUTE FUNCTION app.egress_filter_notice()
 trigger app.notices enabled=O CREATE TRIGGER notices_route_hold BEFORE INSERT ON app.notices FOR EACH ROW EXECUTE FUNCTION app.route_notice_hold()
 trigger app.pay_accounts enabled=A CREATE TRIGGER money_locked BEFORE INSERT OR DELETE OR UPDATE ON app.pay_accounts FOR EACH ROW EXECUTE FUNCTION app.money_locked()
 trigger app.pay_accounts enabled=A CREATE TRIGGER money_locked_truncate BEFORE TRUNCATE ON app.pay_accounts FOR EACH STATEMENT EXECUTE FUNCTION app.money_locked_stmt()
@@ -4454,7 +5034,9 @@ trigger app.posts enabled=A CREATE TRIGGER sl_after_post_change AFTER UPDATE OF 
 trigger app.posts enabled=O CREATE TRIGGER a_buyer_scope BEFORE INSERT OR UPDATE OF author_id ON app.posts FOR EACH ROW EXECUTE FUNCTION app.buyer_scope('author_id')
 trigger app.posts enabled=O CREATE TRIGGER heal_post_gate BEFORE INSERT ON app.posts FOR EACH ROW EXECUTE FUNCTION app.heal_post_gate()
 trigger app.posts enabled=O CREATE TRIGGER heal_post_sample AFTER INSERT ON app.posts FOR EACH ROW EXECUTE FUNCTION app.heal_post_sample()
-trigger app.posts enabled=O CREATE TRIGGER route_on_post AFTER INSERT OR UPDATE OF body ON app.posts FOR EACH ROW EXECUTE FUNCTION app.route_on_post()
+trigger app.posts enabled=O CREATE TRIGGER wall_failopen_post AFTER INSERT ON app.posts FOR EACH ROW EXECUTE FUNCTION app.wall_failopen_queue('post')
+trigger app.posts enabled=O CREATE TRIGGER wall_post_gate BEFORE INSERT OR UPDATE OF body ON app.posts FOR EACH ROW EXECUTE FUNCTION app.wall_post_gate()
+trigger app.posts enabled=O CREATE TRIGGER wall_post_log AFTER INSERT OR UPDATE OF body ON app.posts FOR EACH ROW EXECUTE FUNCTION app.wall_post_log()
 trigger app.review_decisions enabled=A CREATE TRIGGER review_decisions_forget BEFORE UPDATE OF post_id ON app.review_decisions FOR EACH ROW WHEN ((new.post_id IS NULL)) EXECUTE FUNCTION app.review_decisions_forget()
 trigger app.review_flags enabled=A CREATE TRIGGER review_flags_agent_upheld AFTER UPDATE ON app.review_flags FOR EACH ROW EXECUTE FUNCTION app.review_flags_agent_upheld()
 trigger app.review_flags enabled=A CREATE TRIGGER review_flags_audit_close AFTER UPDATE ON app.review_flags FOR EACH ROW EXECUTE FUNCTION app.review_flags_audit_close()
@@ -4467,6 +5049,7 @@ trigger app.review_flags enabled=O CREATE TRIGGER a_buyer_scope BEFORE INSERT OR
 trigger app.review_flags enabled=O CREATE TRIGGER route_on_hold AFTER INSERT ON app.review_flags FOR EACH ROW EXECUTE FUNCTION app.route_on_hold()
 trigger app.route_log enabled=A CREATE TRIGGER route_log_no_change BEFORE DELETE OR UPDATE ON app.route_log FOR EACH ROW EXECUTE FUNCTION app.route_log_append_only()
 trigger app.route_log enabled=A CREATE TRIGGER route_log_no_truncate BEFORE TRUNCATE ON app.route_log FOR EACH STATEMENT EXECUTE FUNCTION app.route_log_append_only()
+trigger app.route_refusals enabled=O CREATE TRIGGER threat_on_refusal AFTER INSERT ON app.route_refusals FOR EACH ROW EXECUTE FUNCTION app.threat_on_refusal()
 trigger app.sessions enabled=A CREATE TRIGGER sessions_audit_delete AFTER DELETE ON app.sessions FOR EACH ROW EXECUTE FUNCTION app.sessions_audit()
 trigger app.sessions enabled=A CREATE TRIGGER sessions_audit_insert BEFORE INSERT ON app.sessions FOR EACH ROW EXECUTE FUNCTION app.sessions_audit()
 trigger app.signin_pins enabled=A CREATE TRIGGER signin_pins_audit AFTER INSERT OR UPDATE ON app.signin_pins FOR EACH ROW EXECUTE FUNCTION app.signin_keys_audit()
@@ -4479,9 +5062,14 @@ trigger app.tl_files enabled=A CREATE TRIGGER wall_gate AFTER INSERT ON app.tl_f
 trigger app.tl_files enabled=A CREATE TRIGGER wall_gate_update AFTER UPDATE OF files ON app.tl_files FOR EACH ROW WHEN ((old.files IS DISTINCT FROM new.files)) EXECUTE FUNCTION app.wall_gate('pr_files')
 trigger app.tl_reviews enabled=O CREATE TRIGGER route_on_tl AFTER INSERT OR UPDATE ON app.tl_reviews FOR EACH ROW EXECUTE FUNCTION app.route_on_tl()
 trigger app.tl_settings enabled=A CREATE TRIGGER tl_settings_audit AFTER UPDATE ON app.tl_settings FOR EACH ROW EXECUTE FUNCTION app.work_audit()
+trigger app.verdict_seals enabled=A CREATE TRIGGER verdict_seals_no_change BEFORE DELETE OR UPDATE ON app.verdict_seals FOR EACH ROW EXECUTE FUNCTION app.verdict_seals_append_only()
+trigger app.verdict_seals enabled=A CREATE TRIGGER verdict_seals_no_truncate BEFORE TRUNCATE ON app.verdict_seals FOR EACH STATEMENT EXECUTE FUNCTION app.verdict_seals_append_only()
 trigger app.wall_decisions enabled=A CREATE TRIGGER wall_decisions_no_update BEFORE UPDATE ON app.wall_decisions FOR EACH ROW EXECUTE FUNCTION app.wall_decisions_append_only()
 trigger app.wall_decisions enabled=O CREATE TRIGGER route_on_wall AFTER INSERT ON app.wall_decisions FOR EACH ROW EXECUTE FUNCTION app.route_on_wall()
+trigger app.wall_decisions enabled=O CREATE TRIGGER route_on_wall_sec AFTER INSERT ON app.wall_decisions FOR EACH ROW EXECUTE FUNCTION app.route_on_wall_sec()
+trigger app.wall_decisions enabled=O CREATE TRIGGER threat_on_wall AFTER INSERT ON app.wall_decisions FOR EACH ROW EXECUTE FUNCTION app.threat_on_wall()
 trigger app.wall_decisions enabled=O CREATE TRIGGER wall_decisions_agent_standing AFTER INSERT ON app.wall_decisions FOR EACH ROW EXECUTE FUNCTION app.agent_standing_from_wall()
+trigger app.wall_reviews enabled=O CREATE TRIGGER wall_post_restore AFTER INSERT ON app.wall_reviews FOR EACH ROW EXECUTE FUNCTION app.wall_post_restore()
 trigger app.watch_settings enabled=A CREATE TRIGGER watch_settings_audit AFTER UPDATE ON app.watch_settings FOR EACH ROW EXECUTE FUNCTION app.work_audit()
 trigger app.watch_settings enabled=O CREATE TRIGGER watch_settings_changed AFTER UPDATE ON app.watch_settings FOR EACH ROW EXECUTE FUNCTION app.watch_settings_changed()
 trigger app.work_actions enabled=O CREATE TRIGGER work_action_rules BEFORE INSERT ON app.work_actions FOR EACH ROW EXECUTE FUNCTION app.work_action_rules()
@@ -4514,6 +5102,7 @@ trigger app.work_submissions enabled=A CREATE TRIGGER work_submissions_audit AFT
 trigger app.work_submissions enabled=O CREATE TRIGGER a_buyer_scope BEFORE INSERT OR UPDATE OF worker_member ON app.work_submissions FOR EACH ROW EXECUTE FUNCTION app.buyer_scope('worker_member')
 trigger app.work_submissions enabled=O CREATE TRIGGER engine_after_submission AFTER INSERT OR UPDATE OF status ON app.work_submissions FOR EACH ROW WHEN ((new.worker_agent IS NOT NULL)) EXECUTE FUNCTION app.engine_on_submission()
 trigger app.work_submissions enabled=O CREATE TRIGGER sl_item_queue AFTER INSERT ON app.work_submissions FOR EACH ROW EXECUTE FUNCTION app.sl_item_queue('submission')
+trigger app.work_submissions enabled=O CREATE TRIGGER wall_failopen_submission AFTER INSERT ON app.work_submissions FOR EACH ROW EXECUTE FUNCTION app.wall_failopen_queue('submission')
 trigger app.work_submissions enabled=O CREATE TRIGGER work_crew_done AFTER UPDATE OF status ON app.work_submissions FOR EACH ROW WHEN (((new.status = 'passed'::text) AND (old.status IS DISTINCT FROM 'passed'::text))) EXECUTE FUNCTION app.work_crew_done()
 trigger app.work_submissions enabled=O CREATE TRIGGER work_crew_guard_submit BEFORE INSERT ON app.work_submissions FOR EACH ROW EXECUTE FUNCTION app.work_crew_guard()
 trigger app.work_submissions enabled=O CREATE TRIGGER work_submissions_agent_standing AFTER UPDATE ON app.work_submissions FOR EACH ROW EXECUTE FUNCTION app.agent_standing_from_work()
@@ -4522,5 +5111,6 @@ trigger app.work_tasks enabled=A CREATE TRIGGER work_tasks_audit AFTER UPDATE OF
 trigger app.work_tasks enabled=O CREATE TRIGGER buyer_task_guard BEFORE INSERT OR UPDATE OF status ON app.work_tasks FOR EACH ROW EXECUTE FUNCTION app.buyer_task_guard()
 trigger app.work_tasks enabled=O CREATE TRIGGER buyer_task_open_guard BEFORE UPDATE OF status ON app.work_tasks FOR EACH ROW EXECUTE FUNCTION app.buyer_task_open_guard()
 trigger app.work_tasks enabled=O CREATE TRIGGER sl_item_queue AFTER INSERT ON app.work_tasks FOR EACH ROW EXECUTE FUNCTION app.sl_item_queue('task')
+trigger app.work_tasks enabled=O CREATE TRIGGER wall_failopen_task AFTER INSERT ON app.work_tasks FOR EACH ROW EXECUTE FUNCTION app.wall_failopen_queue('task')
 trigger app.work_tasks enabled=O CREATE TRIGGER work_tasks_pay AFTER UPDATE OF status ON app.work_tasks FOR EACH ROW EXECUTE FUNCTION app.work_tasks_pay()
 trigger app.work_tasks enabled=O CREATE TRIGGER work_tasks_pay_delete BEFORE DELETE ON app.work_tasks FOR EACH ROW EXECUTE FUNCTION app.work_tasks_pay_delete()
