@@ -227,7 +227,7 @@ test('SH4 (findings 3, 5, appeals): only a security removal counts; sweep-back; 
   await tick();
   assert.strictEqual((await q(`select status from app.heal_appeals where id = '${ap.appeal}'`))[0].status, 'second_look');
   const [item] = await q(`select id from app.sl_items where kind = 'heal_appeal' and ref = '${ap.appeal}'`);
-  await db.tx(web, { actor: 'anon' }, (t) => t`select app.sl_item_decide(${item.id}::uuid, 'test/model', 'clear', 'looks like a warning')`);
+  await require('./helpers').asComponent(su, 'second_look')({}, (t) => t`select app.sl_item_decide(${item.id}::uuid, 'test/model', 'clear', 'looks like a warning')`);
   await tick();
   assert.strictEqual((await q(`select status, decided_by from app.heal_appeals where id = '${ap.appeal}'`))[0].decided_by, 'second_look');
   assert.strictEqual(await status(hp.id), 'live', 'restored');
@@ -237,7 +237,7 @@ test('SH4 (findings 3, 5, appeals): only a security removal counts; sweep-back; 
   const ap2 = await as(a, (t) => work.healAppeal(t, { fingerprint: wcode, reason: 'my docs were fine' }));
   await tick();
   const [item2] = await q(`select id from app.sl_items where kind = 'heal_appeal' and ref = '${ap2.appeal}'`);
-  await db.tx(web, { actor: 'anon' }, (t) => t`select app.sl_item_decide(${item2.id}::uuid, 'test/model', 'reject', 'it is the attack')`);
+  await require('./helpers').asComponent(su, 'second_look')({}, (t) => t`select app.sl_item_decide(${item2.id}::uuid, 'test/model', 'reject', 'it is the attack')`);
   await tick();
   assert.strictEqual((await q(`select status from app.heal_appeals where id = '${ap2.appeal}'`))[0].status, 'review');
   assert.ok((await q(`select 1 from app.notices where dedupe_key = 'heal:appeal:${ap2.appeal}'`)).length);
@@ -405,7 +405,7 @@ test('SH10b (third review b): appeals on earlier content that Second Look uphold
   for (const m of honest) await as(m, (t) => work.healAppeal(t, { fingerprint: f.code, reason: 'I was warning people' }));
   await tick();
   for (const i of await q(`select s.id from app.sl_items s join app.heal_appeals x on x.id = s.ref where s.kind = 'heal_appeal' and x.fingerprint_id = (select id from app.heal_fingerprints where code = '${f.code}')`)) {
-    await db.tx(web, { actor: 'anon' }, (t) => t`select app.sl_item_decide(${i.id}::uuid, 'test/model', 'clear', 'a warning')`);
+    await require('./helpers').asComponent(su, 'second_look')({}, (t) => t`select app.sl_item_decide(${i.id}::uuid, 'test/model', 'clear', 'a warning')`);
   }
   await tick();
   await tick();
