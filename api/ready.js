@@ -23,6 +23,8 @@
 //                   monitor raises its issue when the site is open and this passes 15 minutes
 //   broker          also "stale" when the broker failed and the site is running on its last good answer (control 4),
 //                   which the uptime monitor reports while the site is open (control 3)
+//   model_backup_path  100: the second model path's settings (MODEL_BACKUP_URL, _KEY, _MODEL): "configured",
+//                   "invalid" or "not_configured". A state only, never a value
 //   code_signin_keys  whether code sign-in (023) hashes with the JEVs gate's own key: "same_as_gate" when the keys came
 //                   from the broker (route B: the same Vault value), "vercel_settings" when Vercel settings won and may
 //                   differ, so every code claim would fail (the CSO's review, finding 3), "none" without keys
@@ -142,6 +144,7 @@ async function check(req, { env = process.env, connect, fetchImpl, timersAge = r
     stage_repo: launch.repoStage(),
     vercel_env: env.VERCEL_ENV ? String(env.VERCEL_ENV).trim().toLowerCase().slice(0, 20) : null,
     launch_stage_set: Boolean(String(env.LAUNCH_STAGE || '').trim()),
+    model_backup_path: require('../oversight/retry').backupState(env),
     timers: await heartbeat(env, timersAge),
     rules: await heartbeat(env, rulesAge),
     healer: await healer(env, healerRead)

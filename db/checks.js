@@ -273,6 +273,14 @@ const DEFINERS = {
   // 093: which feeds the active wiki version holds, for the wiki job.
   'app.wiki_held_sources()': { owner: 'dog_work', callers: 'dog_app' },
   'app.work_reviewers_settle()': { owner: 'dog_work', callers: 'dog_app' },
+  // 100 (Resilience): a role's ranked models and the record of a failover (the site's timer).
+  'app.oversight_models(text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.model_failover_note(text, uuid, text, jsonb)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.wiki_feed_floor_check()': { owner: 'dog_work', callers: 'dog_app' },
+  'app.wall_failopen_note(text)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.wall_failopen_queue()': { owner: 'dog_owner', callers: '' },
+  'app.wall_failopen_claim(integer)': { owner: 'dog_work', callers: 'dog_app' },
+  'app.wall_failopen_record(uuid, text)': { owner: 'dog_work', callers: 'dog_app' },
   // 092: the accounts a brake counts together (called only inside posts_limit, by its owner).
   'app.limit_group(uuid)': { owner: 'dog_limits', callers: '' },
   // 092: crews (a split, the guard on a piece's claim and a split task's submission, the whole task done) and the
