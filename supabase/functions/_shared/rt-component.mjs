@@ -27,15 +27,19 @@ export const COMPONENTS = {
   third_look: { role: 'dog_rt_third_look', step: async (runTx, token, o) => (await thirdLook.run(runTx, token, o)).decided }
 };
 
+// The only roles a component's function may act as.
+const ROLES = new Set(Object.values(COMPONENTS).map((c) => c.role));
+
 // The function's name for a component: dog-rt-<name with dashes>.
 export const functionName = (c) => 'dog-rt-' + c.replace(/_/g, '-');
 
 // A transaction runner acting as one role. sql: a postgres.js client (the login Supabase gives every function).
 // asRole marks it, so the shared code (oversight/roles.js) uses the component's own entry points for its notes.
 export function runAs(sql, role) {
-  if (!/^dog_rt_[a-z_]+$/.test(role)) throw new Error('bad component role');
+  if (!/^dog_rt_[a-z_]+$/.test(role) || !ROLES.has(role)) throw new Error('bad component role');
   const runner = (_opts, fn) => sql.begin(async (t) => {
-    await t.unsafe('set local role ' + role);
+    // set_config('role', ..., true) is SET LOCAL ROLE with the role as a parameter, not as text in the query.
+    await t`select set_config('role', ${role}, true)`;
     await t`set local statement_timeout = '30s'`;
     return fn(t);
   });

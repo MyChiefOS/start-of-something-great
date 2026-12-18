@@ -57,9 +57,10 @@ function closure() {
 const RENAME = { 'api/_secrets.js': 'api/_masking.mjs' };
 const outName = (rel) => RENAME[rel] || rel.replace(/\.js$/, '.mjs');
 
-// Whether the code (not its comments or strings) names a global.
-const uses = (text, name) => new RegExp('\\b' + name + '\\b').test(text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
-  .replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, "''"));
+// Whether the code (not its comments or strings) names a global: one of its words, split at every non-word character
+// (the same as a \b...\b match for a name of word characters, with no pattern built from data).
+const uses = (text, name) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+  .replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, "''").split(/\W+/).includes(name);
 
 function generate(rel, text) {
   const specs = requires(text);
@@ -67,7 +68,7 @@ function generate(rel, text) {
   const cases = [];
   specs.forEach((spec, i) => {
     let from;
-    if (/^\.\.?\//.test(spec)) {
+    if (spec.startsWith('./') || spec.startsWith('../')) {
       const target = outName(resolve(rel, spec));
       from = path.posix.relative(path.posix.dirname(rel), target);
       if (!from.startsWith('.')) from = './' + from;

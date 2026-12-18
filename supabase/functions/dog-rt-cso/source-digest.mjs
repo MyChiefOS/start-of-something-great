@@ -3,13 +3,13 @@
 // lines "<sha256>  <path>\n" below, in this order, paths from supabase/functions/ (as sha256sum prints them). The
 // function returns it as x-source-digest (R-3); the daily watch compares it with main's.
 export const SOURCE_FILES = {
-  "_shared/rt-component.mjs": "99a2cb352c9788f4a319475d2089b14605a72af1ee51c41eee24ed86f8c71943",
+  "_shared/rt-component.mjs": "49bce745332817b79b4e947933de165aa15686f83422256376a0880541f69871",
   "_shared/site/api/_masking.mjs": "205f5858f460ddade01f8c151e1af13d12286ece960fbe79ed8b911bb180de3b",
   "_shared/site/api/_proposals.mjs": "0994916153a82acefcb1da7aaf1fc6f8b953dfdd5983b0a5faca19045d3442d7",
   "_shared/site/db/secondlook.mjs": "61982b27399a0a3f64c321cbd9f20260d94713e5cb15df139ed31e743c85b795",
   "_shared/site/db/thirdlook.mjs": "44c9d133384b2bc9926c78cb9ebe663c554c67e1917f0bb3a0e0b20b89971371",
   "_shared/site/db/validate.mjs": "ef9c16f92c57871dc619f0e910aed6b33428f475d30fe4a679abcdb03c9e40de",
-  "_shared/site/oversight/retry.mjs": "407f813691d6ded7f86ae438f74409dad887b2d474a13c7addf810dc8f712a20",
+  "_shared/site/oversight/retry.mjs": "eb1b19cc5816f55961ed4b860b9575101dffc27ad8d165a293dea923fab2d0e1",
   "_shared/site/oversight/roles.mjs": "dad873b075123077dfd36cef0433e546d03d271a07f55438207d226291dc9dda",
   "_shared/site/secondlook/v1.mjs": "b06a6668960ad1ba553019586787ca46ecf2460f50f45eb5f0727e0c5c3f53b3",
   "_shared/site/thirdlook/page.mjs": "dde567c388676b0d602aeb8c7e58b38bd8341dece3594f801dd6e37fd00db330",
@@ -19,4 +19,4 @@ export const SOURCE_FILES = {
   "dog-keys/target.mjs": "af1ae5a1fdf83d1dbef1d2e2e6fc2cd3f9adb06caee616a24367d24f71730dbb",
   "dog-rt-cso/index.ts": "d2242a67a989f27fe2c37c836f296c7dfada29bf3a779fde3a849f1d00836303",
 };
-export const SOURCE_DIGEST = "97f5f6b2ebe4a96c8a55e35ec1e188ebfd1d0915548e9454ece0f2a937064c1d";
+export const SOURCE_DIGEST = "def52765e0b5833dd27f10d023f215ecd58f5ed3ee0a6f623555c22bc7291277";

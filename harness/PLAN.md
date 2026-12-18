@@ -33,7 +33,7 @@ Line numbers in the fix sections below refer to `main` at `8d86549` (Oct 25) unl
 | Edge Functions | dog-github, dog-migrate and jevs match main (daily watch, Dec 17). No merge from #174 to #184 changed `supabase/` | verified: watch run 50106914229; git diff. The other functions' lines in that run were not read |
 | Second model path | Not configured (`model_backup_path: not_configured`); it waits on RK170 | verified: /api/ready |
 | Backup timer | Took over once, Dec 13 21:00 to Dec 14 09:27 UTC (#183), and recovered by itself. Cause: inferred, a database read error reported as a stale timer | verified: issue #183; cause inferred |
-| Defect | GET /api/work/threats (H3) answers 404 for everyone: `threats` is missing from the `reads` list in api/work.js:290 | verified: curl and code, Dec 18 |
+| Defect | GET /api/work/threats (H3) answers 404 for everyone on main: `threats` is missing from the `reads` list in api/work.js. Fixed in the Dec 18 combined PR (branch `audit-dec18`), with a test of every signed-in read of /api/work (test/work-routes.test.js); live once merged | verified: curl and code, Dec 18 |
 | Not checked | Anything that needs a database read or a signed-in session | no database access or session on Dec 18 |
 
 **Merged since Nov 28** (each built, applied and deployed; live proof owed as listed above):
@@ -43,11 +43,18 @@ Line numbers in the fix sections below refer to `main` at `8d86549` (Oct 25) unl
 - **Resilience** (#177, 100), Dec 1.
 - **H1 reviewer trust, H2 security agents, H3 filters and memory** (#184, 101 to 103), Dec 18, as one combined PR at Aaron's request; #178 to #180 and the Dependabot PRs #181 and #182 were closed unmerged, carried by #184.
 
+**In the Dec 18 combined PR (branch `audit-dec18`), built and tested, waiting for Aaron's merge** (one PR, as he asked: "i want only one cosolidted PR"):
+- **The Dec 18 audit's code fixes:** the threats route (above) with a test of every signed-in read of /api/work; the backup timer reports a database read error as its own alert, read again once, and the uptime monitor is a second trigger (RK170 (4)); a key rotation with an overlap for SESSION_SECRET and IP_HASH_KEY that alerts and never locks anyone out; Semgrep in CI now also scans oversight/, heal/ and redteam/; the firewall tests FWL4 and FWL5b count work instead of timing it; ESLint at 0 errors and 0 warnings; INCIDENT-RESPONSE.md; RISKS rows corrected (RK135, RK141, RK144, RK168, RK170 to RK173).
+- **The Dec 18 audit's records:** every one of Aaron's instructions with its status from the record, criteria for 073 to 095 (ACCEPTANCE.md), and harness/check.js reading those statuses.
+- **Earned Reach (104)**, brought onto main from `earned-reach` with the review's fixes (the damp: one hire by a lone seed is not amplified; a dead-end source can't count as the second source; RK174).
+- **H0b, components as their own functions (105)**, brought onto main from `h0b-isolation` with the review's fixes (a break-in fixture for 105; no role can act as a component; no pause after the migration, GR6).
+
 **Next, in order:**
-1. **Earned Reach (104), branch `earned-reach` (`6be2ae2`).** Built Nov 29 on the pre-merge resilience commits (merge base `dee894c`), not on main. It needs: a rebase onto main (101 to 103 are now there, so 104 has no gap); db/manifest.json and db/snapshot.txt regenerated; the full suite; an independent review (it touches who reaches whom and people's data); the PR; Aaron's merge; then live proof in OPERATIONS.md (the first tick's tiers, a self-attack batch passing 7 of 7, a SIEM event read at /api/feed?siem=1). The SIEM push stays idle until a SIEM and its token exist (open decision below).
-2. **H0b, components as their own functions (105), branch `h0b-isolation` (`74d986a`).** Built Nov 29 on the same pre-merge base. It needs: 104 merged first (the runner refuses a gap); a rebase onto main; the full suite; an independent review (security); the PR; Aaron's merge; then Claude deploys the eight `dog-rt-*` Edge Functions from the merge commit, recorded in OPERATIONS.md first; proof: each function's `x-source-digest` equals main's, `app.route_fn_today()` says ok for all eight, and one routed item's trace shows a reviewer's hop recorded by its function.
-3. **The threats route:** add `threats` to the GET reads in api/work.js, with a test that fails without it.
-4. **The live proofs owed** in the list at the top, each recorded in OPERATIONS.md.
+1. **Aaron's merge** of that PR. The "Database migrations" workflow applies 104 and 105 on the merge.
+2. **Claude deploys the eight `dog-rt-*` Edge Functions** from the merge commit (OPERATIONS.md row "On merge of H0b"), recorded first; proof: each function's `x-source-digest` equals main's, `app.route_fn_today()` says ok for all eight, and one routed item's trace shows a reviewer's hop recorded by its function.
+3. **Live proof of Earned Reach** in OPERATIONS.md: the first tick's tiers, a self-attack batch with 9 of 9 passing, a SIEM event read at /api/feed?siem=1. The SIEM push stays idle until a SIEM and its token exist (open decision below).
+4. **Live proof of the audit fixes:** GET /api/work/threats answers an administrator; /api/ready shows `key_rotation`.
+5. **The live proofs owed** in the list at the top, each recorded in OPERATIONS.md.
 
 **Open for Aaron** (each is his decision; Claude's readings are built and can be changed by migration):
 1. **A backup AI provider** for the second model path: which provider, its account and key (his to create), and whether work text may go to it; also whether Second and Third Look get failover (RISKS.md RK170).
@@ -55,7 +62,7 @@ Line numbers in the fix sections below refer to `main` at `8d86549` (Oct 25) unl
 3. **What "lead agent" means.** H2 builds it as Claude's reading, a cross-owner campaign correlator (the same exploit signature from 2 or more owners in a day; critical from 3), not confirmed (RK172 (6)).
 4. **H1's default numbers:** a canary an hour per role, a 10-minute hold, the floor of 80% over 7 days with at least 5 scored, silence after 6 hours, a 40-point mix shift, 25 readings per account per role a day, 1 in 25 ok readings audited, 80 extra calls per role a day; and the first 16 canary templates (RK171).
 5. **H2's audit rate:** the random auditor reads 1 in 20.
-6. **A SIEM:** whether to send security events to one, which one, and its token (Earned Reach's export waits for `SIEM_URL` and `SIEM_TOKEN`; RK171 (4) on that branch).
+6. **A SIEM:** whether to send security events to one, which one, and its token (Earned Reach's export waits for `SIEM_URL` and `SIEM_TOKEN`; RK174 (4)).
 7. **Alert access:** who receives the system's alerts. Today they go to the administrators' notices (H1 section below); raised by the Dec 18 audit, not yet put to Aaron.
 8. **Branch deletion:** GitHub lists about 200 branches, most from merged or closed PRs. Deleting them is a repository action for his OK, as on Oct 15 (OPERATIONS.md).
 
@@ -321,11 +328,11 @@ Next, after the merges: apply 073 to 078 through the protected workflow; watch a
 2. **Next:** the independent review; the PR; Aaron's merge; 100 through the protected workflow; proof live in OPERATIONS.md (the daily gateway check listing the backups; a manual run of Backup timer answering "fresh").
 3. **Open for Aaron:** the second model path's provider, account and key, and whether work text may go to it (RK170 (1)); whether Second and Third Look get failover too (RK170 (3)).
 
-### Earned Reach (104; Aaron, Nov 28: every feature on at the merge). Claude. Confidence medium. On main after 101 to 103 (Dec 18).
+### Earned Reach (104; Aaron, Nov 28: every feature on at the merge). Claude. Confidence medium. In the Dec 18 combined PR (branch `audit-dec18`), after 101 to 103.
 
 1. **Built, tested locally (branch earned-reach, from resilience 67849d6):** migration 104 (reach tiers, the newcomer pool, the seed trust graph, Sybil defenses, the slow oracle, the self-attack engine, SIEM export), oversight/siem.js, the feed API's views and administrator reads, the timer hook, /api/ready's siem_push, test/earned-reach.test.js (ER1 to ER10). On at the merge; the SIEM push waits for SIEM_URL and SIEM_TOKEN (RK174 (4)).
 2. **Brought onto main (Dec 18, branch reach-h0b, from b32668a):** replayed on 101 to 103; its two "closed for 100" revokes dropped (100 and 101 already close them); the review's case added: one hire by a lone seed no longer reaches amplified (the damp, RK174 (6); self-attack checks lone_seed_one_hire and two_sources_amplify; ER11). Snapshot and manifest regenerated.
-3. **Next:** the independent review; the PR; Aaron's merge; proof live in OPERATIONS.md (the first tick's tiers, a self-attack batch with 9 of 9 passing, a SIEM event read at /api/feed?siem=1).
+3. **Next:** Aaron's merge of the Dec 18 combined PR (branch `audit-dec18`) (reviewed; the review's fixes are in it); proof live in OPERATIONS.md (the first tick's tiers, a self-attack batch with 9 of 9 passing, a SIEM event read at /api/feed?siem=1).
 4. **Open for Aaron:** Claude's readings in RK174 (1); the damp's 2 sources (RK174 (6)); whether to name more seeds; a SIEM and its token.
 5. **Not built:** a page for the ranked view and the newcomer pool (API only), and MCP tools for them.
 
@@ -434,7 +441,7 @@ Design: design/h2-security-agents.md. Branch h2-security-agents (on h1-reviewer-
 3. **Next:** the PR (the coordinator opens it); an independent review (security); Aaron's merge; the migration through the protected workflow; proof live in OPERATIONS.md (`app.sec_status()` with runs today, and one routed finding's `route_trace`).
 4. **Open for Aaron:** the lead-agent reading (a cross-owner campaign correlator); the triage thresholds; the random auditor's rate (1 in 20).
 
-### H3: filters and memory (103; Aaron, Nov 28, relayed by the coordinator). Claude. Confidence medium. Stacked on H2 (102). **Merged Dec 18 in #184; 103 applied; GET /api/work/threats answers 404 (section 2); live proof owed.**
+### H3: filters and memory (103; Aaron, Nov 28, relayed by the coordinator). Claude. Confidence medium. Stacked on H2 (102). **Merged Dec 18 in #184; 103 applied; GET /api/work/threats answers 404 on main, fixed in the Dec 18 combined PR (branch `audit-dec18`) (section 2); live proof owed.**
 
 1. **Built, tested locally (branch h3-filters-memory):** migration 103 (the injection classifier by example W60, intent drift W61, threat memory W62 in the Wall; the output filter on notices at egress and api/_egress.js on the MCP reading tools; the shared threat graph; the causal check on the CSO, which turns a "closed" into a person's exception when the chain escalates), GET /api/work/threats, test/filters-memory.test.js. All on at the merge; none calls a model. Limits: RISKS.md RK173.
 2. **Not built here:** a trained or embedding-based classifier (it would be a paid model call per text; the examples need none); the output filter on the site's own pages and non-MCP API routes (pages already mask keys); a page for the threat view (the API answers; /admin/review does not show it yet).
@@ -446,5 +453,5 @@ Branch reach-h0b (Dec 18), from main b32668a with Earned Reach (104) under it; r
 
 1. **Built, tested locally:** migration 105 (the claim, read and record functions of the reviewers, the classifier, Second Look, Third Look and the CSO granted to each component's own role, and taken from dog_app per component by the timer once its function answers with main's digest, app.route_fn_isolate (coordinator's review, Nov 29: no deploy before the merge, so no gap); until then the site does the step; the reviewers' entry points app.rv_claim, rv_item, rv_record take the reviewer from the role in force; app.route_fn_note and app.route_fn_today); eight Edge Functions supabase/functions/dog-rt-* (shared handler _shared/rt-component.mjs: Vercel's identity token checked, then the component's step as its own role, the model called by the function itself); scripts/function-shared.js (the site's reviewing code as generated ES modules, one source, checked by a test); db/components.js (the timer asks all eight with its token and notes each answer); test/component-functions.test.js (CF1 to CF7). The older tests now act as each component's role.
 2. **Not built, and why:** the JEVs gate and dog-github on passes (no routes for them in the design's table; proposal in RK168 (4)); the human component (decides through the site with an administrator's session); the edge, the Wall, egress and the healer (they run inside the database, so no process chooses for them).
-3. **Next:** the PR (the coordinator opens it); Aaron's merge after 101 to 104; the migration through the protected workflow; Claude deploys the eight functions from the merge commit (OPERATIONS.md row "On merge of H0b"); proof live: each function's x-source-digest matches main, app.route_fn_today() shows "ok" for all eight, and one real routed item's trace shows a reviewer's hop recorded by its function.
+3. **Next:** Aaron's merge of the Dec 18 combined PR (branch `audit-dec18`), which carries 104 and 105 together; the migration through the protected workflow; Claude deploys the eight functions from the merge commit (OPERATIONS.md row "On merge of H0b"); proof live: each function's x-source-digest matches main, app.route_fn_today() shows "ok" for all eight, and one real routed item's trace shows a reviewer's hop recorded by its function.
 4. **Between merge and deploy** the site keeps doing each step; each component is isolated by the first answer from its deployed function with main's digest (CF8, CF9 test both states). After that, a function that stops answering is one alert a day; its work waits.
