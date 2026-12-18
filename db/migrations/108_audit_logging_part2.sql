@@ -314,7 +314,12 @@ create function app.audit_failure_note(p_code text, p_place text) returns void
 language plpgsql security definer set search_path = pg_catalog as $$
 declare hr timestamptz := date_trunc('hour', now()); n integer;
 begin
-  if p_code !~ '^[0-9A-Z]{5}$' or p_place !~ '^[a-z][a-z0-9_.]{0,62}$' then return; end if;
+  -- The security review of 4dd89d7 (S2): the place is one of a fixed list (db/index.js auditFailure), or "fn." and the
+  -- name of an audit function that exists in app, so a caller can't flood the alerts with made-up places.
+  if p_code !~ '^[0-9A-Z]{5}$' then return; end if;
+  if not (p_place = any (array['audit_halt', 'insert.audit', 'table.audit_log', 'table.audit_net', 'table.audit_chain'])
+          or (p_place ~ '^fn\.(audit_[a-z_]{1,40}|watch_audit)$' and exists (select 1 from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
+                where ns.nspname = 'app' and p.proname = substr(p_place, 4)))) then return; end if;
   delete from app.audit_failures f where f.hour < now() - interval '90 days';
   insert into app.audit_failures (hour, code, place) values (hr, p_code, p_place)
     on conflict (hour, code, place) do update set n = app.audit_failures.n + 1 returning app.audit_failures.n into n;
@@ -416,6 +421,15 @@ begin
   if coalesce(array_length(p_deleted, 1), 0) > 0 then
     update app.audit_copies set deleted_at = now() where id = any (p_deleted) and kind = 'requests' and deleted_at is null
       and newest_at < now() - interval '366 days';
+  end if;
+  -- The security review of 4dd89d7 (S1): the copied position moves only when both files are named, each with a real
+  -- https URL; an ok with an empty or partial list is recorded as a failure ("incomplete"), never as a copy.
+  if p_ok and p_from is not null and not (
+       exists (select 1 from jsonb_array_elements(case when jsonb_typeof(p_files) = 'array' then p_files else '[]'::jsonb end) x
+               where x ->> 'kind' = 'records' and x ->> 'url' ~ '^https://[^\s]+$')
+       and exists (select 1 from jsonb_array_elements(case when jsonb_typeof(p_files) = 'array' then p_files else '[]'::jsonb end) x
+               where x ->> 'kind' = 'requests' and x ->> 'url' ~ '^https://[^\s]+$')) then
+    p_ok := false; why := 'incomplete';
   end if;
   if p_ok and p_from is not null and p_from = s.copied_seq + 1 and p_to >= p_from then
     for f in select * from jsonb_array_elements(coalesce(p_files, '[]'::jsonb)) loop
@@ -709,7 +723,7 @@ set local role dog_owner;
 -- outbound allowlist changed every component's function; both carry main's final digests, so they agree).
 -- pins:begin (written by scripts/function-digests.js from db/component-digests.json; do not edit)
 insert into app.route_fn_expected (component, digest) values
-  ('audit_copy', 'dc65acc7ebb55269abd150bc2d012a1688451b4b1d3bb67c741c1a5a97c34605'),
+  ('audit_copy', 'a9849992c9783306e6b4702596648e96d138258e26d1b16dc2125b5265722e39'),
   ('classifier', '5daa52740683ace950d720e7afb50dc48b7bbcf020fb02be66b707f5e28e0082'),
   ('cso', 'a481ac37df7dadd89ff2d8e4529826d4bc71fdb9130301b6128169c86bc45ff4'),
   ('exploit_researcher', '345546ae91d4f33e7ae85db63d81f425c942a4c7cd50bb53f47420d3a8be61cd'),

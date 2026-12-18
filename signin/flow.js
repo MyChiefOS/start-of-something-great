@@ -218,9 +218,13 @@ function make(deps) {
     return b.error ? 'error' : null;
   };
   // lane: code, key_file or browser; first: whether this request starts an attempt (counted as "started" too).
+  // The security review of 4dd89d7 (minor a): only outcomes the server checked against its own records are counted. A
+  // request turned away for its form alone (a bad username, no key file, a PIN in the wrong format, a rate limit, a
+  // malformed request) is not, so nobody can move the measured rate by sending requests.
+  const UNVERIFIED = new Set(['bad_username', 'no_file', 'pin_format', 'rate_limited', 'error']);
   const counted = (lane, first) => async (res, status, body) => {
     const step = outcomeOf(status, body);
-    if (step) {
+    if (step && !UNVERIFIED.has(step)) {
       try { await run(ANON, (t) => store.signinStep(t, lane, first ? ['started', step] : [step])); } catch { /* counts only */ }
     }
     return json(res, status, body);

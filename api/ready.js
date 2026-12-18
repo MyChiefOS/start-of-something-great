@@ -33,8 +33,10 @@
 //                   set ("none", "overlap", "overdue", "no_end_date", "too_long") and this instance's uses of it: in
 //                   the overlap, late and refused. States and counts, never a value or a date. 109: FINGERPRINT_KEY,
 //                   the same states for a fingerprint key rotation, the newest key's number and how many keys
-//   fingerprint_keys  109: key files and GitHub sign-in methods by the fingerprint key they are stored under (counts,
-//                   app.fingerprint_key_counts), to see a rotation move people over; "closed" or "unreadable" as above
+//   fingerprint_keys  109: one yes/no, { all_on_one_key }: whether every key file and GitHub sign-in method is stored
+//                   under one fingerprint key (a rotation has moved everyone over). The counts themselves are for the
+//                   administrator only (/admin/controls; the security review of 4dd89d7, minor b). "closed" or
+//                   "unreadable" as above
 //   signin_rate     110: code, key-file and browser sign-ins over the last 30 days, each step counted (counts only, no
 //                   person, no address): started, finished, and the outcomes in between, with each lane's rate and
 //                   its 95% lower bound. "closed" or "unreadable" as above
@@ -133,6 +135,14 @@ const readCounts = (q) => () => {
   if (!db.configured()) throw new Error('no database');
   return db.run({ actor: 'anon' }, async (t) => (await q(t))[0].s);
 };
+// Only whether everyone is on one key leaves this page, never the counts (the review of 4dd89d7, minor b).
+const oneKey = (s) => {
+  const versions = new Set();
+  for (const v of Object.values(s && typeof s === 'object' ? s : {})) {
+    if (v && typeof v === 'object') for (const [k, n] of Object.entries(v)) if (Number(n) > 0) versions.add(k);
+  }
+  return { all_on_one_key: versions.size <= 1 };
+};
 const readFingerprintKeys = readCounts((t) => t`select app.fingerprint_key_counts() as s`);
 const readSigninRate = readCounts((t) => t`select app.signin_rate(30) as s`);
 async function counts(env, read) {
@@ -179,7 +189,7 @@ async function check(req, { env = process.env, connect, fetchImpl, timersAge = r
     rules: await heartbeat(env, rulesAge),
     healer: await healer(env, healerRead),
     key_rotation: require('../signin/rotation').report(env),
-    fingerprint_keys: await counts(env, fingerprintRead),
+    fingerprint_keys: await counts(env, async () => oneKey(await fingerprintRead())),
     signin_rate: await counts(env, signinRead),
     outbound: require('./_outbound').report()
   };

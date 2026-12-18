@@ -269,6 +269,7 @@ const DEFINERS = {
   'app.heal_queue()': { owner: 'dog_heal', callers: '' },
   'app.heal_post_gate()': { owner: 'dog_heal', callers: '' },
   'app.heal_post_sample()': { owner: 'dog_heal', callers: '' },
+  'app.heal_corpus_forget()': { owner: 'dog_heal', callers: '' },
   'app.heal_points_window()': { owner: 'dog_heal', callers: '' },
   // 096: the wiki's half of the Wall's lookups, renamed; wall_intel_flags adds the healer's fingerprints to it.
   'app.wall_intel_flags_wiki(text, text)': { owner: 'dog_owner', callers: '' },

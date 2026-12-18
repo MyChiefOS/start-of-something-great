@@ -9,7 +9,7 @@
 import postgres from "npm:postgres@3.4.9";
 import { Refused, verify } from "../_shared/github-oidc.mjs";
 import { tokenUsed } from "../dog-migrate/core.mjs";
-import { BadEvent, handle } from "./gate.mjs";
+import { BadEvent, freshKeys, handle } from "./gate.mjs";
 import { SOURCE_DIGEST } from "./source-digest.mjs";
 import { install, offList } from "../_shared/outbound.mjs";
 
@@ -27,10 +27,8 @@ const reply = (status: number, body: unknown) => Response.json(body, { status, h
 // The fingerprint keys from Supabase Vault (dog_fingerprint_key_1 to _5), never logged or returned. 109: read again when
 // a minute old, so a key added by a rotation (keyops.fingerprint_key_rotate) reaches this instance within a minute,
 // before the site's (the key broker's answer, at most 10 minutes old): a code the site hashes with a new key is always
-// one the gate can claim.
-const KEYS_MAX_AGE_MS = 60_000;
-let hashKeys: { version: number; key: string }[] | null = null;
-let keysAt = 0;
+// one the gate can claim. A refresh that fails keeps the last good keys (gate.mjs freshKeys; review of 4dd89d7, S4).
+const keyCache: { keys: { version: number; key: string }[] | null; at: number; failures?: number } = { keys: null, at: 0 };
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") return reply(405, { ok: false, error: "POST only" });
@@ -56,16 +54,8 @@ Deno.serve(async (req) => {
     try { ev = JSON.parse(text); } catch { return reply(400, { ok: false, error: "body must be JSON" }); }
     // The ban list is sent only by the run a change to it on main starts, and that run sends nothing else (060).
     if ((ev && ev.event === "bans") !== (claims.event_name === "push")) return reply(400, { ok: false, error: "bad event: event" });
-    if (!hashKeys || Date.now() - keysAt > KEYS_MAX_AGE_MS) {
-      const rows = await sql`select name, decrypted_secret as k from vault.decrypted_secrets where name = any(${KEY_NAMES})`;
-      const found = rows.filter((r: { k?: string }) => typeof r.k === "string" && r.k.length >= 32)
-        .map((r: { name: string; k: string }) => ({ version: Number(r.name.slice(-1)), key: r.k }))
-        .sort((a: { version: number }, b: { version: number }) => b.version - a.version);
-      if (!found.some((k: { version: number }) => k.version === 1)) throw new Error("hash key missing from Vault");
-      hashKeys = found;
-      keysAt = Date.now();
-    }
-    return reply(200, await handle(sql, ev, { keys: hashKeys! }));
+    const hashKeys = await freshKeys(keyCache, () => sql`select name, decrypted_secret as k from vault.decrypted_secrets where name = any(${KEY_NAMES})`);
+    return reply(200, await handle(sql, ev, { keys: hashKeys }));
   } catch (e) {
     if (e instanceof BadEvent) return reply(400, { ok: false, error: "bad event: " + e.message });
     // Only the error's kind, never its text: it could carry post content.

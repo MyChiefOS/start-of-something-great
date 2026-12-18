@@ -100,10 +100,35 @@ test('FR2: the site\'s overlap state: the previous key\'s hashes are sent until 
 
 test('FR3: the gate reads every key from Vault again within a minute; the site counts the newer key\'s settings', () => {
   const ix = fs.readFileSync(path.join(ROOT, 'supabase/functions/jevs/index.ts'), 'utf8');
-  assert.match(ix, /const KEYS_MAX_AGE_MS = 60_000;/);
+  assert.match(ix, /freshKeys\(keyCache, /);
   assert.match(ix, /"dog_fingerprint_key_1", "dog_fingerprint_key_2", "dog_fingerprint_key_3", "dog_fingerprint_key_4", "dog_fingerprint_key_5"/);
   assert.doesNotMatch(ix, /let hashKey: string \| null = null; \/\/ read once/, 'no longer cached for the life of the instance');
   assert.match(fs.readFileSync(path.join(ROOT, 'api/auth.js'), 'utf8'), /FINGERPRINT_ROTATION_ENDS\)\$\/;/, 'the end date changing rebuilds the sign-in flow');
+});
+
+test('FR3b (review of 4dd89d7, S4): a failed key refresh keeps the last good keys and never fails a request; it tries again in 10 seconds', async () => {
+  const G2 = await import('../supabase/functions/jevs/gate.mjs');
+  assert.strictEqual(G2.KEYS_MAX_AGE_MS, 60000);
+  const k1 = { name: 'dog_fingerprint_key_1', k: 'a'.repeat(40) };
+  const k2 = { name: 'dog_fingerprint_key_2', k: 'b'.repeat(40) };
+  const cache = { keys: null, at: 0 };
+  let reads = 0;
+  await assert.rejects(G2.freshKeys(cache, async () => { reads++; throw new Error('vault down'); }, 0), /vault down/, 'with no good keys yet, the first read can fail');
+  assert.deepStrictEqual((await G2.freshKeys(cache, async () => { reads++; return [k1, k2]; }, 1000)).map((k) => k.version), [2, 1]);
+  assert.strictEqual(reads, 2);
+  await G2.freshKeys(cache, async () => { reads++; return []; }, 30000);
+  assert.strictEqual(reads, 2, 'a minute old before it reads again');
+  const realWarn = console.warn; console.warn = () => {};
+  try {
+    const kept = await G2.freshKeys(cache, async () => { reads++; throw new Error('vault down'); }, 62000);
+    assert.deepStrictEqual(kept.map((k) => k.version), [2, 1], 'the last good keys stay');
+    const missing = await G2.freshKeys(cache, async () => { reads++; return [k2]; }, 80000);
+    assert.deepStrictEqual(missing.map((k) => k.version), [2, 1], 'a read without key 1 is a failed refresh too');
+    assert.strictEqual(reads, 4);
+    await G2.freshKeys(cache, async () => { reads++; return [k1]; }, 85000);
+    assert.strictEqual(reads, 4, 'no read again within 10 seconds of a failure');
+    assert.deepStrictEqual((await G2.freshKeys(cache, async () => { reads++; return [k1]; }, 91000)).map((k) => k.version), [1]);
+  } finally { console.warn = realWarn; }
 });
 
 if (!SERVER) {
@@ -290,6 +315,26 @@ if (!SERVER) {
     await assert.rejects(db.tx(web, { actor: 'anon' }, (t) => t`select app.signin_step('code', array['whatever'])`), /signin_steps_step_check/);
   });
 
+  test('FR7b (review of 4dd89d7, minor a): requests turned away for their form alone are not counted, so they can\'t move the rate', async () => {
+    const total = async () => Number((await su`select coalesce(sum(n), 0)::int as n from app.signin_steps`)[0].n);
+    const before = await total();
+    for (const login of ['not a username!', '', '-bad-']) {
+      const r = res(); await flows.overlap.codeStart(req('POST', '/auth/code/start', { cookie: jar().header(), body: { login, file: FILE_A }, ip: ip() }), r);
+      assert.notStrictEqual(r.statusCode, 500);
+    }
+    const r2 = res(); await flows.overlap.codeStart(req('POST', '/auth/code/start', { cookie: jar().header(), body: { login: 'ada' }, ip: ip() }), r2);
+    assert.strictEqual(await total(), before, 'nothing counted: no started, no failure');
+  });
+
+  test('FR7c (review of 4dd89d7, minor c): the counts spread over 8 rows per day, lane and step, and the rate sums them', async () => {
+    for (let i = 0; i < 40; i++) await db.tx(web, { actor: 'anon' }, (t) => t`select app.signin_step('browser', array['cancelled'])`);
+    const rows = await su`select shard, n from app.signin_steps where lane = 'browser' and step = 'cancelled'`;
+    assert.ok(rows.length > 1 && rows.every((r) => r.shard >= 0 && r.shard <= 7), 'more than one row');
+    assert.strictEqual(rows.reduce((a, r) => a + r.n, 0), 40);
+    const [{ r }] = await db.tx(web, { actor: 'anon' }, (t) => t`select app.signin_rate(30) as r`);
+    assert.strictEqual(r.browser.steps.cancelled, 40);
+  });
+
   test('FR8: the gate checks a GitHub post for our own agent keys: a live one hides the comment in enforce mode, tells its owner and alerts; an unknown one changes nothing', async () => {
     const key = 'dogk_' + crypto.randomBytes(32).toString('base64url');
     // An owner signed in, who makes the agent and its key as the site does for a member.
@@ -323,6 +368,13 @@ if (!SERVER) {
       author: { id: 61004, login: 'poster4', type: 'User', created_at: '2015-01-01T00:00:00Z' } }, { keys: [{ version: 1, key: GATE_KEY }] });
     assert.strictEqual(shadow.hide, false, 'shadow mode hides nothing');
     assert.match(shadow.reply, /owner has been told/);
+    // Review of 4dd89d7, S3: a key in a discussion's title alone is found too (a discussion can't be hidden: it alerts).
+    const titled = await G.handle(su, { event: 'discussion', action: 'created', mode: 'enforce', discussion: 8,
+      post: { node_id: 'D_key_5', title: 'key ' + key, body: 'see the title', created_at: new Date().toISOString() },
+      author: { id: 61005, login: 'poster5', type: 'User', created_at: '2015-01-01T00:00:00Z' } }, { keys: [{ version: 1, key: GATE_KEY }] });
+    assert.strictEqual(titled.alert, true);
+    assert.strictEqual(titled.hide, false);
+    assert.match(titled.reply, /owner has been told/);
   });
 
   test('FR9: the model spend per role a month: recorded calls at their price, Third and Second Look\'s answered calls at the stated price; administrators only', async () => {

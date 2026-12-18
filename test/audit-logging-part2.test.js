@@ -285,6 +285,38 @@ test('AL13 (V-222481, V-222482, V-222506): the records go to a private Vercel Bl
   assert.strictEqual(copy.auth({}, 'oidc-token-' + 'y'.repeat(30), 'bad id!'), null);
 });
 
+test('Review of 4dd89d7, S1: the copied position moves only when both files come back with a real URL', async () => {
+  await db.tx(web, aaron.ctx, (t) => t`select app.audit_admin_read('work_queue')`);
+  await sealAll();
+  await asOwner(`update app.audit_copy_state set last_ok_at = now() - interval '2 days', lease_until = null, store_id = 'Store9'`);
+  const pos = async () => Number((await q('select copied_seq from app.audit_copy_state'))[0].copied_seq);
+  const before = await pos();
+  const res = (files) => db.tx(web, anon, (t) => t`select app.audit_copy_result(${before + 1}, ${before + 1}, true, null, ${t.json(files)}, '{}'::uuid[])`);
+  await res([]);
+  assert.strictEqual(await pos(), before, 'an ok with no files moves nothing');
+  assert.strictEqual((await q('select last_error from app.audit_copy_state'))[0].last_error, 'incomplete');
+  await res([{ kind: 'records', pathname: 'a', url: 'https://x.example/a', newest: new Date().toISOString() }]);
+  assert.strictEqual(await pos(), before, 'one file is not enough');
+  await res([{ kind: 'records', pathname: 'a', url: 'https://x.example/a' }, { kind: 'requests', pathname: 'b', url: 'not a url' }]);
+  assert.strictEqual(await pos(), before, 'a file without a real URL is not a copy');
+  // The copy's own code reports a store answer without a URL as incomplete, not as a copy.
+  const noUrl = await copy.run((ctx, fn) => db.tx(web, ctx, fn), { env: {}, oidc: 'oidc-token-' + 'z'.repeat(30), fetchImpl: async () => ({ status: 200, json: async () => ({}) }) });
+  assert.strictEqual(noUrl.why, 'incomplete');
+  assert.strictEqual(await pos(), before);
+});
+
+test('Review of 4dd89d7, S2: an audit failure note names only a fixed place, so made-up places raise no alert', async () => {
+  const n = async () => Number((await q('select count(*) from app.audit_failures'))[0].count);
+  const n0 = await n();
+  for (const place of ['made.up', 'fn.audit_nonexistent_thing', 'x'.repeat(40), 'table.users']) {
+    await db.tx(web, anon, (t) => t`select app.audit_failure_note('XX000', ${place})`);
+  }
+  assert.strictEqual(await n(), n0, 'none of them is recorded or alerted');
+  await db.tx(web, anon, (t) => t`select app.audit_failure_note('XX000', 'fn.audit_chain_run')`);
+  await db.tx(web, anon, (t) => t`select app.audit_failure_note('XX000', 'insert.audit')`);
+  assert.strictEqual(await n(), n0 + 2, 'the fixed places still are');
+});
+
 test('AL14 (V-222487 to V-222496): an administrator searches and exports the records as they are, in order, and each search is recorded', async () => {
   const m = await member('Search');
   await db.withRequest(REQ, () => db.tx(web, m.ctx, (t) => store.rename(t, 'Search B')));

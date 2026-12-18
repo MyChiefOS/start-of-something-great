@@ -202,6 +202,22 @@ test('route B, /api/ready: says what is present and which step failed, never a v
   sk._reset(); ready._reset();
 });
 
+test('/api/ready (review of 4dd89d7, minor b): fingerprint keys show one yes/no, never the counts', async () => {
+  const ready = require('../api/ready.js');
+  const sk = require('../db/sitekeys');
+  sk._reset(); ready._reset();
+  const body = { ok: true, database: { user: 'dog_web.ref', password: 'p'.repeat(40), hosts: ['aws-0-us-east-1.pooler.supabase.com'], port: 6543, database: 'postgres' },
+    keys: { SESSION_SECRET: 'c2Vzcw==', IP_HASH_KEY: 'aXA=', FINGERPRINT_KEY_1: 'ZnA=' } };
+  const connect = () => { const sql = async () => [{ one: 1 }]; sql.end = async () => {}; return sql; };
+  const ask = (counts) => { sk._reset(); ready._reset(); return ready.check({ method: 'GET', headers: {} }, { env: { LAUNCH_STAGE: 'public' }, connect,
+    fetchImpl: async () => ({ status: 200, json: async () => body }), timersAge: async () => 1, rulesAge: async () => 1, healerRead: async () => ({}),
+    signinRead: async () => ({}), fingerprintRead: async () => counts }); };
+  const moving = await ask({ key_files: { 1: 17, 2: 4 }, github_methods: { 2: 9 } });
+  assert.deepStrictEqual(moving.fingerprint_keys, { all_on_one_key: false });
+  assert.ok(!/17|"9"|key_files|github_methods/.test(JSON.stringify(moving.fingerprint_keys)), 'no count leaves the page');
+  assert.deepStrictEqual((await ask({ key_files: { 2: 4 }, github_methods: { 2: 9, 1: 0 } })).fingerprint_keys, { all_on_one_key: true });
+});
+
 test('route B: the Supabase root certificate is bundled as a module, byte for byte the reviewed file', () => {
   assert.strictEqual(require('../db/certs/supabase-root'), fs.readFileSync(path.join(root, 'db', 'certs', 'supabase-root-2021.crt'), 'utf8'));
 });

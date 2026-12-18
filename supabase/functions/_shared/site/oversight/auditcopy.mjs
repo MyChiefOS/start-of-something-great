@@ -99,6 +99,11 @@ async function run(runTx, { env = process.env, oidc = null, fetchImpl = globalTh
     await report(false, (e && e.why) || 'failed', [], deleted);
     return { state: 'configured', why: (e && e.why) || 'failed' };
   }
+  // The security review of 4dd89d7 (S1): both files must have come back with a URL, or nothing counts as copied.
+  if (files.length !== 2 || files.some((f) => !f.url)) {
+    await report(false, 'incomplete', [], deleted);
+    return { state: 'configured', why: 'incomplete' };
+  }
   await report(true, null, files, deleted);
   return { state: 'configured', copied: c.to - c.from + 1, deleted: deleted.length };
 }

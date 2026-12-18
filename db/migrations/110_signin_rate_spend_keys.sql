@@ -14,7 +14,11 @@
 --   3. The GitHub gate's check for our own agent keys (guardrails round 2; harness/FACTS.md, Oct 30: "on GitHub our
 --      own unique catch is dayonegreat agent keys"). The gate sends the SHA-256 of every dogk_ key in a post; for each
 --      that is live, the agent's owner is told to replace it and the administrator gets an alert. Nothing is revoked:
---      the owner decides (checks alert, never lock out).
+--      the owner decides (checks alert, never lock out). One step further, stated plainly (the security review of
+--      4dd89d7, S3): in enforce mode the gate also hides the GitHub comment that holds the live key (reason
+--      key_posted), because the key is public there and hiding it protects the owner; in shadow mode nothing is hidden.
+--      A discussion can't be hidden, so it alerts. Claude's choice, which Aaron can reverse (harness/PLAN.md). The
+--      post's title is scanned as well as its body.
 --   4. The digests main's component functions answer with (107's way), since this PR changes every component's
 --      function (each now reports requests off its outbound allowlist).
 
@@ -29,7 +33,10 @@ create table app.signin_steps (
     'rate_limited', 'expired', 'no_match', 'wrong_pin', 'paused', 'locked', 'start_again', 'confirm_pin', 'weak_pin', 'bad_proof',
     'no_key', 'cancelled', 'refused', 'declined', 'error'])),
   n integer not null default 0 check (n >= 0),
-  unique (day, lane, step)
+  -- One of 8 rows per day, lane and step, chosen at random by each write, so busy sign-ins don't all wait on one row
+  -- (the security review of 4dd89d7, minor c). Readers sum them.
+  shard smallint not null default 0 check (shard between 0 and 7),
+  unique (day, lane, step, shard)
 );
 alter table app.signin_steps enable row level security;
 alter table app.signin_steps force row level security;
@@ -43,9 +50,9 @@ language plpgsql security definer set search_path = pg_catalog as $$
 declare d date := (now() at time zone 'UTC')::date;
 begin
   if p_steps is null or cardinality(p_steps) not between 1 and 3 then raise exception 'bad sign-in step' using errcode = '22023'; end if;
-  insert into app.signin_steps as s (day, lane, step, n)
-    select d, p_lane, x, 1 from (select distinct x from unnest(p_steps) x) y
-    on conflict (day, lane, step) do update set n = s.n + 1;
+  insert into app.signin_steps as s (day, lane, step, shard, n)
+    select d, p_lane, x, floor(random() * 8)::smallint, 1 from (select distinct x from unnest(p_steps) x) y
+    on conflict (day, lane, step, shard) do update set n = s.n + 1;
   if extract(minute from now()) = 0 then delete from app.signin_steps s where s.day < d - 400; end if;
 end
 $$;
@@ -232,10 +239,36 @@ grant execute on function app.gh_agent_keys_posted(text[]) to dog_jevs;
 set local role dog_owner;
 revoke create on schema app from dog_signin;
 
+-- ---- 3b. The healer's copy goes with a deleted post, task or submission ----
+-- The legal review of 4dd89d7 (L-B1): the healer keeps a normalized copy of each post, work submission and task, tied to
+-- its member, for 30 days (app.heal_corpus, 096); deleting the post itself left the copy until then. Now a deleted row's
+-- copy is deleted in the same transaction. A post removed by moderation (status "removed") keeps its copy for the 30
+-- days, as the healer's evidence; /privacy says so.
+reset role;
+grant create on schema app to dog_heal;
+set local role dog_heal;
+create function app.heal_corpus_forget() returns trigger
+language plpgsql security definer set search_path = pg_catalog as $$
+begin
+  delete from app.heal_corpus c where c.kind = tg_argv[0] and c.ref = old.id;
+  return null;
+end $$;
+revoke execute on function app.heal_corpus_forget() from public;
+grant execute on function app.heal_corpus_forget() to dog_owner;
+set local role dog_owner;
+create trigger heal_corpus_forget_post after delete on app.posts for each row execute function app.heal_corpus_forget('post');
+create trigger heal_corpus_forget_task after delete on app.work_tasks for each row execute function app.heal_corpus_forget('task');
+create trigger heal_corpus_forget_submission after delete on app.work_submissions for each row execute function app.heal_corpus_forget('submission');
+set local role dog_heal;
+revoke execute on function app.heal_corpus_forget() from dog_owner;
+reset role;
+revoke create on schema app from dog_heal;
+set local role dog_owner;
+
 -- ---- 4. The component functions' digests (107's way) ----
 -- pins:begin (written by scripts/function-digests.js from db/component-digests.json; do not edit)
 insert into app.route_fn_expected (component, digest) values
-  ('audit_copy', 'dc65acc7ebb55269abd150bc2d012a1688451b4b1d3bb67c741c1a5a97c34605'),
+  ('audit_copy', 'a9849992c9783306e6b4702596648e96d138258e26d1b16dc2125b5265722e39'),
   ('classifier', '5daa52740683ace950d720e7afb50dc48b7bbcf020fb02be66b707f5e28e0082'),
   ('cso', 'a481ac37df7dadd89ff2d8e4529826d4bc71fdb9130301b6128169c86bc45ff4'),
   ('exploit_researcher', '345546ae91d4f33e7ae85db63d81f425c942a4c7cd50bb53f47420d3a8be61cd'),

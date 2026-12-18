@@ -78,7 +78,7 @@ test('L3: the policies describe the site\'s own sign-in (Aaron, Oct 28) as it is
   assert.match(p, /in our audit log, which is kept after you delete your account/);
   assert.match(p, /doesn't erase what our checks keep about your GitHub posts/);
   // 026: the behaviour watch's keyed hashes, and that it never refuses.
-  assert.match(p, /<strong>Behaviour watch<\/strong>: to spot an account being taken over/);
+  assert.match(p, /<strong>Behavior watch<\/strong>: to spot an account being taken over/);
   assert.match(p, /once it has gone 90 days unseen, and all of them with your account/);
   assert.match(p, /nothing is refused or blocked for it/);
   // 053 (the STIG, V-222432): the one exception, said where the watch is described and in the terms.

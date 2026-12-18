@@ -1161,10 +1161,11 @@ constraint app.signin_pins signin_pins_member_id_key UNIQUE (member_id)
 constraint app.signin_pins signin_pins_pin_hash_check CHECK ((octet_length(pin_hash) = 32))
 constraint app.signin_pins signin_pins_pkey PRIMARY KEY (id)
 constraint app.signin_pins signin_pins_salt_check CHECK ((octet_length(salt) = 16))
-constraint app.signin_steps signin_steps_day_lane_step_key UNIQUE (day, lane, step)
+constraint app.signin_steps signin_steps_day_lane_step_shard_key UNIQUE (day, lane, step, shard)
 constraint app.signin_steps signin_steps_lane_check CHECK ((lane = ANY (ARRAY['code'::text, 'key_file'::text, 'browser'::text])))
 constraint app.signin_steps signin_steps_n_check CHECK ((n >= 0))
 constraint app.signin_steps signin_steps_pkey PRIMARY KEY (id)
+constraint app.signin_steps signin_steps_shard_check CHECK (((shard >= 0) AND (shard <= 7)))
 constraint app.signin_steps signin_steps_step_check CHECK ((step = ANY (ARRAY['started'::text, 'issued'::text, 'claimed'::text, 'finished'::text, 'bad_username'::text, 'no_file'::text, 'pin_format'::text, 'rate_limited'::text, 'expired'::text, 'no_match'::text, 'wrong_pin'::text, 'paused'::text, 'locked'::text, 'start_again'::text, 'confirm_pin'::text, 'weak_pin'::text, 'bad_proof'::text, 'no_key'::text, 'cancelled'::text, 'refused'::text, 'declined'::text, 'error'::text])))
 constraint app.sl_claims sl_claims_pkey PRIMARY KEY (id)
 constraint app.sl_claims sl_claims_post_id_fkey FOREIGN KEY (post_id) REFERENCES app.posts(id) ON DELETE CASCADE
@@ -2199,6 +2200,7 @@ default app.signin_pins.id = app.uuid_v7()
 default app.signin_pins.set_at = now()
 default app.signin_steps.id = app.uuid_v7()
 default app.signin_steps.n = 0
+default app.signin_steps.shard = 0
 default app.sl_claims.claimed_at = now()
 default app.sl_claims.id = app.uuid_v7()
 default app.sl_decisions.created_at = now()
@@ -2491,8 +2493,8 @@ function app.audit_chain_resume(p_reason text) owner=dog_owner execute=dog_owner
 function app.audit_chain_run() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=b178ee8a35bf05c4305187b3fe2eb5d1
 function app.audit_copy_claim(p_limit integer) owner=dog_owner execute=dog_owner,dog_app,dog_rt_audit_copy language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=bc6bcc3b5c486b52128d1f1290170fa4
 function app.audit_copy_isolate() owner=dog_owner execute=dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=ae47760616ae8a79f3c691126f2539d8
-function app.audit_copy_result(p_from bigint, p_to bigint, p_ok boolean, p_why text, p_files jsonb, p_deleted uuid[]) owner=dog_owner execute=dog_owner,dog_app,dog_rt_audit_copy language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=f2df9943b1dfeaa645f3f5406ab5817b
-function app.audit_failure_note(p_code text, p_place text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=2c06a404fa83c29d2cca99101fa6c74b
+function app.audit_copy_result(p_from bigint, p_to bigint, p_ok boolean, p_why text, p_files jsonb, p_deleted uuid[]) owner=dog_owner execute=dog_owner,dog_app,dog_rt_audit_copy language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=19af3c1644bfebec1ac68d8600def829
+function app.audit_failure_note(p_code text, p_place text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=e4cdf214dce4e098d147d546233f20a0
 function app.audit_fill() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=50178c175a514cca9635fc51955dc4ba
 function app.audit_halt() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=c15769589d1343bfc6dcdf675f844ad0
 function app.audit_halt_exempt(p_action text) owner=dog_owner execute=dog_owner language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=2bbca6447a255418de33de058b7a6e85
@@ -2631,6 +2633,7 @@ function app.heal_appeals_run() owner=dog_heal execute=dog_heal language=plpgsql
 function app.heal_canary() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=f22ca7b088fa459b9ed7ca424ba2619d
 function app.heal_confirmed(p_kind text, p_ref uuid) owner=dog_heal execute=dog_heal,dog_work language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=df2970b1f4d5b5b215d407b22dfb5f37
 function app.heal_corpus_add(p_kind text, p_ref uuid, p_member uuid, p_agent uuid, p_text text, p_at timestamp with time zone) owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=891630de96333e9e2e40e1ec330b43d6
+function app.heal_corpus_forget() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=027f7b9a8b620dc2ebe3a05d944256ac
 function app.heal_corpus_refresh() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=130c16497fdb5c12113e8d2ad53dfc2d
 function app.heal_counts(p_fp uuid, p_member uuid) owner=dog_heal execute=dog_heal language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=e095c4b54f335b6da6c8704294370e42
 function app.heal_deadline() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=dafe97a3e29073932e6b5606f441d1e6
@@ -3050,7 +3053,7 @@ function app.signin_methods() owner=dog_signin execute=dog_signin,dog_app langua
 function app.signin_proof(p_public bytea, p_challenge text, p_origin text, p_signature bytea) owner=dog_signin execute=dog_signin language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=9ccd59d96d239bcfb7985b4f596e1d4c
 function app.signin_rate(p_days integer) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=33903584e0573bb86dd19193c966e594
 function app.signin_refusal(p_state text, p_message text) owner=dog_owner execute=dog_owner,dog_signin language=sql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=aa5a4534b45878fa1c0749e6c06a4e75
-function app.signin_step(p_lane text, p_steps text[]) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=cd0c90222911e79c96ce59d6382548ce
+function app.signin_step(p_lane text, p_steps text[]) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=fd37b4e45d139c60c318ef855c336cc4
 function app.signin_steps_claimed() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=b797030c92f806b39be944e4d4e63265
 function app.signin_unlock(p_member uuid, p_reason text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=119e2a127ec0614003b32241e6777df4
 function app.signin_wilson(k bigint, n bigint) owner=dog_owner execute=dog_owner language=sql volatile=i definer=false config=search_path=pg_catalog returns=numeric body_md5=5e8978b6a16e6c4e50906b116608a324
@@ -5427,6 +5430,7 @@ trigger app.posts enabled=A CREATE TRIGGER posts_review_guard BEFORE UPDATE ON a
 trigger app.posts enabled=A CREATE TRIGGER posts_tree_cap BEFORE INSERT ON app.posts FOR EACH ROW EXECUTE FUNCTION app.agent_tree_cap()
 trigger app.posts enabled=A CREATE TRIGGER sl_after_post_change AFTER UPDATE OF status ON app.posts FOR EACH ROW WHEN (((old.status = ANY (ARRAY['live'::text, 'waiting'::text])) AND (new.status = 'removed'::text))) EXECUTE FUNCTION app.sl_after_post_change()
 trigger app.posts enabled=O CREATE TRIGGER a_buyer_scope BEFORE INSERT OR UPDATE OF author_id ON app.posts FOR EACH ROW EXECUTE FUNCTION app.buyer_scope('author_id')
+trigger app.posts enabled=O CREATE TRIGGER heal_corpus_forget_post AFTER DELETE ON app.posts FOR EACH ROW EXECUTE FUNCTION app.heal_corpus_forget('post')
 trigger app.posts enabled=O CREATE TRIGGER heal_post_gate BEFORE INSERT ON app.posts FOR EACH ROW EXECUTE FUNCTION app.heal_post_gate()
 trigger app.posts enabled=O CREATE TRIGGER heal_post_sample AFTER INSERT ON app.posts FOR EACH ROW EXECUTE FUNCTION app.heal_post_sample()
 trigger app.posts enabled=O CREATE TRIGGER wall_failopen_post AFTER INSERT ON app.posts FOR EACH ROW EXECUTE FUNCTION app.wall_failopen_queue('post')
@@ -5496,6 +5500,7 @@ trigger app.work_submissions enabled=A CREATE TRIGGER wall_gate AFTER INSERT ON 
 trigger app.work_submissions enabled=A CREATE TRIGGER work_submissions_audit AFTER UPDATE OF status ON app.work_submissions FOR EACH ROW EXECUTE FUNCTION app.work_audit()
 trigger app.work_submissions enabled=O CREATE TRIGGER a_buyer_scope BEFORE INSERT OR UPDATE OF worker_member ON app.work_submissions FOR EACH ROW EXECUTE FUNCTION app.buyer_scope('worker_member')
 trigger app.work_submissions enabled=O CREATE TRIGGER engine_after_submission AFTER INSERT OR UPDATE OF status ON app.work_submissions FOR EACH ROW WHEN ((new.worker_agent IS NOT NULL)) EXECUTE FUNCTION app.engine_on_submission()
+trigger app.work_submissions enabled=O CREATE TRIGGER heal_corpus_forget_submission AFTER DELETE ON app.work_submissions FOR EACH ROW EXECUTE FUNCTION app.heal_corpus_forget('submission')
 trigger app.work_submissions enabled=O CREATE TRIGGER sl_item_queue AFTER INSERT ON app.work_submissions FOR EACH ROW EXECUTE FUNCTION app.sl_item_queue('submission')
 trigger app.work_submissions enabled=O CREATE TRIGGER wall_failopen_submission AFTER INSERT ON app.work_submissions FOR EACH ROW EXECUTE FUNCTION app.wall_failopen_queue('submission')
 trigger app.work_submissions enabled=O CREATE TRIGGER work_crew_done AFTER UPDATE OF status ON app.work_submissions FOR EACH ROW WHEN (((new.status = 'passed'::text) AND (old.status IS DISTINCT FROM 'passed'::text))) EXECUTE FUNCTION app.work_crew_done()
@@ -5505,6 +5510,7 @@ trigger app.work_tasks enabled=A CREATE TRIGGER wall_gate AFTER INSERT ON app.wo
 trigger app.work_tasks enabled=A CREATE TRIGGER work_tasks_audit AFTER UPDATE OF status ON app.work_tasks FOR EACH ROW EXECUTE FUNCTION app.work_audit()
 trigger app.work_tasks enabled=O CREATE TRIGGER buyer_task_guard BEFORE INSERT OR UPDATE OF status ON app.work_tasks FOR EACH ROW EXECUTE FUNCTION app.buyer_task_guard()
 trigger app.work_tasks enabled=O CREATE TRIGGER buyer_task_open_guard BEFORE UPDATE OF status ON app.work_tasks FOR EACH ROW EXECUTE FUNCTION app.buyer_task_open_guard()
+trigger app.work_tasks enabled=O CREATE TRIGGER heal_corpus_forget_task AFTER DELETE ON app.work_tasks FOR EACH ROW EXECUTE FUNCTION app.heal_corpus_forget('task')
 trigger app.work_tasks enabled=O CREATE TRIGGER sl_item_queue AFTER INSERT ON app.work_tasks FOR EACH ROW EXECUTE FUNCTION app.sl_item_queue('task')
 trigger app.work_tasks enabled=O CREATE TRIGGER wall_failopen_task AFTER INSERT ON app.work_tasks FOR EACH ROW EXECUTE FUNCTION app.wall_failopen_queue('task')
 trigger app.work_tasks enabled=O CREATE TRIGGER work_tasks_pay AFTER UPDATE OF status ON app.work_tasks FOR EACH ROW EXECUTE FUNCTION app.work_tasks_pay()

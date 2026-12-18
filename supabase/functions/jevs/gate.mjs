@@ -363,6 +363,32 @@ async function siteBanned(t, keys, ids) {
   }
 }
 
+// The fingerprint keys read from Vault (index.ts), at most a minute old (109). The security review of 4dd89d7 (S4): a
+// refresh that fails (Vault unreachable, a key 1 missing, a bad row) keeps the last good keys and tries again in 10
+// seconds; requests never fail for it. Only the first read, with no good keys yet, can fail. rows: [{ name, k }].
+export const KEYS_MAX_AGE_MS = 60_000;
+export const KEYS_RETRY_MS = 10_000;
+export function keysFromRows(rows) {
+  const found = (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r.k === 'string' && r.k.length >= 32 && /^dog_fingerprint_key_[1-5]$/.test(String(r.name)))
+    .map((r) => ({ version: Number(String(r.name).slice(-1)), key: r.k })).sort((a, b) => b.version - a.version);
+  if (!found.some((k) => k.version === 1)) throw new Error('hash key missing from Vault');
+  return found;
+}
+export async function freshKeys(cache, read, now = Date.now()) {
+  if (cache.keys && now - cache.at <= KEYS_MAX_AGE_MS) return cache.keys;
+  try {
+    cache.keys = keysFromRows(await read());
+    cache.at = now;
+    cache.failures = 0;
+  } catch (e) {
+    if (!cache.keys) throw e;
+    cache.failures = (cache.failures || 0) + 1;
+    cache.at = now - KEYS_MAX_AGE_MS + KEYS_RETRY_MS;
+    if (cache.failures === 1) console.warn('jevs: the fingerprint keys could not be refreshed; the last good keys stay in use');
+  }
+  return cache.keys;
+}
+
 // keys: the fingerprint keys, [{ version, key }] (from Supabase Vault in production), newest first; { key } alone is key
 // 1 only (as before 109). Key 1 keys the gate's own records (a post's text, its domains, an erasure), so earlier posts
 // still compare with new ones; sign-in codes and fingerprints use every key (109).
@@ -383,7 +409,8 @@ export async function handle(sql, raw, { key, keys }) {
   const text = J.analyze(body);
   const bodyKey = await J.keyed(key, 'post:' + body);
   const domainKeys = await Promise.all(text.domains.map((d) => J.keyed(key, 'domain:' + d)));
-  const agentKeyHashes = await Promise.all(agentKeysIn(body).map(sha256hex));
+  // The post's title is scanned too, whatever the event (the security review of 4dd89d7, S3).
+  const agentKeyHashes = await Promise.all(agentKeysIn(String(ev.post.title || '') + '\n' + body).map(sha256hex));
 
   return sql.begin(async (t) => {
     await t`set local role dog_jevs`;
