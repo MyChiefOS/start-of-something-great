@@ -94,8 +94,23 @@ function componentDigests(root = ROOT) {
   return JSON.stringify(out, null, 2) + '\n';
 }
 
+// The same digests pinned in the database (Dec 18 review, finding 5): the rows between "-- pins:begin" and "-- pins:end"
+// in the migration that holds them (105 until it is applied; after that a new migration carries the markers).
+const PINS_IN = 'db/migrations/105_component_functions.sql';
+function pinned(root = ROOT, file = path.join(__dirname, '..', PINS_IN)) {
+  const text = fs.readFileSync(file, 'utf8');
+  const d = JSON.parse(componentDigests(root));
+  const block = '-- pins:begin (written by scripts/function-digests.js from db/component-digests.json; do not edit)\n'
+    + 'insert into app.route_fn_expected (component, digest) values\n'
+    + Object.keys(d).sort().map((k) => "  ('" + k + "', '" + d[k] + "')").join(',\n') + ';\n-- pins:end\n';
+  const at = text.indexOf('-- pins:begin');
+  const end = text.indexOf('-- pins:end\n');
+  if (at < 0 || end < at) throw new Error(PINS_IN + ' has no pins block');
+  return text.slice(0, at) + block + text.slice(end + '-- pins:end\n'.length);
+}
+
 if (require.main === module) {
-  const want = { ...build(), [COMPONENT_DIGESTS]: componentDigests() };
+  const want = { ...build(), [COMPONENT_DIGESTS]: componentDigests(), [PINS_IN]: pinned() };
   const repo = path.join(__dirname, '..');
   if (process.argv.includes('--check')) {
     const stale = Object.entries(want).filter(([f, text]) => !fs.existsSync(path.join(repo, f)) || fs.readFileSync(path.join(repo, f), 'utf8') !== text);
@@ -106,4 +121,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { componentDigests, COMPONENT_DIGESTS, build, functions, sources, digestOf, relativeImports, DIGEST_FILE, ROOT };
+module.exports = { componentDigests, COMPONENT_DIGESTS, PINS_IN, pinned, build, functions, sources, digestOf, relativeImports, DIGEST_FILE, ROOT };

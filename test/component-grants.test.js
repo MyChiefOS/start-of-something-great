@@ -35,7 +35,8 @@ let web, server, su, admin, worker, room, project;
 const q = (s) => su.unsafe(s);
 const timer = (fn) => db.tx(web, { actor: 'anon' }, fn);
 const as = (role, fn) => su.begin(async (t) => { await t.unsafe('set local role ' + role); return fn(t); });
-const D = 'ab'.repeat(32);
+// The digests 105 pins (Dec 18 review, finding 5): main's, from db/component-digests.json.
+const PINNED = require('../db/component-digests.json');
 
 const REVIEWERS = ['exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect'];
 const TRUST = [...REVIEWERS, 'classifier'];
@@ -62,7 +63,8 @@ const UNSCOPED = ['app.reviewer_second_claim(integer)', 'app.reviewer_second_rec
 // The site's own, which refuse an isolated component: dog_app keeps them.
 const SITE = ['app.reviewer_canary_claim_site(text)', 'app.reviewer_second_claim_site(text, integer)', 'app.reviewer_bench_claim_site(text, integer)',
   'app.reviewer_second_record_site(uuid, text, text, text, text)', 'app.reviewer_canary_record_site(uuid, text, text, text, text)',
-  'app.oversight_note_retry_site(text)', 'app.model_failover_note_site(text, uuid, text, jsonb)', 'app.reviewer_served_note_site(text, text, uuid, text)'];
+  'app.oversight_note_retry_site(text)', 'app.model_failover_note_site(text, uuid, text, jsonb)', 'app.reviewer_served_note_site(text, text, uuid, text)',
+  'app.oversight_claim_site(text, integer)', 'app.oversight_item_site(text, uuid)', 'app.oversight_record_site(text, uuid, text, text, text)'];
 // Each reviewer's and the classifier's own H1 entry points; and the notes for every component that calls a model.
 const TRUST_OWN = ['app.rt_canary_claim()', 'app.rt_second_claim(integer)', 'app.rt_bench_claim(integer)', 'app.rt_second_record(uuid, text, text, text, text)',
   'app.rt_canary_record(uuid, text, text, text, text)', 'app.rt_served_note(text, uuid, text)'];
@@ -98,7 +100,7 @@ async function reviewersOn() {
     update app.oversight_settings set monthly_cap_cents = null; update app.oversight_roles set mode = 'on', daily_call_cap = 500;
     alter table app.oversight_roles enable row level security; alter table app.oversight_settings enable row level security`);
 }
-const isolate = async (comp) => (await timer((t) => t`select app.route_fn_isolate(${comp}, ${D}) as r`))[0].r;
+const isolate = async (comp) => (await timer((t) => t`select app.route_fn_isolate(${comp}, ${PINNED[comp]}) as r`))[0].r;
 
 test.before(async () => {
   server = postgres(SERVER, { max: 1, ssl: false, onnotice: () => {} });
@@ -223,7 +225,15 @@ test('GR6: after the migration and before the site redeploys, the old site code\
 test('GR4: staged: one component isolated takes the unscoped originals from the site; the site\'s own refuse that component and still serve the others', async () => {
   assert.strictEqual(await isolate('exploit_researcher'), true);
   assert.deepStrictEqual(await rights('dog_app', UNSCOPED), all(UNSCOPED, false), 'the originals that take any role leave the site at the first isolation');
-  assert.deepStrictEqual(await rights('dog_app', REVIEWER_SHARED), all(REVIEWER_SHARED, true), '077\'s go with the fourth reviewer');
+  // Dec 18 review, finding 3: 077's claim, read and record took any reviewer, so they leave the site now too, not with the
+  // fourth reviewer; the site's own wrappers refuse the isolated reviewer and still serve the others.
+  assert.deepStrictEqual(await rights('dog_app', REVIEWER_SHARED), all(REVIEWER_SHARED, false), '077\'s leave at the first isolation');
+  const u = crypto.randomUUID();
+  await assert.rejects(timer((t) => t`select * from app.oversight_claim('exploit_researcher', 3)`), /permission denied/);
+  await assert.rejects(timer((t) => t`select * from app.oversight_claim_site('exploit_researcher', 3)`), /runs only in its own function/);
+  await assert.rejects(timer((t) => t`select app.oversight_item_site('exploit_researcher', ${u}::uuid)`), /runs only in its own function/);
+  await assert.rejects(timer((t) => t`select app.oversight_record_site('exploit_researcher', ${u}::uuid, 'ok', 'x', null)`), /runs only in its own function/);
+  await timer((t) => t`select * from app.oversight_claim_site('quality_assurance', 3)`);
   await second('exploit_researcher');
   const other = await second('quality_assurance');
   await assert.rejects(timer((t) => t`select * from app.reviewer_second_claim_site('exploit_researcher', 3)`), /runs only in its own function/);
@@ -252,4 +262,15 @@ test('GR5: all eight isolated: the site holds no component\'s claim, read, recor
   for (const f of ['app.reviewer_trust_tick()', 'app.sec_run()', 'app.route_fn_note(text, text, integer, integer)', 'app.reach_tick()']) assert.strictEqual(await can('dog_app', f), true, f);
   const found = (await checks.problems(su)).filter((p) => /\(S1\)/.test(p));
   assert.deepStrictEqual(found, [], 'the coverage check accepts the isolated state');
+});
+
+test('GR7 (Dec 18 review, finding 5): a component is isolated only by the digest 105 pinned; the pins are main\'s, and only the owner writes them', async () => {
+  await assert.rejects(timer((t) => t`select app.route_fn_isolate('cso', ${'ab'.repeat(32)})`), /not the digest this migration pinned/);
+  const rows = await q(`select component, digest from app.route_fn_expected order by component`);
+  assert.deepStrictEqual(Object.fromEntries(rows.map((r) => [r.component, r.digest])), PINNED, 'the database pins what db/component-digests.json says');
+  for (const role of ['dog_app', 'dog_work', 'dog_public', ...Object.values(ROLE)]) {
+    const [{ w }] = await q(`select has_table_privilege('${role}', 'app.route_fn_expected', 'insert') or has_table_privilege('${role}', 'app.route_fn_expected', 'update')
+      or has_table_privilege('${role}', 'app.route_fn_expected', 'delete') as w`);
+    assert.strictEqual(w, false, role + ' can\'t write the pins');
+  }
 });

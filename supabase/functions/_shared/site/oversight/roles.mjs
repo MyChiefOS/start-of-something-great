@@ -117,18 +117,19 @@ const envFor = (runTx) => (own(runTx) ? {} : undefined);
 // own database role. The entry points (app.rv_claim, rv_item, rv_record) take the reviewer from the role in force,
 // never from an argument, so one reviewer's function can't read or answer as another; once its function is isolated (105), the site's login can't at all.
 // site: true is the site's own run of a reviewer whose function isn't isolated yet (105: until its function answers with
-// main's digest), through 077's functions, which take the reviewer as an argument and which dog_app keeps until then.
+// main's digest), through app.oversight_*_site, which take the reviewer as an argument and refuse one that is isolated
+// (Dec 18 review, finding 3). 077's own functions leave dog_app at the first isolation.
 async function reviewRole(runTx, token, role, { fetchImpl, site = false } = {}) {
   if (!Object.hasOwn(ROLES, role) || !token) return 0;
   let items = [];
   try {
-    items = await runTx({ actor: 'anon' }, (t) => (site ? t`select * from app.oversight_claim(${role}, 3)` : t`select * from app.rv_claim(3)`));
+    items = await runTx({ actor: 'anon' }, (t) => (site ? t`select * from app.oversight_claim_site(${role}, 3)` : t`select * from app.rv_claim(3)`));
   } catch { items = []; }
   let calls = 0;
   for (const it of items) {
     let text = '';
     try {
-      const [row] = await runTx({ actor: 'anon' }, (t) => (site ? t`select app.oversight_item(${role}, ${it.submission_id}::uuid) as d`
+      const [row] = await runTx({ actor: 'anon' }, (t) => (site ? t`select app.oversight_item_site(${role}, ${it.submission_id}::uuid) as d`
         : t`select app.rv_item(${it.submission_id}::uuid) as d`));
       if (row && row.d) text = JSON.stringify(row.d);
     } catch { text = ''; }
@@ -136,7 +137,7 @@ async function reviewRole(runTx, token, role, { fetchImpl, site = false } = {}) 
     calls++;
     await served(runTx, role, 'submission', it.submission_id, out);
     try {
-      await runTx({ actor: 'anon' }, (t) => (site ? t`select app.oversight_record(${role}, ${it.submission_id}::uuid, ${out.verdict || null}, ${out.reason || null}, ${out.error || null})`
+      await runTx({ actor: 'anon' }, (t) => (site ? t`select app.oversight_record_site(${role}, ${it.submission_id}::uuid, ${out.verdict || null}, ${out.reason || null}, ${out.error || null})`
         : t`select app.rv_record(${it.submission_id}::uuid, ${out.verdict || null}, ${out.reason || null}, ${out.error || null})`));
     } catch { /* stays pending */ }
   }

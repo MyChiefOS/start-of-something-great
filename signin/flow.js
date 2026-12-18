@@ -105,7 +105,7 @@ function make(deps) {
   const formKey = config.sessionKey ? c.subkey(config.sessionKey, 'form time') : null;
   const regionKey = config.sessionKey ? c.subkey(config.sessionKey, 'region confirmation') : null;
   // Dec 18 audit: during a SESSION_SECRET rotation, a value sealed with the previous key still opens (sealing is always
-  // with the current key), and each such use is counted, and alerts past the overlap (signin/rotation.js). Never refused.
+  // with the current key) until KEY_ROTATION_ENDS plus 2 hours, then not (signin/rotation.js); each use is counted.
   const previousKey = (purpose) => (config.sessionKey && config.sessionKeyPrevious ? c.subkey(config.sessionKeyPrevious, purpose) : null);
   const previousKeys = { 'oauth state': previousKey('oauth state'), 'form time': previousKey('form time'), 'region confirmation': previousKey('region confirmation') };
   const openSealed = (purpose, key, sealed) => {
@@ -113,8 +113,8 @@ function make(deps) {
     const now = c.open(key, sealed);
     if (now !== null || !previousKeys[purpose]) return now;
     const old = c.open(previousKeys[purpose], sealed);
-    if (old !== null) rotation.used('SESSION_SECRET');
-    return old;
+    if (old === null) return null;
+    return rotation.used('SESSION_SECRET') ? old : null;
   };
   const keys = config.fingerprintKeys;
 

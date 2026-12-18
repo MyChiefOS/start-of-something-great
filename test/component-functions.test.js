@@ -241,15 +241,15 @@ test('CF8: the timer isolates a component only when its function answers 200 wit
     set role dog_jevs; grant execute on function app.sl_claim(integer), app.sl_decide(uuid, text, text, text, jsonb, integer, text, boolean, text, integer) to dog_app; reset role`);
 });
 
-test('CF9: before isolation the site keeps its rights; the reviewers\' shared functions go only with the fourth; once all eight are isolated the site\'s login can no longer claim, read or answer for any of them', async () => {
+test('CF9: before isolation the site keeps its rights; the reviewers\' shared functions leave at the first isolation (the site uses *_site); once all eight are isolated the site\'s login can no longer claim, read or answer for any of them', async () => {
   const u = crypto.randomUUID();
-  const D = 'd'.repeat(64);
-  const isolate = async (comp) => (await timer((t) => t`select app.route_fn_isolate(${comp}, ${D}) as r`))[0].r;
+  const PINNED = require('../db/component-digests.json');
+  const isolate = async (comp) => (await timer((t) => t`select app.route_fn_isolate(${comp}, ${PINNED[comp]}) as r`))[0].r;
   // Before: the site's timer still runs the steps itself (105 keeps dog_app's rights until a function answers).
   await timer((t) => t`select * from app.tl_claim(3)`);
   await timer((t) => t`select * from app.oversight_claim('exploit_researcher', 3)`);
   for (const r of ['exploit_researcher', 'penetration_tester', 'quality_assurance']) assert.strictEqual(await isolate(r), true);
-  await timer((t) => t`select * from app.oversight_claim('solution_architect', 3)`); // three of four: still the site's
+  await timer((t) => t`select * from app.oversight_claim_site('solution_architect', 3)`); // not isolated: still the site's (through *_site)
   assert.strictEqual(await isolate('exploit_researcher'), false, 'once only');
   for (const r of ['solution_architect', 'classifier', 'second_look', 'third_look', 'cso']) assert.strictEqual(await isolate(r), true);
   const [{ list }] = await timer((t) => t`select app.route_fn_isolated_list() as list`);
@@ -257,7 +257,7 @@ test('CF9: before isolation the site keeps its rights; the reviewers\' shared fu
   const [{ k }] = await q(`select count(*)::int as k from app.notices where dedupe_key like 'route-fn-isolated:%'`);
   assert.strictEqual(k, 8, 'one notice per component isolated');
   await assert.rejects(timer((t) => t`select app.route_fn_isolate('cso', 'not a digest')`), /bad digest/);
-  await assert.rejects(db.tx(web, { actor: 'member', memberId: worker.id, session: worker.session }, (t) => t`select app.route_fn_isolate('cso', ${D})`), /only the site's timer/);
+  await assert.rejects(db.tx(web, { actor: 'member', memberId: worker.id, session: worker.session }, (t) => t`select app.route_fn_isolate('cso', ${PINNED.cso})`), /only the site's timer/);
   const calls = [
     (t) => t`select * from app.oversight_claim('exploit_researcher', 3)`,
     (t) => t`select app.oversight_item('exploit_researcher', ${u}::uuid)`,
@@ -276,6 +276,9 @@ test('CF9: before isolation the site keeps its rights; the reviewers\' shared fu
     (t) => t`select app.tl_read(${u}::uuid, 'https://example.com', ${'a'.repeat(64)})`
   ];
   for (const fn of calls) await assert.rejects(timer(fn), /permission denied/, fn.toString());
+  // The site's wrappers refuse an isolated reviewer (Dec 18 review, finding 3).
+  await assert.rejects(timer((t) => t`select * from app.oversight_claim_site('exploit_researcher', 3)`), /runs only in its own function/);
+  await assert.rejects(timer((t) => t`select app.oversight_record_site('exploit_researcher', ${u}::uuid, 'ok', 'x', null)`), /runs only in its own function/);
   // Nor can one component use another's: the CSO's role can't run a reviewer's entry points or Second Look's claim.
   await assert.rejects(as('dog_rt_cso', (t) => t`select * from app.rv_claim(3)`), /permission denied/);
   await assert.rejects(as('dog_rt_cso', (t) => t`select * from app.sl_item_claim(3)`), /permission denied/);
@@ -284,3 +287,24 @@ test('CF9: before isolation the site keeps its rights; the reviewers\' shared fu
   await assert.rejects(web.begin(async (t) => { await t.unsafe('set local role dog_rt_cso'); }), /permission denied/);
 });
 
+
+test('CF10 (Dec 18 review, minor a): the eight are asked at once with one wait cap, and the site\'s own steps stop starting past the budget, so the rest of /api/cron keeps its time', async () => {
+  const comps = require('../db/components');
+  assert.ok(comps.WAIT_MS <= 90000 && comps.BUDGET_MS <= 150000, 'well inside the route\'s 300 seconds');
+  // Functions that never answer: all eight are waited on together, for the cap, not one after another.
+  const hang = (url, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(Object.assign(new Error('t'), { name: 'TimeoutError' }))));
+  const runTx = async (_o, fn) => fn((strings) => (strings.join('').includes('route_fn_isolated_list') ? [{ list: [] }] : [{ r: false }]));
+  const steps = [];
+  const step = async (c) => { steps.push(c); await new Promise((r) => setTimeout(r, 30)); };
+  const t0 = Date.now();
+  const out = await comps.run(runTx, 'x'.repeat(40), { fetchImpl: hang, env: {}, waitMs: 200, budgetMs: 260, step });
+  const took = Date.now() - t0;
+  assert.ok(took < 200 * 2 + 200, 'one wait for all eight, not eight in a row: ' + took + ' ms');
+  assert.deepStrictEqual(Object.values(out.results).map((r) => r.outcome), Array(8).fill('timeout'));
+  assert.ok(steps.length >= 1 && steps.length < 8, 'some site steps ran, the rest were deferred: ' + steps.length);
+  assert.deepStrictEqual([...steps, ...out.deferred], comps.COMPONENTS, 'each step either ran or waits for the next minute');
+  // And /api/cron still reaches the Wall's appeal recheck and the healer after the components (their order in the route).
+  const src = require('fs').readFileSync(require.resolve('../api/cron.js'), 'utf8');
+  const i = src.indexOf("require('../db/components').run");
+  assert.ok(i > 0 && src.indexOf('app.wall_recheck_run()') > i && src.indexOf('app.heal_run()') > i);
+});

@@ -149,3 +149,13 @@ test('KEV: the daily watch runs the check in the dependency audit, and a crash s
   assert.match(step, /GH_TOKEN: \$\{\{ github\.token \}\}/);
   assert.ok(step.indexOf('report "the site') < step.indexOf('node scripts/kev.js'), 'after the audits it reads');
 });
+
+test('Dec 18 review, minor c: the role-switch rule (identity-only-in-db) covers .mjs too; the only excluded .mjs files are the reviewed Edge Functions', () => {
+  const y = read('.semgrep/database.yml');
+  const rule = y.slice(y.indexOf('- id: dayonegreat.db.identity-only-in-db'), y.indexOf('- id: dayonegreat.routeb.identity-token-only-to-broker'));
+  assert.match(rule, /include: \['\*\.js', '\*\.mjs'\]/);
+  const excluded = (rule.match(/supabase\/functions\/[^\s,\]]+\.mjs/g) || []).sort();
+  assert.deepStrictEqual(excluded, ['supabase/functions/_shared/preview-seed.mjs', 'supabase/functions/_shared/rt-component.mjs', 'supabase/functions/dog-copy/copy.mjs',
+    'supabase/functions/dog-github/core.mjs', 'supabase/functions/dog-migrate/core.mjs', 'supabase/functions/dog-pay/core.mjs', 'supabase/functions/jevs/gate.mjs']);
+  assert.ok(!/supabase\/functions\/_shared\/site/.test(rule), 'the site\'s generated modules are never excluded');
+});

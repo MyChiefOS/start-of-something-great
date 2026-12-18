@@ -15,15 +15,21 @@ const { functionsBase } = require('./sitekeys');
 const EXPECTED = require('./component-digests.json');
 
 const COMPONENTS = ['exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect', 'classifier', 'second_look', 'third_look', 'cso'];
-const TIMEOUT_MS = 200000;
+// The timer's budget (Dec 18 review, minor a): the eight are asked at once and waited on for at most WAIT_MS together;
+// the site's own steps for components not isolated yet stop starting once BUDGET_MS has passed since this run began. So
+// this part can't take more than about BUDGET_MS of the route's 300 seconds, and everything /api/cron runs after it
+// (the wiki, Earned Reach, the Wall's appeal recheck, the fail-open recheck, the healer, the security agents) still runs.
+// A step not started waits for the next minute, as a failed one does.
+const WAIT_MS = 90000;
+const BUDGET_MS = 150000;
 const functionName = (c) => 'dog-rt-' + c.replace(/_/g, '-');
 // The functions' base address: the same fixed choice as the key broker's (db/sitekeys.js functionsBase).
 const base = (env = process.env) => functionsBase(env);
 
-async function one(fetchImpl, url, token) {
+async function one(fetchImpl, url, token, waitMs = WAIT_MS) {
   try {
     const r = await fetchImpl(url, { method: 'POST', redirect: 'error', headers: { authorization: 'Bearer ' + token, 'content-length': '0' },
-      signal: AbortSignal.timeout(TIMEOUT_MS) });
+      signal: AbortSignal.timeout(waitMs) });
     let calls = 0;
     try { const b = await r.json(); calls = Number(b && b.calls) || 0; } catch { /* counts only */ }
     let digest = null;
@@ -44,13 +50,14 @@ function siteStep(component, runTx, token, opts) {
   return roles.reviewerStep(runTx, token, component, opts);
 }
 
-async function run(runTx, token, { fetchImpl = fetch, env = process.env, expected = EXPECTED } = {}) {
+async function run(runTx, token, { fetchImpl = fetch, env = process.env, expected = EXPECTED, waitMs = WAIT_MS, budgetMs = BUDGET_MS, step = siteStep } = {}) {
+  const started = Date.now();
   const at = base(env);
   if (!at || typeof token !== 'string' || token.length < 20) return { asked: 0 };
   let isolated = [];
   try { [{ list: isolated }] = await runTx({ actor: 'anon' }, (t) => t`select app.route_fn_isolated_list() as list`); } catch { isolated = []; }
   isolated = new Set(Array.isArray(isolated) ? isolated : []);
-  const got = await Promise.all(COMPONENTS.map((c) => one(fetchImpl, at + '/' + functionName(c), token)));
+  const got = await Promise.all(COMPONENTS.map((c) => one(fetchImpl, at + '/' + functionName(c), token, waitMs)));
   const newly = [];
   for (let i = 0; i < COMPONENTS.length; i++) {
     const c = COMPONENTS[i];
@@ -65,10 +72,12 @@ async function run(runTx, token, { fetchImpl = fetch, env = process.env, expecte
     }
   }
   const onSite = COMPONENTS.filter((c) => !isolated.has(c));
+  const deferred = [];
   for (const c of onSite) {
-    try { await siteStep(c, runTx, token, { fetchImpl }); } catch { /* logs nothing (027); the next minute tries again */ }
+    if (Date.now() - started >= budgetMs) { deferred.push(c); continue; }
+    try { await step(c, runTx, token, { fetchImpl }); } catch { /* logs nothing (027); the next minute tries again */ }
   }
-  return { asked: COMPONENTS.length, isolated: [...isolated].sort(), newly, onSite, results: Object.fromEntries(COMPONENTS.map((c, i) => [c, got[i]])) };
+  return { asked: COMPONENTS.length, isolated: [...isolated].sort(), newly, onSite, deferred, results: Object.fromEntries(COMPONENTS.map((c, i) => [c, got[i]])) };
 }
 
-module.exports = { run, base, functionName, siteStep, COMPONENTS };
+module.exports = { run, base, functionName, siteStep, COMPONENTS, WAIT_MS, BUDGET_MS };

@@ -36,9 +36,16 @@ rules:
     request act as another on a pooled connection.
   languages: [generic]
   severity: ERROR
+  # *.mjs since the Dec 18 review (minor c): the site's generated modules and the Edge Functions too. The excluded
+  # Edge Functions each switch to their own fixed role with SET LOCAL ROLE (or set_config(..., true)) inside one
+  # transaction of their own connection, never the site's pooled one, as reviewed with each: the component functions
+  # (105), dog-github (055), dog-migrate (the runner), dog-pay, the JEVs gate, dog-copy and the preview seed (RK141).
   paths:
-    include: ['*.js']
-    exclude: [db/index.js, scripts/migrate.js, scripts/setup-production.js, test/, redteam/copy.js]
+    include: ['*.js', '*.mjs']
+    exclude: [db/index.js, scripts/migrate.js, scripts/setup-production.js, test/, redteam/copy.js,
+      supabase/functions/_shared/rt-component.mjs, supabase/functions/dog-github/core.mjs, supabase/functions/dog-migrate/core.mjs,
+      supabase/functions/dog-pay/core.mjs, supabase/functions/jevs/gate.mjs, supabase/functions/dog-copy/copy.mjs,
+      supabase/functions/_shared/preview-seed.mjs]
   pattern-regex: (?i)(set_config|app\.(actor|member_id|agent_id|note|fresh|session)\b|\bset\s+(local\s+)?(session|role|app\.)|\breset\s+(role|session)\b|\bwith\s+hold\b|\bcreate\s+temp)
 - id: dayonegreat.routeb.identity-token-only-to-broker
   message: Vercel's identity token proves the site to the key broker (route B). Read it only in db/sitekeys.js, which

@@ -158,6 +158,36 @@ create table app.route_fn_isolated (
 alter table app.route_fn_isolated enable row level security;
 alter table app.route_fn_isolated force row level security;
 grant select, insert on app.route_fn_isolated to dog_work;
+
+-- The digest each component's function must answer with before it is isolated (Dec 18 review, finding 5): main's, as
+-- reviewed in this migration, so a function deployed from any other code can't take a component off the site. Written
+-- only here, as the owner; dog_work (app.route_fn_isolate) reads it. scripts/function-digests.js writes the rows below
+-- from db/component-digests.json and --check fails if they differ. Once 105 is applied, a change to a component's
+-- digest needs a new migration that updates these rows (as the owner); until then the changed function isn't isolated
+-- and the site keeps doing its step (alerts only).
+create table app.route_fn_expected (
+  id uuid primary key default app.uuid_v7(),
+  component text not null unique check (component in ('exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect',
+                                                       'classifier', 'second_look', 'third_look', 'cso')),
+  digest text not null check (char_length(digest) = 64 and digest ~ '^[0-9a-f]{64}$'),
+  set_at timestamptz not null default now()
+);
+-- pins:begin (written by scripts/function-digests.js from db/component-digests.json; do not edit)
+insert into app.route_fn_expected (component, digest) values
+  ('classifier', '4d5c376b1bcbae5caffcbb60bd17569263dd3465d1512f60feccf3ee5d826a02'),
+  ('cso', '71bc8509acc548cc4a8523237086cc29f7c274e696b596def3299f75d60466e4'),
+  ('exploit_researcher', '5b87727ec22fd378a0c09086d682e2f016a85407e4a615493c94a24879191a1c'),
+  ('penetration_tester', '44147159efc1a691a0aaacc2bd3faed04b735fc8b503fb8b071c5f7648317668'),
+  ('quality_assurance', '2de42b9010497745b6849f93824422a1748fd8e4d76262d0bf09245362d14205'),
+  ('second_look', 'e592f4ca750201dbbab181b9edcbbf25b655b46cc16a3510ebe48f55f8cb906d'),
+  ('solution_architect', '00377107e982d74abe32c2576cbed7e57d9b1fc48833d97827ceddfee2837a21'),
+  ('third_look', '589551da897a02e2209dfd297b8ae96a7e047e282b42787dcca4573b78c61ff6');
+-- pins:end
+alter table app.route_fn_expected enable row level security;
+alter table app.route_fn_expected force row level security;
+create policy route_fn_expected_owner on app.route_fn_expected for all to dog_owner using (true) with check (true);
+grant select on app.route_fn_expected to dog_work;
+create policy route_fn_expected_read on app.route_fn_expected for select to dog_work using (true);
 create policy route_fn_isolated_work on app.route_fn_isolated for all to dog_work using (true) with check (true);
 reset role;
 
@@ -176,17 +206,21 @@ revoke create on schema app from dog_jevs;
 
 set local role dog_work;
 -- The site's timer, after a component's function answered 200 with the digest main's code expects (db/components.js
--- compares it with db/component-digests.json): that component's functions are taken from dog_app, once and for good.
--- The four reviewers share one claim and record, so those go when the last of the four is isolated (until then the
--- site still runs only the reviewers whose function isn't isolated). Returns whether this call isolated it.
+-- compares it with db/component-digests.json, and this function with the digests pinned above): that component's
+-- functions are taken from dog_app, once and for good. The four reviewers share 077's claim, read and record, which take
+-- the reviewer as an argument: those go from dog_app at the first isolation, and the site runs a reviewer not isolated
+-- yet through app.oversight_*_site, which refuse an isolated one (Dec 18 review, finding 3). Returns whether this call
+-- isolated it.
 create function app.route_fn_isolate(p_component text, p_digest text) returns boolean
 language plpgsql security definer set search_path = pg_catalog as $$
-declare n integer;
 begin
   if app.actor_kind() <> all (array['anon', 'system']) then
     raise exception 'only the site''s timer isolates a component' using errcode = '42501';
   end if;
   if p_digest is null or p_digest !~ '^[0-9a-f]{64}$' then raise exception 'bad digest' using errcode = '22023'; end if;
+  if not exists (select 1 from app.route_fn_expected e where e.component = p_component and e.digest = p_digest) then
+    raise exception 'not the digest this migration pinned for %', p_component using errcode = '22023';
+  end if;
   insert into app.route_fn_isolated (component, digest) values (p_component, p_digest) on conflict (component) do nothing;
   if not found then return false; end if;
   if p_component = 'classifier' then
@@ -199,18 +233,12 @@ begin
   elsif p_component = 'third_look' then
     revoke execute on function app.tl_claim(integer), app.tl_read(uuid, text, text), app.tl_release(uuid, text),
       app.tl_decide(uuid, text, text, text, jsonb, text, boolean, boolean, integer) from dog_app;
-  else
-    select count(*) into n from app.route_fn_isolated x
-     where x.component in ('exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect');
-    if n = 4 then
-      revoke execute on function app.oversight_claim(text, integer), app.oversight_item(text, uuid),
-        app.oversight_record(text, uuid, text, text, text) from dog_app;
-    end if;
   end if;
   -- The first component isolated: the site's code is the merged one, which uses the *_site entry points (they refuse an
   -- isolated component), so the unscoped originals that take any role are taken from dog_app now.
   if (select count(*) from app.route_fn_isolated) = 1 then
-    revoke execute on function app.reviewer_second_claim(integer), app.reviewer_second_record(uuid, text, text, text, text),
+    revoke execute on function app.oversight_claim(text, integer), app.oversight_item(text, uuid), app.oversight_record(text, uuid, text, text, text),
+      app.reviewer_second_claim(integer), app.reviewer_second_record(uuid, text, text, text, text),
       app.reviewer_canary_claim(text), app.reviewer_bench_claim(integer), app.reviewer_canary_record(uuid, text, text, text, text),
       app.oversight_note_retry(text), app.model_failover_note(text, uuid, text, jsonb), app.reviewer_served_note(text, text, uuid, text) from dog_app;
   end if;
@@ -427,6 +455,28 @@ begin
   perform app.rt_site_check((select c.role from app.reviewer_canaries c where c.id = p_id));
   return app.reviewer_canary_record(p_id, p_verdict, p_reason, p_error, p_served);
 end $$;
+-- 077's reviewer claim, read and record for a reviewer not isolated yet (Dec 18 review, finding 3: until now dog_app
+-- kept 077's own until all four reviewers were isolated, so it could still answer for an isolated one).
+create function app.oversight_claim_site(p_role text, p_n integer) returns table (submission_id uuid, model text)
+language plpgsql security definer set search_path = pg_catalog as $$
+begin
+  perform app.rt_site_check(p_role);
+  return query select c.submission_id, c.model from app.oversight_claim(p_role, p_n) c;
+end $$;
+create function app.oversight_item_site(p_role text, p_sub uuid) returns jsonb
+language plpgsql security definer set search_path = pg_catalog as $$
+begin
+  perform app.rt_site_check(p_role);
+  return app.oversight_item(p_role, p_sub);
+end $$;
+create function app.oversight_record_site(p_role text, p_sub uuid, p_verdict text, p_reason text, p_error text) returns boolean
+language plpgsql security definer set search_path = pg_catalog as $$
+begin
+  perform app.rt_site_check(p_role);
+  return app.oversight_record(p_role, p_sub, p_verdict, p_reason, p_error);
+end $$;
+revoke execute on function app.oversight_claim_site(text, integer), app.oversight_item_site(text, uuid), app.oversight_record_site(text, uuid, text, text, text) from public;
+grant execute on function app.oversight_claim_site(text, integer), app.oversight_item_site(text, uuid), app.oversight_record_site(text, uuid, text, text, text) to dog_app;
 -- The three notes. The site keeps them for its own roles (the daily report and weekly cross-check) and roles not
 -- isolated yet; a component's function writes them for itself only.
 create function app.oversight_note_retry_site(p_role text) returns boolean

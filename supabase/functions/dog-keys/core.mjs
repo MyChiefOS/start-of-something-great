@@ -14,6 +14,11 @@ export const POOLER_HOSTS = ['aws-0-us-east-1.pooler.supabase.com', 'aws-1-us-ea
 // Vault name -> the setting name the site reads (signin/config.js). The keys are sent as base64 of their exact bytes,
 // which is the form the site reads, so the site and the JEVs gate use the same key bytes.
 export const KEYS = { dog_session_secret: 'SESSION_SECRET', dog_ip_hash_key: 'IP_HASH_KEY', dog_fingerprint_key_1: 'FINGERPRINT_KEY_1' };
+// A key rotation's overlap (Dec 18 review, finding 1; migration 106, app.site_key_rotate): the previous keys and the
+// overlap's end date, sent only while Vault holds them, so the site gets them as it gets the current keys and nobody
+// pastes a key anywhere (route B). Absent in the normal state; an absent one is never "missing".
+export const ROTATION = { dog_session_secret_previous: 'SESSION_SECRET_PREVIOUS', dog_ip_hash_key_previous: 'IP_HASH_KEY_PREVIOUS' };
+export const ROTATION_ENDS = 'dog_key_rotation_ends';
 // The Vault entry's name (not a secret): migration 022 keeps the site login's password under it.
 const LOGIN_ENTRY = 'dog_web_password';
 const MIN_KEY_BYTES = 32;
@@ -25,10 +30,10 @@ const b64 = (s) => {
   return btoa(bin);
 };
 
-// Reads the four values from Vault in one query. Never logged or kept beyond the reply. extra: on the preview branch
-// only, the preview copy's mark (./target.mjs); production asks for exactly the four.
+// Reads the four values, and a rotation's three if Vault holds them, in one query. Never logged or kept beyond the
+// reply. extra: on the preview branch only, the preview copy's mark (./target.mjs).
 export async function read(sql, extra = []) {
-  const names = [LOGIN_ENTRY, ...Object.keys(KEYS), ...extra];
+  const names = [LOGIN_ENTRY, ...Object.keys(KEYS), ...Object.keys(ROTATION), ROTATION_ENDS, ...extra];
   const rows = await sql`select name, decrypted_secret as v from vault.decrypted_secrets where name = any(${names})`;
   return Object.fromEntries(rows.map((r) => [r.name, r.v]));
 }
@@ -47,6 +52,17 @@ export function shape(v, { ref = PROJECT_REF, marker = null } = {}) {
     else keys[setting] = b64(v[name]);
   }
   if (missing.length) return { missing };
+  // A rotation's previous keys go only beside a well-formed end date; the site decides from that date how long it
+  // accepts them (signin/rotation.js).
+  const e = v[ROTATION_ENDS];
+  const ends = typeof e === 'string' && e.length === 10 && [...e].every((ch, i) => (i === 4 || i === 7 ? ch === '-' : ch >= '0' && ch <= '9')) ? e : null;
+  let rotating = false;
+  if (ends) {
+    for (const [name, setting] of Object.entries(ROTATION)) {
+      if (typeof v[name] === 'string' && new TextEncoder().encode(v[name]).length >= MIN_KEY_BYTES) { keys[setting] = b64(v[name]); rotating = true; }
+    }
+  }
+  if (rotating) keys.KEY_ROTATION_ENDS = ends;
   return {
     database: { user: 'dog_web.' + ref, password: v[LOGIN_ENTRY], hosts: POOLER_HOSTS, port: 6543, database: 'postgres' },
     keys

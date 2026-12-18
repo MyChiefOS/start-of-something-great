@@ -30,8 +30,8 @@
 //                   from the broker (route B: the same Vault value), "vercel_settings" when Vercel settings won and may
 //                   differ, so every code claim would fail (the CSO's review, finding 3), "none" without keys
 //   key_rotation    Dec 18 audit (signin/rotation.js): for SESSION_SECRET and IP_HASH_KEY, whether a previous key is
-//                   set ("none", "overlap", "overdue", "no_end_date") and this instance's uses of it, in the overlap and
-//                   late. States and counts, never a value or a date
+//                   set ("none", "overlap", "overdue", "no_end_date", "too_long") and this instance's uses of it: in
+//                   the overlap, late and refused. States and counts, never a value or a date
 // It changes nothing, and reads one time from one table (the heartbeat), only while the site is open. One check runs at a time per function instance, and its answer, good or bad,
 // is kept for a minute, so calling it often costs the database almost nothing (the CSO's review, M2). The pooler
 // address that answered is remembered for the instance, so later checks log in once.

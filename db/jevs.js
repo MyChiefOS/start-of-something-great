@@ -251,7 +251,8 @@ function analyze(body) {
 const RESIDENT = '__Host-dog_resident';
 const residentTag = (ipKey, hash) => crypto.createHmac('sha256', ipKey).update('resident ' + hash, 'utf8').digest('hex');
 // Dec 18 audit: during an IP_HASH_KEY rotation, a tag made with the previous key (IP_HASH_KEY_PREVIOUS) still counts,
-// and the use is counted and alerts past the overlap (signin/rotation.js); new tags are always made with the current key.
+// until KEY_ROTATION_ENDS plus 2 hours (signin/rotation.js), and each use is counted; new tags are always made with the
+// current key.
 function resident(req, ipKey, env = process.env) {
   const hash = sessionHash(req);
   const tag = cookies(req)[RESIDENT];
@@ -262,8 +263,7 @@ function resident(req, ipKey, env = process.env) {
   // Only beside the current key it was rotated from: a key passed in from elsewhere (a test's own) never pairs with it.
   if (!prev || !Buffer.isBuffer(ipKey) || !Buffer.from(String(env.IP_HASH_KEY || ''), 'base64').equals(ipKey)) return false;
   if (!crypto.timingSafeEqual(Buffer.from(tag), Buffer.from(residentTag(Buffer.from(prev, 'base64'), hash)))) return false;
-  rotation.used('IP_HASH_KEY', env);
-  return true;
+  return rotation.used('IP_HASH_KEY', env);
 }
 // The network's keyed daily hash (the one rate limits already use), the country Vercel reports, and whether the
 // session's member confirmed where they live. Nothing else.

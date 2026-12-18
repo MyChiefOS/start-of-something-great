@@ -43,6 +43,8 @@ const TIMEOUT_MS = 3000;
 const TOKEN_KEEP_MS = 50 * 60_000;
 const REFETCH_COOL_MS = 30_000;
 
+// The settings of a key rotation's overlap (signin/rotation.js), which the broker sends only during one.
+const ROTATION_SETTINGS = ['SESSION_SECRET_PREVIOUS', 'IP_HASH_KEY_PREVIOUS', 'KEY_ROTATION_ENDS'];
 let last = null; // { at, body }
 let applied = null; // { url, keys: {name: value} } what this instance put in place from the broker
 const inflight = new Map(); // token -> promise, so one bad token can't fail another request (L1)
@@ -71,9 +73,13 @@ function apply(body, env = process.env) {
     return;
   }
   if (applied.url !== url) { db.replaceAddress(url, env); applied.url = url; }
-  for (const [k, v] of Object.entries(body.keys || {})) {
-    if (k in applied.keys && applied.keys[k] !== v) { env[k] = v; applied.keys[k] = v; }
+  const given = body.keys || {};
+  for (const [k, v] of Object.entries(given)) {
+    if (k in applied.keys) { if (applied.keys[k] !== v) { env[k] = v; applied.keys[k] = v; } } else if (ROTATION_SETTINGS.includes(k) && !env[k]) { env[k] = v; applied.keys[k] = v; }
   }
+  // A rotation's settings come and go (Dec 18 review, finding 1): one the broker gave and no longer gives is removed;
+  // one set in Vercel is never touched.
+  for (const k of ROTATION_SETTINGS) if (k in applied.keys && !(k in given)) { delete env[k]; delete applied.keys[k]; }
 }
 
 // Second Look (034): the token, read without removing it, for the one other place it may go: Vercel's own AI Gateway

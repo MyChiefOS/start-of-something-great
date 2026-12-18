@@ -4,8 +4,8 @@
 // function returns it as x-source-digest (R-3); the daily watch compares it with main's.
 export const SOURCE_FILES = {
   "_shared/vercel-oidc.mjs": "178678d3570abbedd2565e55dac7a679b3b9b3231f72155611d33f4729f623fd",
-  "dog-keys/core.mjs": "de0428b06ad691c0455c6ba1a7da7a8c07afc8dd30d49bf90450673f00e97f5b",
+  "dog-keys/core.mjs": "c1d525c8f9551b8b9041bc5d4dc56177bb7bca22604061eedf3dab07d13314ca",
   "dog-keys/index.ts": "ae27c09779cd89fb1130db2e25c31aa1c6b28c9432185e2cf7560903de7b71f1",
   "dog-keys/target.mjs": "af1ae5a1fdf83d1dbef1d2e2e6fc2cd3f9adb06caee616a24367d24f71730dbb",
 };
-export const SOURCE_DIGEST = "8c547e479dd22abdc290ff4f414294f137b412dfb9fb411d39cd266fd17779d8";
+export const SOURCE_DIGEST = "da3ffbf5605a5f39766713a6cec7f050aaa8dadf11af1ef1846795c998e71211";

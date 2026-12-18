@@ -86,11 +86,11 @@ test('ER1: on at the merge: the settings exist with the spec\'s numbers (decay 0
   assert.strictEqual((await tick()).ran, false, 'and the oracle is slow: not again the same day');
 });
 
-test('ER2: the self-attack engine passes all 9 checks and leaves no made-up data behind', async () => {
+test('ER2: the self-attack engine passes all 10 checks and leaves no made-up data behind', async () => {
   const r = (await timer((t) => t`select app.reach_self_attack() as r`))[0].r;
   assert.strictEqual(r.failed, 0, JSON.stringify(r.results));
   assert.deepStrictEqual(r.results.map((x) => x.scenario).sort(), ['detector_sees_ring', 'detector_spares_honest', 'edge_spam_capped', 'honest_still_earn',
-    'lone_seed_one_hire', 'real_graph_ring', 'ring_no_edge_in', 'ring_one_edge_in', 'two_sources_amplify']);
+    'lone_seed_one_hire', 'real_graph_ring', 'ring_no_edge_in', 'ring_one_edge_in', 'seed_hire_with_sybil_partner', 'two_sources_amplify']);
   for (const t of ['reach_nodes', 'reach_edges', 'reach_mass', 'reach_out']) assert.strictEqual((await q(`select count(*)::int n from app.${t}`))[0].n, 0, t + ' is emptied');
   const members = (await q('select count(*)::int n from app.members'))[0].n;
   const scored = (await q('select count(*)::int n from app.reach_scores'))[0].n;
@@ -268,7 +268,7 @@ test('ER11: a lone seed\'s one hire can\'t reach amplified in one step: the damp
   const r = (await timer((t) => t`select app.reach_self_attack() as r`))[0].r;
   await asOwner(`alter table app.reach_settings disable row level security; update app.reach_settings set amp_min_sources = 2;
     alter table app.reach_settings enable row level security`);
-  assert.deepStrictEqual(r.results.filter((x) => !x.passed).map((x) => x.scenario), ['lone_seed_one_hire']);
+  assert.deepStrictEqual(r.results.filter((x) => !x.passed).map((x) => x.scenario).sort(), ['lone_seed_one_hire', 'seed_hire_with_sybil_partner']);
   assert.ok((await q(`select count(*)::int n from app.notices where kind = 'alert' and member_id is null and title like 'Earned Reach self-attack:%'`))[0].n >= 1);
   // Alerts only: the hired member still posts live into the ordinary feed.
   await promote(su, y.id);
@@ -290,4 +290,39 @@ test('ER12: a source counts only if it passed trust: a dead end at the hop limit
   const [r] = await q(`select (select score from app.reach_out where run_id = '${run}' and node = '${C}') > 0 as c_scored, app.reach_sources('${run}', '${T}') as n`);
   await q(`select app.reach_clear('${run}')`);
   assert.deepStrictEqual({ ...r }, { c_scored: true, n: 1 }, 'C has trust but passed none to T');
+});
+
+test('ER13 (Dec 18 review, finding 2): a seed\'s one hire plus a Sybil partner can\'t reach amplified: trust that came back through the member is not a second source', async () => {
+  const sa = (await timer((t) => t`select app.reach_self_attack() as r`))[0].r;
+  const [x] = await q(`select passed, detail from app.reach_attack_runs where batch = '${sa.batch}' and scenario = 'seed_hire_with_sybil_partner'`);
+  assert.strictEqual(x.passed, true, JSON.stringify(x.detail));
+  assert.deepStrictEqual([x.detail.raw_tier, x.detail.tier, x.detail.sources], [3, 2, 1], 'raw amplified, one real source, held at trusted');
+  // The same on the real graph: seed S hires A; A and a new member B vouch for each other.
+  const seed = await member('Sybil test seed');
+  const a = await member('Hired by the seed');
+  const b = await member('A\'s partner');
+  await asAdmin((t) => t`select app.reach_seed_set(${seed.id}::uuid, true, 'The review case')`);
+  await vouch(seed, a);
+  await vouch(a, b);
+  await vouch(b, a);
+  const run = crypto.randomUUID();
+  await q(`select app.reach_build('${run}'); select app.reach_propagate('${run}')`);
+  const [r] = await q(`select app.reach_sources('${run}', '${a.id}') n, app.reach_damp('${run}', '${a.id}', 3::smallint) d`);
+  await q(`select app.reach_clear('${run}')`);
+  assert.strictEqual(r.n, 1, 'B came only through A, so A has one source');
+  assert.strictEqual(r.d, 2, 'held at trusted');
+});
+
+test('ER14 (Dec 18 review, minor b): the output filter runs before the SIEM copy in replica mode too, so a key in an alert title never reaches the SIEM', async () => {
+  const trig = await q(`select tgname, tgenabled from pg_trigger where tgrelid = 'app.notices'::regclass and tgname in ('notices_egress_filter', 'siem_from_notice') order by tgname`);
+  assert.deepStrictEqual(trig.map((r) => [r.tgname, r.tgenabled]), [['notices_egress_filter', 'A'], ['siem_from_notice', 'A']], 'both ALWAYS');
+  const key = 'ghp_' + 'Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zAb7c';
+  const dedupe = 'er14-' + crypto.randomUUID();
+  await su.begin(async (x) => {
+    await x.unsafe('set local session_replication_role = replica');
+    await x.unsafe(`insert into app.notices (member_id, kind, title, body, dedupe_key) values (null, 'alert', 'Leaked ${key}', 'b', '${dedupe}')`);
+  });
+  const [e] = await q(`select title from app.siem_events where detail->>'dedupe' = '${dedupe}'`);
+  assert.ok(e, 'the alert reached the SIEM');
+  assert.ok(!e.title.includes(key), 'with the key hidden: ' + e.title);
 });

@@ -312,16 +312,26 @@ begin
 end $$;
 revoke execute on function app.reach_tier(double precision, smallint) from public;
 
--- How many different members passed trust to p_node in this run (owner clusters are already merged): an in-neighbor
--- counts only if it received trust at a hop it can still pass on (before the last), so a dead end at the hop limit,
--- which passes nothing, can't make up the second source.
+-- How many different members passed trust to p_node in this run (owner clusters are already merged). An in-neighbor
+-- counts only if trust reaches it from a seed without passing through p_node itself, at a hop it can still pass on
+-- (before the last), over the same capped out-edges propagation uses. So a dead end at the hop limit can't make up the
+-- second source, and neither can an account whose only trust came through p_node (Dec 18 review, finding 2: a lone
+-- seed hires A; A and a new account B pass tasks to each other; B's trust is A's own, so B is not A's second source).
 create function app.reach_sources(p_run uuid, p_node uuid) returns integer
 language sql stable security definer set search_path = pg_catalog as $$
-  select count(distinct e.src)::integer
-    from app.reach_edges e
-   where e.run_id = p_run and e.dst = p_node
-     and exists (select 1 from app.reach_mass m, app.reach_settings s
-                  where m.run_id = p_run and m.node = e.src and m.mass > 0 and m.hop <= s.max_hops)
+  with recursive s as (select max_hops, max_out_edges from app.reach_settings limit 1),
+  capped as (
+    select x.src, x.dst from (
+      select e0.src, e0.dst, row_number() over (partition by e0.src order by e0.last_at desc, e0.dst) as rk
+        from app.reach_edges e0 where e0.run_id = p_run) x, s where x.rk <= s.max_out_edges),
+  reached (node, hop) as (
+    select n.node, 1 from app.reach_nodes n where n.run_id = p_run and n.is_seed and n.node <> p_node
+    union
+    select c.dst, r.hop + 1 from reached r join capped c on c.src = r.node, s
+     where r.hop < s.max_hops and c.dst <> p_node)
+  select count(distinct c.src)::integer
+    from capped c
+   where c.dst = p_node and c.src in (select node from reached)
 $$;
 revoke execute on function app.reach_sources(uuid, uuid) from public;
 
@@ -515,6 +525,22 @@ begin
   ok := k = 3; d := jsonb_build_object('score', v, 'tier', k, 'sources', app.reach_sources(run, h[3]));
   insert into app.reach_attack_runs (batch, scenario, passed, detail) values (batch, 'two_sources_amplify', ok, d);
   results := results || jsonb_build_object('scenario', 'two_sources_amplify', 'passed', ok);
+  if not ok then failed := failed + 1; end if;
+  perform app.reach_clear(run);
+
+  -- 9. The review's way round the damp (Dec 18, finding 2): a lone seed hires A once; A and a new account B then pass
+  --    tasks to each other. B's only trust is what A passed it, so B is not A's second source: A stays below amplified.
+  run := app.uuid_v7(); h := array[gen_random_uuid(), gen_random_uuid(), gen_random_uuid()];
+  insert into app.reach_nodes (run_id, node, joined_at, is_seed, synthetic)
+    values (run, h[1], now_ - interval '400 days', true, true), (run, h[2], now_ - interval '2 days', false, true), (run, h[3], now_ - interval '1 day', false, true);
+  insert into app.reach_edges (run_id, src, dst, w, last_at)
+    values (run, h[1], h[2], 1, now_ - interval '1 hour'), (run, h[2], h[3], 1, now_ - interval '1 hour'), (run, h[3], h[2], 1, now_ - interval '1 hour');
+  perform app.reach_propagate(run);
+  select o.score into v from app.reach_out o where o.run_id = run and o.node = h[2];
+  k := app.reach_damp(run, h[2], app.reach_tier(v, 0::smallint));
+  ok := k < 3; d := jsonb_build_object('score', v, 'raw_tier', app.reach_tier(v, 0::smallint), 'tier', k, 'sources', app.reach_sources(run, h[2]), 'min_sources', s.amp_min_sources);
+  insert into app.reach_attack_runs (batch, scenario, passed, detail) values (batch, 'seed_hire_with_sybil_partner', ok, d);
+  results := results || jsonb_build_object('scenario', 'seed_hire_with_sybil_partner', 'passed', ok);
   if not ok then failed := failed + 1; end if;
   perform app.reach_clear(run);
 
@@ -718,6 +744,10 @@ reset role;
 set local role dog_owner;
 create trigger siem_from_notice after insert on app.notices for each row execute function app.siem_from_notice();
 alter table app.notices enable always trigger siem_from_notice;
+-- 103's output filter must run before the SIEM copies a title, in replica mode too (Dec 18 review, minor b): with
+-- session_replication_role = replica, an ordinary trigger is skipped while an ALWAYS one fires, so without this a
+-- restore or replication session could put an unfiltered title into the SIEM.
+alter table app.notices enable always trigger notices_egress_filter;
 reset role;
 
 -- ---- The public side: the ranked view, the newcomer pool, a member's tier ----

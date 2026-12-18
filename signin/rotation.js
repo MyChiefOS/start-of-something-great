@@ -2,12 +2,22 @@
 // replaced with no one locked out. During a rotation Vercel holds two settings for a key, the new one under its usual
 // name and the old one under <NAME>_PREVIOUS, with KEY_ROTATION_ENDS (a date, YYYY-MM-DD, UTC) saying when the overlap
 // is meant to be over. The site signs and seals only with the current key and accepts a value made with either.
-// Past the end date, or with no valid end date, every use of a previous key is still accepted and only alerts: a
-// warning line in the function's log (at most one an hour per key and instance) and a count in /api/ready's
-// "key_rotation", which the uptime monitor reads (scripts/uptime.js). Nothing here ever refuses anyone.
 //
-// The settings are Aaron's, set in Vercel. With no _PREVIOUS setting (the normal state, and the state on the day this
-// ships) everything works exactly as before: one key, nothing extra accepted, nothing reported.
+// Under route B the three settings come from the key broker (Vault), put there by app.site_key_rotate (migration 106),
+// which a reviewed migration calls: nobody handles a key. Vercel settings of the same names still work (CHARTER.md
+// §2's fallback).
+//
+// The previous key's window (Dec 18 review, finding 4; Aaron's to reverse, RISKS.md RK175): it is accepted only until
+// KEY_ROTATION_ENDS plus 2 hours. Everything it sealed (a sign-in's state, a form's time, a region confirmation, a
+// resident tag) lives at most 2 hours past its making, so nothing honest needs it longer: at worst a sign-in under way
+// starts again. An end date more than 30 days ahead, or none, or a bad one, is not a window at all: the previous key is
+// refused and the state alerts ("too_long", "no_end_date"). Every use of a previous key is counted; a late one (past
+// the end date) and every refused one alert: a warning line in the function's log (at most one an hour per key and
+// instance) and a count in /api/ready's "key_rotation", which the uptime monitor reads (scripts/uptime.js). This
+// refuses an old key, never a person: the current key always works.
+//
+// With no _PREVIOUS setting (the normal state) everything works exactly as before: one key, nothing extra accepted,
+// nothing reported.
 //
 // FINGERPRINT_KEY_1 is not rotated this way: older fingerprint keys stay by design (FINGERPRINT_KEY_2, 3, ... are
 // added, signin/config.js), and key 1 is also the code sign-in and JEVs gate key (RISKS.md RK88). INCIDENT-RESPONSE.md
@@ -19,6 +29,8 @@
 
 const ROTATING = ['SESSION_SECRET', 'IP_HASH_KEY'];
 const WARN_EVERY_MS = 3600 * 1000;
+const GRACE_MS = 2 * 3600 * 1000; // what a previous key sealed lives at most this long
+const MAX_WINDOW_MS = 30 * 24 * 3600 * 1000; // an end date further ahead than this is refused, not trusted
 
 // A base64 key of at least 32 bytes, or null (as signin/config.js reads the current keys).
 const strong = (b64) => (typeof b64 === 'string' && b64 && Buffer.from(b64, 'base64').length >= 32 ? b64 : null);
@@ -37,39 +49,49 @@ function endsAt(env) {
   return Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== s ? null : t;
 }
 
-// One key's state: none (no previous key), overlap (before the end date), overdue (past it), no_end_date.
+// One key's state: none (no previous key), overlap (before the end date), overdue (past it: accepted for 2 more
+// hours, then refused), no_end_date and too_long (refused).
 function stateOf(env, name, now = Date.now()) {
   if (!previous(env, name)) return 'none';
   const end = endsAt(env);
   if (end === null) return 'no_end_date';
+  if (end - now > MAX_WINDOW_MS) return 'too_long';
   return now < end ? 'overlap' : 'overdue';
 }
 
+// Whether a value made with the previous key may still be accepted now.
+function accepts(env, name, now = Date.now()) {
+  const s = stateOf(env, name, now);
+  return s === 'overlap' || (s === 'overdue' && now < endsAt(env) + GRACE_MS);
+}
+
 // This instance's uses of previous keys since it started: during the overlap, and late (past it, or with no end date).
-const counts = Object.fromEntries(ROTATING.map((k) => [k, { overlap: 0, late: 0 }]));
+const counts = Object.fromEntries(ROTATING.map((k) => [k, { overlap: 0, late: 0, refused: 0 }]));
 const lastWarn = {};
 
-// Called when a value checked out only under the previous key. Never throws, never refuses: it counts, and warns
-// past the end date. Returns whether the use was late.
+// Called when a value checked out only under the previous key. Never throws. Counts the use, warns when it is late or
+// refused, and returns whether the value may be accepted (the caller refuses the value, never the person, when not).
 function used(name, env = process.env, { now = Date.now(), log = console.warn } = {}) {
   if (!counts[name]) return false;
-  const end = endsAt(env);
-  const late = end === null || now >= end;
-  counts[name][late ? 'late' : 'overlap']++;
+  const ok = accepts(env, name, now);
+  const state = stateOf(env, name, now);
+  const late = !ok || state !== 'overlap';
+  counts[name][!ok ? 'refused' : late ? 'late' : 'overlap']++;
   if (late && !(lastWarn[name] && now - lastWarn[name] < WARN_EVERY_MS)) {
     lastWarn[name] = now;
     try {
-      log(JSON.stringify({ alert: 'key_rotation', key: name, why: end === null ? 'previous key used, and KEY_ROTATION_ENDS is not set' : 'previous key used after KEY_ROTATION_ENDS',
-        late_uses: counts[name].late, action: 'accepted; remove ' + name + '_PREVIOUS in Vercel once nothing uses it' }));
+      log(JSON.stringify({ alert: 'key_rotation', key: name, state, accepted: ok,
+        late_uses: counts[name].late, refused_uses: counts[name].refused,
+        action: ok ? 'accepted until KEY_ROTATION_ENDS plus 2 hours' : 'refused: the value was made with a key past its window; the person starts again with the current key' }));
     } catch { /* logging never stops a request */ }
   }
-  return late;
+  return ok;
 }
 
 // What /api/ready reports (a public answer): states and counts only, never a value or the end date.
 function report(env = process.env, now = Date.now()) {
   const out = {};
-  for (const k of ROTATING) out[k] = { state: stateOf(env, k, now), overlap_uses: counts[k].overlap, late_uses: counts[k].late };
+  for (const k of ROTATING) out[k] = { state: stateOf(env, k, now), overlap_uses: counts[k].overlap, late_uses: counts[k].late, refused_uses: counts[k].refused };
   return out;
 }
 
@@ -77,10 +99,10 @@ function report(env = process.env, now = Date.now()) {
 // late use. The uptime monitor alerts on it; nothing is switched off.
 function needsAttention(r) {
   if (!r || typeof r !== 'object') return false;
-  return ROTATING.some((k) => r[k] && (['overdue', 'no_end_date'].includes(r[k].state) || r[k].late_uses > 0));
+  return ROTATING.some((k) => r[k] && (['overdue', 'no_end_date', 'too_long'].includes(r[k].state) || r[k].late_uses > 0 || r[k].refused_uses > 0));
 }
 
 // For the tests: start this instance's counts again.
-function _reset() { for (const k of ROTATING) counts[k] = { overlap: 0, late: 0 }; for (const k of Object.keys(lastWarn)) delete lastWarn[k]; }
+function _reset() { for (const k of ROTATING) counts[k] = { overlap: 0, late: 0, refused: 0 }; for (const k of Object.keys(lastWarn)) delete lastWarn[k]; }
 
-module.exports = { ROTATING, previous, endsAt, stateOf, used, report, needsAttention, _reset };
+module.exports = { ROTATING, GRACE_MS, MAX_WINDOW_MS, previous, endsAt, stateOf, accepts, used, report, needsAttention, _reset };

@@ -10,13 +10,13 @@ export const SOURCE_FILES = {
   "_shared/site/db/thirdlook.mjs": "44c9d133384b2bc9926c78cb9ebe663c554c67e1917f0bb3a0e0b20b89971371",
   "_shared/site/db/validate.mjs": "ef9c16f92c57871dc619f0e910aed6b33428f475d30fe4a679abcdb03c9e40de",
   "_shared/site/oversight/retry.mjs": "eb1b19cc5816f55961ed4b860b9575101dffc27ad8d165a293dea923fab2d0e1",
-  "_shared/site/oversight/roles.mjs": "dad873b075123077dfd36cef0433e546d03d271a07f55438207d226291dc9dda",
+  "_shared/site/oversight/roles.mjs": "dde00dfcc5f855028a9fab8a4b2a137ebf59c8fff30223017db44768234e9e72",
   "_shared/site/secondlook/v1.mjs": "b06a6668960ad1ba553019586787ca46ecf2460f50f45eb5f0727e0c5c3f53b3",
   "_shared/site/thirdlook/page.mjs": "dde567c388676b0d602aeb8c7e58b38bd8341dece3594f801dd6e37fd00db330",
   "_shared/site/thirdlook/v1.mjs": "5884fd2b291fa5add2642a7bdf2588f2728f75443fefa981958b916339cd0c03",
   "_shared/vercel-oidc.mjs": "178678d3570abbedd2565e55dac7a679b3b9b3231f72155611d33f4729f623fd",
-  "dog-keys/core.mjs": "de0428b06ad691c0455c6ba1a7da7a8c07afc8dd30d49bf90450673f00e97f5b",
+  "dog-keys/core.mjs": "c1d525c8f9551b8b9041bc5d4dc56177bb7bca22604061eedf3dab07d13314ca",
   "dog-keys/target.mjs": "af1ae5a1fdf83d1dbef1d2e2e6fc2cd3f9adb06caee616a24367d24f71730dbb",
   "dog-rt-third-look/index.ts": "4277344df7f34b1e16e8dea9bd6f4f04bd8eb4e7aab9a689f22b8fc495fbf12b",
 };
-export const SOURCE_DIGEST = "b01bad59c81dff95363b5f670710af38452d62437f958e74ae7e1fb82e7e6674";
+export const SOURCE_DIGEST = "589551da897a02e2209dfd297b8ae96a7e047e282b42787dcca4573b78c61ff6";

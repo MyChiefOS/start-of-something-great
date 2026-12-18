@@ -1,6 +1,7 @@
 // Dec 18 audit (INCIDENT-RESPONSE.md 4.2): SESSION_SECRET and IP_HASH_KEY rotate with an overlap. The current key signs;
-// the previous one (<NAME>_PREVIOUS) is still accepted; a use past KEY_ROTATION_ENDS, or with no end date, alerts and is
-// never refused. With no previous setting, nothing changes. No database: the flow-level test is in signin.test.js.
+// the previous one (<NAME>_PREVIOUS) is accepted until KEY_ROTATION_ENDS plus 2 hours (Dec 18 review, finding 4), and not
+// at all with no end date or one over 30 days ahead; late and refused uses alert. With no previous setting, nothing
+// changes. No database: the flow-level test is in signin.test.js.
 'use strict';
 
 const test = require('node:test');
@@ -24,30 +25,32 @@ test('KR1: each key\'s state: none without a previous key (or a weak one, or the
   const env = { IP_HASH_KEY: key(), IP_HASH_KEY_PREVIOUS: key(), KEY_ROTATION_ENDS: END };
   assert.strictEqual(rotation.stateOf(env, 'IP_HASH_KEY', T_END - DAY), 'overlap');
   assert.strictEqual(rotation.stateOf(env, 'IP_HASH_KEY', T_END), 'overdue');
+  assert.strictEqual(rotation.stateOf(env, 'IP_HASH_KEY', T_END - 31 * DAY), 'too_long', 'over 30 days ahead');
+  assert.strictEqual(rotation.stateOf(env, 'IP_HASH_KEY', T_END - 30 * DAY), 'overlap', 'exactly 30 days ahead');
   for (const bad of [undefined, '', '2027-02-30', '15/01/2027', '2027-01-15T00:00:00Z']) {
     assert.strictEqual(rotation.stateOf({ ...env, KEY_ROTATION_ENDS: bad }, 'IP_HASH_KEY', T_END - DAY), 'no_end_date', String(bad));
   }
 });
 
-test('KR2: a use is counted; past the end, or with no end date, it warns at most once an hour per key, and is still accepted', () => {
+test('KR2: a use is counted; past the end it warns at most once an hour per key, accepted for 2 hours, then refused', () => {
   rotation._reset();
   const lines = [];
   const log = (l) => lines.push(JSON.parse(l));
   const env = { SESSION_SECRET: key(), SESSION_SECRET_PREVIOUS: key(), KEY_ROTATION_ENDS: END };
-  assert.strictEqual(rotation.used('SESSION_SECRET', env, { now: T_END - DAY, log }), false, 'in the overlap: not late');
+  assert.strictEqual(rotation.used('SESSION_SECRET', env, { now: T_END - DAY, log }), true, 'in the overlap: accepted');
   assert.deepStrictEqual(lines, [], 'no warning in the overlap');
   assert.strictEqual(rotation.used('SESSION_SECRET', env, { now: T_END + 1, log }), true);
   assert.strictEqual(rotation.used('SESSION_SECRET', env, { now: T_END + 2, log }), true);
   assert.strictEqual(lines.length, 1, 'one warning within the hour');
   assert.deepStrictEqual([lines[0].alert, lines[0].key], ['key_rotation', 'SESSION_SECRET']);
   assert.ok(!JSON.stringify(lines).includes(env.SESSION_SECRET_PREVIOUS) && !JSON.stringify(lines).includes(env.SESSION_SECRET), 'never a value');
-  rotation.used('SESSION_SECRET', env, { now: T_END + 3600001, log });
+  assert.strictEqual(rotation.used('SESSION_SECRET', env, { now: T_END + 3600001, log }), true, 'still inside the 2 hours');
   assert.strictEqual(lines.length, 2, 'again after an hour');
-  rotation.used('IP_HASH_KEY', { IP_HASH_KEY_PREVIOUS: key() }, { now: 0, log });
-  assert.match(lines[2].why, /KEY_ROTATION_ENDS is not set/);
+  assert.strictEqual(rotation.used('IP_HASH_KEY', { IP_HASH_KEY_PREVIOUS: key() }, { now: 0, log }), false, 'no end date: refused');
+  assert.deepStrictEqual([lines[2].state, lines[2].accepted], ['no_end_date', false]);
   const r = rotation.report(env, T_END + 1);
-  assert.deepStrictEqual(r.SESSION_SECRET, { state: 'overdue', overlap_uses: 1, late_uses: 3 });
-  assert.deepStrictEqual(r.IP_HASH_KEY, { state: 'none', overlap_uses: 0, late_uses: 1 });
+  assert.deepStrictEqual(r.SESSION_SECRET, { state: 'overdue', overlap_uses: 1, late_uses: 3, refused_uses: 0 });
+  assert.deepStrictEqual(r.IP_HASH_KEY, { state: 'none', overlap_uses: 0, late_uses: 0, refused_uses: 1 });
   assert.strictEqual(rotation.used('NOT_A_KEY', env, { log }), false);
   assert.doesNotThrow(() => rotation.used('SESSION_SECRET', env, { now: T_END + 9e9, log: () => { throw new Error('log down'); } }), 'logging never stops a request');
   rotation._reset();
@@ -56,7 +59,7 @@ test('KR2: a use is counted; past the end, or with no end date, it warns at most
 test('KR3: the report says states and counts only; the uptime monitor flags overdue, no end date and late uses, and passes otherwise', () => {
   rotation._reset();
   const none = rotation.report({ SESSION_SECRET: key(), IP_HASH_KEY: key(), FINGERPRINT_KEY_1: key() });
-  assert.deepStrictEqual(none, { SESSION_SECRET: { state: 'none', overlap_uses: 0, late_uses: 0 }, IP_HASH_KEY: { state: 'none', overlap_uses: 0, late_uses: 0 } });
+  assert.deepStrictEqual(none, { SESSION_SECRET: { state: 'none', overlap_uses: 0, late_uses: 0, refused_uses: 0 }, IP_HASH_KEY: { state: 'none', overlap_uses: 0, late_uses: 0, refused_uses: 0 } });
   assert.strictEqual(rotation.needsAttention(none), false);
   assert.strictEqual(rotation.needsAttention(undefined), false, 'an older deployment without the field passes');
   const prev = key();
@@ -66,6 +69,8 @@ test('KR3: the report says states and counts only; the uptime monitor flags over
   assert.strictEqual(rotation.needsAttention(rotation.report({ SESSION_SECRET: key(), SESSION_SECRET_PREVIOUS: prev, KEY_ROTATION_ENDS: END }, T_END)), true);
   assert.strictEqual(rotation.needsAttention(rotation.report({ IP_HASH_KEY: key(), IP_HASH_KEY_PREVIOUS: prev })), true);
   assert.strictEqual(rotation.needsAttention({ ...none, IP_HASH_KEY: { state: 'none', overlap_uses: 0, late_uses: 2 } }), true);
+  assert.strictEqual(rotation.needsAttention({ ...none, IP_HASH_KEY: { state: 'none', overlap_uses: 0, late_uses: 0, refused_uses: 1 } }), true);
+  assert.strictEqual(rotation.needsAttention(rotation.report({ SESSION_SECRET: key(), SESSION_SECRET_PREVIOUS: prev, KEY_ROTATION_ENDS: END }, T_END - 40 * DAY)), true, 'too_long alerts');
   // The uptime check: alerts (opens the issue) only; it reads /api/ready like the others, only while the site is open.
   const src = require('fs').readFileSync(require.resolve('../scripts/uptime.js'), 'utf8');
   assert.match(src, /name: 'Key rotation window', path: '\/api\/ready', when: \(ctx\) => ctx\.stage === 'public'/);
@@ -104,7 +109,8 @@ test('KR5: IP_HASH_KEY: a resident tag made with the current key counts; one mad
   const ipKey = Buffer.from(cur, 'base64');
   const facts = (r, env) => withEnv(env, () => jevs.facts(r, ipKey).confirmed);
   // Both keys set.
-  const both = { IP_HASH_KEY: cur, IP_HASH_KEY_PREVIOUS: prev, KEY_ROTATION_ENDS: '2999-01-01' };
+  const soon = new Date(Date.now() + 10 * DAY).toISOString().slice(0, 10);
+  const both = { IP_HASH_KEY: cur, IP_HASH_KEY_PREVIOUS: prev, KEY_ROTATION_ENDS: soon };
   assert.strictEqual(facts(residentReq(cur), both), true, 'current');
   assert.strictEqual(facts(residentReq(prev), both), true, 'previous, in the overlap');
   assert.strictEqual(rotation.report(both).IP_HASH_KEY.overlap_uses, 1);
@@ -115,9 +121,9 @@ test('KR5: IP_HASH_KEY: a resident tag made with the current key counts; one mad
   // A key from elsewhere never pairs with the previous setting; nor does a forged tag.
   assert.strictEqual(withEnv(both, () => jevs.facts(residentReq(prev), crypto.randomBytes(32)).confirmed), false);
   assert.strictEqual(facts(residentReq(key()), both), false);
-  // Past the end: still accepted, counted late.
-  assert.strictEqual(facts(residentReq(prev), { ...both, KEY_ROTATION_ENDS: '2000-01-01' }), true);
-  assert.strictEqual(rotation.report(both).IP_HASH_KEY.late_uses, 1);
+  // Past the end by more than 2 hours: refused (the person confirms again), counted.
+  assert.strictEqual(facts(residentReq(prev), { ...both, KEY_ROTATION_ENDS: '2000-01-01' }), false);
+  assert.strictEqual(rotation.report(both).IP_HASH_KEY.refused_uses, 1);
   rotation._reset();
 });
 
@@ -129,4 +135,22 @@ test('KR6: a resident cookie that is not 64 hex characters is simply not a tag (
     assert.doesNotThrow(() => jevs.facts(r, ipKey));
     assert.strictEqual(jevs.facts(r, ipKey).confirmed, false);
   }
+});
+
+test('KR7 (Dec 18 review, finding 4): the previous key is refused from KEY_ROTATION_ENDS plus 2 hours, and with an end over 30 days ahead; the current key always works', () => {
+  rotation._reset();
+  const env = { SESSION_SECRET: key(), SESSION_SECRET_PREVIOUS: key(), KEY_ROTATION_ENDS: END };
+  const log = () => {};
+  assert.strictEqual(rotation.accepts(env, 'SESSION_SECRET', T_END - DAY), true);
+  assert.strictEqual(rotation.accepts(env, 'SESSION_SECRET', T_END + rotation.GRACE_MS - 1), true, 'inside the 2 hours');
+  assert.strictEqual(rotation.accepts(env, 'SESSION_SECRET', T_END + rotation.GRACE_MS), false, 'from 2 hours past the end');
+  assert.strictEqual(rotation.used('SESSION_SECRET', env, { now: T_END + 5 * DAY, log }), false, 'an old key forever was the finding');
+  assert.strictEqual(rotation.accepts(env, 'SESSION_SECRET', T_END - 31 * DAY), false, 'a window over 30 days is no window');
+  assert.strictEqual(rotation.accepts({ ...env, KEY_ROTATION_ENDS: undefined }, 'SESSION_SECRET', T_END), false, 'no end date');
+  assert.strictEqual(rotation.accepts({ SESSION_SECRET: env.SESSION_SECRET }, 'SESSION_SECRET', T_END), false, 'nothing to accept without a previous key');
+  // The region-cookie forgery the review described: a confirmation sealed with an old key no longer opens once its
+  // window is over (signin/flow.js openSealed returns null; the flow test drives it through a sign-in).
+  const src = require('fs').readFileSync(require.resolve('../signin/flow.js'), 'utf8');
+  assert.match(src, /return rotation\.used\('SESSION_SECRET'\) \? old : null;/);
+  rotation._reset();
 });

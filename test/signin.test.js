@@ -370,7 +370,7 @@ test('OAuth: a wrong, missing, swapped or expired state is refused, and so is a 
   assert.strictEqual((await q(`select count(*)::int as n from app.sessions`))[0].n >= 0, true);
 });
 
-test('Dec 18 audit, key rotation: a sign-in started under the old SESSION_SECRET finishes after the rotation while the old key is set as previous; without it, it is asked to start again; nothing is sealed with the old key', async () => {
+test('Dec 18 audit, key rotation: a sign-in started under the old SESSION_SECRET finishes after the rotation while the old key is set as previous and inside its window; without it, or past the window, it is asked to start again; nothing is sealed with the old key', async () => {
   const rotation = require('../signin/rotation');
   rotation._reset();
   const accounts = { 'github:2101': { accountId: '2101', name: 'R', level: 1, recheckAfter: null } };
@@ -392,12 +392,24 @@ test('Dec 18 audit, key rotation: a sign-in started under the old SESSION_SECRET
   };
   // Absent: the old cookie no longer opens, so the visitor starts again (as before this change). Not a lockout.
   assert.strictEqual((await finish({ sessionKey: key(), sessionKeyPrevious: null })).getHeader('Location'), '/join?error=expired');
-  // Both keys: current and previous. The old cookie opens, the sign-in finishes, and the use is counted.
-  const r = await finish({ sessionKey: key(), sessionKeyPrevious: oldKey });
-  assert.strictEqual(r.statusCode, 303, String(r.getHeader('Location')));
-  assert.strictEqual(r.getHeader('Location'), '/');
-  const used = rotation.report({ SESSION_SECRET_PREVIOUS: oldKey, SESSION_SECRET: key() });
-  assert.strictEqual(used.SESSION_SECRET.overlap_uses + used.SESSION_SECRET.late_uses, 1);
+  // The window is read where the site reads its settings (process.env, from the key broker or Vercel).
+  const newKey = key();
+  const saved = { p: process.env.SESSION_SECRET_PREVIOUS, s: process.env.SESSION_SECRET, e: process.env.KEY_ROTATION_ENDS };
+  const setEnv = (ends) => Object.assign(process.env, { SESSION_SECRET_PREVIOUS: oldKey, SESSION_SECRET: newKey, KEY_ROTATION_ENDS: ends });
+  try {
+    // Past the window (Dec 18 review, finding 4): the old cookie is refused, so the visitor starts again; counted.
+    setEnv('2000-01-01');
+    assert.strictEqual((await finish({ sessionKey: newKey, sessionKeyPrevious: oldKey })).getHeader('Location'), '/join?error=expired');
+    assert.strictEqual(rotation.report(process.env).SESSION_SECRET.refused_uses, 1);
+    // Both keys, inside the window: the old cookie opens, the sign-in finishes, and the use is counted.
+    setEnv(new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10));
+    const r = await finish({ sessionKey: newKey, sessionKeyPrevious: oldKey });
+    assert.strictEqual(r.statusCode, 303, String(r.getHeader('Location')));
+    assert.strictEqual(r.getHeader('Location'), '/');
+    assert.strictEqual(rotation.report(process.env).SESSION_SECRET.overlap_uses, 1);
+  } finally {
+    for (const [k, v] of [['SESSION_SECRET_PREVIOUS', saved.p], ['SESSION_SECRET', saved.s], ['KEY_ROTATION_ENDS', saved.e]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
   // Previous only (no current SESSION_SECRET): sign-in stays off, as with no keys at all; the old key never seals.
   const fp = crypto.randomBytes(32).toString('base64');
   const prevOnly = config.load({ SESSION_SECRET_PREVIOUS: oldKey, IP_HASH_KEY: key(), FINGERPRINT_KEY_1: fp });

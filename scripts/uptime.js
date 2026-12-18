@@ -84,9 +84,9 @@ const CHECKS = [
     test: (r, t) => r.status === 200 && JSON.parse(t).identity_token_verified === true
   },
   {
-    // Dec 18 audit (signin/rotation.js, INCIDENT-RESPONSE.md 4.2): a key rotation's previous key left in Vercel past
-    // KEY_ROTATION_ENDS, or with no end date, or still used late. The site keeps accepting it; this only opens the
-    // uptime issue so it gets removed. An answer without key_rotation (an older deployment) passes.
+    // Dec 18 audit (signin/rotation.js, INCIDENT-RESPONSE.md 4.2): a key rotation's previous key left past
+    // KEY_ROTATION_ENDS, with no end date or a window over 30 days, or used late or refused. The site accepts it only
+    // until the end date plus 2 hours; this only opens the uptime issue. An answer without key_rotation passes.
     name: 'Key rotation window', path: '/api/ready', when: (ctx) => ctx.stage === 'public',
     test: (r, t) => r.status === 200 && !require('../signin/rotation').needsAttention(JSON.parse(t).key_rotation)
   }
