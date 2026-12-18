@@ -284,10 +284,14 @@ const WRITES = {
   appeal: { keys: ['submission', 'reason'], fn: (t, b) => work.failAppeal(t, b), code: 201, personOnly: true }
 };
 
+// The GETs that need a sign-in (or, for bounty, take one if given), named once: a read missing here answers 404 to
+// everyone, as the threat view did until the Dec 18 audit (test/work-routes.test.js checks each one end to end).
+const SIGNED_READS = ['mine', 'admin', 'person', 'trust', 'threats', 'network', 'console', 'payment', 'bounty', 'requests', 'request'];
+
 async function handle(req, res, run) {
   const route = String((req.query && req.query.route) || new URL(req.url || '/', ORIGIN).searchParams.get('route') || '').replace(/^\/+|\/+$/g, '');
   if (!onSite(req)) return reply(res, 403, { error: 'Use https://dayonegreat.com.' });
-  const reads = { ...PUBLIC, mine: true, admin: true, person: true, trust: true, network: true, console: true, payment: true, bounty: true, requests: true, request: true };
+  const reads = { ...PUBLIC, ...Object.fromEntries(SIGNED_READS.map((r) => [r, true])) };
   if (req.method === 'GET' && !(route in reads)) return reply(res, route in WRITES ? 405 : 404, { error: (route in WRITES ? 'Use POST for this address. ' : 'Not found. ') + STEPS });
   if (req.method === 'POST' && !(route in WRITES)) return reply(res, route in reads ? 405 : 404, { error: (route in reads ? 'Use GET for this address. ' : 'Not found. ') + STEPS });
   if (req.method !== 'GET' && req.method !== 'POST') return reply(res, 405, { error: 'Use GET or POST.' });
@@ -458,5 +462,6 @@ module.exports.handle = handle;
 module.exports.shown = shown;
 module.exports.WRITES = WRITES;
 module.exports.PUBLIC = PUBLIC;
+module.exports.SIGNED_READS = SIGNED_READS;
 // Every database call in this route knows its request, for the audit log (053).
 module.exports = require('../db').entry(module.exports);
