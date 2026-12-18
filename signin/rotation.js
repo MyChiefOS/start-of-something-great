@@ -10,8 +10,11 @@
 // ships) everything works exactly as before: one key, nothing extra accepted, nothing reported.
 //
 // FINGERPRINT_KEY_1 is not rotated this way: older fingerprint keys stay by design (FINGERPRINT_KEY_2, 3, ... are
-// added, signin/config.js), and key 1 is also the code sign-in and JEVs gate key (RISKS.md RK88). /api/ready only
-// reports how many fingerprint keys are configured. INCIDENT-RESPONSE.md 4.2 says what rotating key 1 still needs.
+// added, signin/config.js), and key 1 is also the code sign-in and JEVs gate key (RISKS.md RK88). INCIDENT-RESPONSE.md
+// 4.2 says what rotating key 1 still needs.
+//
+// After a suspected leak, skip the overlap (set no _PREVIOUS): an accepted old key would let whoever has it forge what
+// it sealed. People then only restart a sign-in that was under way, and a resident confirms again.
 'use strict';
 
 const ROTATING = ['SESSION_SECRET', 'IP_HASH_KEY'];
@@ -63,12 +66,10 @@ function used(name, env = process.env, { now = Date.now(), log = console.warn } 
   return late;
 }
 
-// What /api/ready reports: states and counts, never a value.
+// What /api/ready reports (a public answer): states and counts only, never a value or the end date.
 function report(env = process.env, now = Date.now()) {
   const out = {};
   for (const k of ROTATING) out[k] = { state: stateOf(env, k, now), overlap_uses: counts[k].overlap, late_uses: counts[k].late };
-  out.fingerprint_keys = Object.keys(env).filter((k) => /^FINGERPRINT_KEY_\d{1,3}$/.test(k) && env[k]).length;
-  out.ends = endsAt(env) === null ? null : new Date(endsAt(env)).toISOString().slice(0, 10);
   return out;
 }
 

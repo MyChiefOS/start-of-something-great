@@ -56,13 +56,12 @@ test('KR2: a use is counted; past the end, or with no end date, it warns at most
 test('KR3: the report says states and counts only; the uptime monitor flags overdue, no end date and late uses, and passes otherwise', () => {
   rotation._reset();
   const none = rotation.report({ SESSION_SECRET: key(), IP_HASH_KEY: key(), FINGERPRINT_KEY_1: key() });
-  assert.deepStrictEqual(none, { SESSION_SECRET: { state: 'none', overlap_uses: 0, late_uses: 0 }, IP_HASH_KEY: { state: 'none', overlap_uses: 0, late_uses: 0 }, fingerprint_keys: 1, ends: null });
+  assert.deepStrictEqual(none, { SESSION_SECRET: { state: 'none', overlap_uses: 0, late_uses: 0 }, IP_HASH_KEY: { state: 'none', overlap_uses: 0, late_uses: 0 } });
   assert.strictEqual(rotation.needsAttention(none), false);
   assert.strictEqual(rotation.needsAttention(undefined), false, 'an older deployment without the field passes');
   const prev = key();
   const overlap = rotation.report({ SESSION_SECRET: key(), SESSION_SECRET_PREVIOUS: prev, KEY_ROTATION_ENDS: END }, T_END - DAY);
-  assert.strictEqual(overlap.ends, END);
-  assert.ok(!JSON.stringify(overlap).includes(prev), 'never a value');
+  assert.ok(!JSON.stringify(overlap).includes(prev) && !JSON.stringify(overlap).includes(END), 'never a value or the date');
   assert.strictEqual(rotation.needsAttention(overlap), false);
   assert.strictEqual(rotation.needsAttention(rotation.report({ SESSION_SECRET: key(), SESSION_SECRET_PREVIOUS: prev, KEY_ROTATION_ENDS: END }, T_END)), true);
   assert.strictEqual(rotation.needsAttention(rotation.report({ IP_HASH_KEY: key(), IP_HASH_KEY_PREVIOUS: prev })), true);
@@ -120,4 +119,14 @@ test('KR5: IP_HASH_KEY: a resident tag made with the current key counts; one mad
   assert.strictEqual(facts(residentReq(prev), { ...both, KEY_ROTATION_ENDS: '2000-01-01' }), true);
   assert.strictEqual(rotation.report(both).IP_HASH_KEY.late_uses, 1);
   rotation._reset();
+});
+
+test('KR6: a resident cookie that is not 64 hex characters is simply not a tag (a multibyte one used to throw)', () => {
+  const ipKey = crypto.randomBytes(32);
+  const token = c.token(32);
+  for (const tag of ['\u00e9'.repeat(64), 'g'.repeat(64), 'A'.repeat(64)]) {
+    const r = { headers: { cookie: '__Host-dog_session=' + token + '; ' + jevs.RESIDENT + '=' + tag, 'x-vercel-forwarded-for': '203.0.113.5' } };
+    assert.doesNotThrow(() => jevs.facts(r, ipKey));
+    assert.strictEqual(jevs.facts(r, ipKey).confirmed, false);
+  }
 });
