@@ -82,6 +82,13 @@ const CHECKS = [
     // header: the issue says which check failed, and the next run looks again.)
     name: 'Identity token', path: '/api/ready', when: (ctx) => ctx.stage === 'public',
     test: (r, t) => r.status === 200 && JSON.parse(t).identity_token_verified === true
+  },
+  {
+    // Dec 18 audit (signin/rotation.js, INCIDENT-RESPONSE.md 4.2): a key rotation's previous key left in Vercel past
+    // KEY_ROTATION_ENDS, or with no end date, or still used late. The site keeps accepting it; this only opens the
+    // uptime issue so it gets removed. An answer without key_rotation (an older deployment) passes.
+    name: 'Key rotation window', path: '/api/ready', when: (ctx) => ctx.stage === 'public',
+    test: (r, t) => r.status === 200 && !require('../signin/rotation').needsAttention(JSON.parse(t).key_rotation)
   }
 ];
 const HEARTBEAT_S = 15 * 60;

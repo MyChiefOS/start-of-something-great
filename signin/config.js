@@ -3,6 +3,8 @@
 // preview deployments, which don't get production secrets, are always off.
 'use strict';
 
+const rotation = require('./rotation');
+
 const ORIGIN = 'https://dayonegreat.com';
 const HOST = 'dayonegreat.com';
 
@@ -44,11 +46,15 @@ function load(env = process.env) {
   const sessionKey = strong(env.SESSION_SECRET);
   const fingerprintKeys = keysFromEnv(env);
   const ipKey = strong(env.IP_HASH_KEY) && Buffer.from(env.IP_HASH_KEY, 'base64');
+  // Dec 18 audit: during a SESSION_SECRET rotation, the old key opens what it sealed (it never seals) until it is removed
+  // (signin/rotation.js). IP_HASH_KEY's previous key is read where its one long-lived tag is checked (db/jevs.js).
+  const sessionKeyPrevious = rotation.previous(env, 'SESSION_SECRET');
   const ready = Boolean(sessionKey && fingerprintKeys && ipKey);
   const pair = (id, s) => (env[id] && env[s] ? { clientId: env[id], clientSecret: env[s] } : null);
   return {
     ready,
     sessionKey,
+    sessionKeyPrevious,
     fingerprintKeys,
     ipKey,
     github: pair('GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'),

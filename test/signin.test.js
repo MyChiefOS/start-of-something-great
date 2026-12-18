@@ -370,6 +370,41 @@ test('OAuth: a wrong, missing, swapped or expired state is refused, and so is a 
   assert.strictEqual((await q(`select count(*)::int as n from app.sessions`))[0].n >= 0, true);
 });
 
+test('Dec 18 audit, key rotation: a sign-in started under the old SESSION_SECRET finishes after the rotation while the old key is set as previous; without it, it is asked to start again; nothing is sealed with the old key', async () => {
+  const rotation = require('../signin/rotation');
+  rotation._reset();
+  const accounts = { 'github:2101': { accountId: '2101', name: 'R', level: 1, recheckAfter: null } };
+  // One stand-in provider for the whole sign-in, as GitHub is one: it remembers the challenge across the rotation.
+  const providers = fakeProviders(accounts);
+  const flowOf = (cfg) => make({ config: cfg, run: (ctx, fn) => db.tx(web, ctx, fn), runOff: (ctx, fn) => asSignin(su)(fn), providers });
+  const before = setup({ accounts });
+  before.flow = flowOf(before.cfg);
+  const oldKey = before.cfg.sessionKey;
+  const b = jar();
+  const r1 = res(); await before.flow.start(req('GET', '/auth/github/start'), r1, 'github'); b.take(r1);
+  const state = new URL(r1.getHeader('Location')).searchParams.get('state');
+  const url = '/auth/github/callback?code=' + encodeURIComponent(state + '|2101') + '&state=' + state;
+  const finish = async (cfgOver) => {
+    const env = setup({ accounts });
+    Object.assign(env.cfg, { fingerprintKeys: before.cfg.fingerprintKeys }, cfgOver);
+    const r = res(); await flowOf(env.cfg).callback(req('GET', url, { cookie: b.header() }), r, 'github');
+    return r;
+  };
+  // Absent: the old cookie no longer opens, so the visitor starts again (as before this change). Not a lockout.
+  assert.strictEqual((await finish({ sessionKey: key(), sessionKeyPrevious: null })).getHeader('Location'), '/join?error=expired');
+  // Both keys: current and previous. The old cookie opens, the sign-in finishes, and the use is counted.
+  const r = await finish({ sessionKey: key(), sessionKeyPrevious: oldKey });
+  assert.strictEqual(r.statusCode, 303, String(r.getHeader('Location')));
+  assert.strictEqual(r.getHeader('Location'), '/');
+  const used = rotation.report({ SESSION_SECRET_PREVIOUS: oldKey, SESSION_SECRET: key() });
+  assert.strictEqual(used.SESSION_SECRET.overlap_uses + used.SESSION_SECRET.late_uses, 1);
+  // Previous only (no current SESSION_SECRET): sign-in stays off, as with no keys at all; the old key never seals.
+  const fp = crypto.randomBytes(32).toString('base64');
+  const prevOnly = config.load({ SESSION_SECRET_PREVIOUS: oldKey, IP_HASH_KEY: key(), FINGERPRINT_KEY_1: fp });
+  assert.deepStrictEqual([prevOnly.ready, prevOnly.sessionKey, prevOnly.sessionKeyPrevious], [false, null, oldKey]);
+  rotation._reset();
+});
+
 test('signing in again finds the same member and replaces the session; an X business account starts at level 1 (021), recorded', async () => {
   const env = setup({ accounts: { 'github:3001': { accountId: '3001', name: 'Same', level: 1, recheckAfter: null },
     'x:9001': { accountId: '9001', name: 'Acme Inc', level: 2, recheckAfter: new Date(Date.now() + 30 * 86400000).toISOString() } } });
