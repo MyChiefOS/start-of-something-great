@@ -2,7 +2,6 @@
 // unchanged; its require() calls are answered from the imports here. test/component-functions.test.js fails if this
 // file is out of date.
 import { Buffer } from "node:buffer";
-import process from "node:process";
 import m0 from "node:dns";
 import m1 from "node:https";
 import m2 from "node:net";

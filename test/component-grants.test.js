@@ -192,6 +192,34 @@ test('GR3: each component reads and answers only its own extra readings and writ
   await assert.rejects(as('dog_work', (t) => t`select app.rt_trust_me()`), /only a model reviewer's or the classifier's own function|only a component's own function/);
 });
 
+test('GR6: after the migration and before the site redeploys, the old site code\'s calls (main\'s oversight/roles.js, b32668a) still work as the site\'s login', async () => {
+  // Every call shape main's oversight/roles.js makes, as dog_app, against 105 before any isolation: none is refused,
+  // so nothing pauses between the migration and the deploy of the same merge.
+  const sub = await submission();
+  const calls = [
+    (t) => t`select app.oversight_run()`, (t) => t`select app.reviewer_trust_tick()`, (t) => t`select app.work_reviewers_settle()`,
+    (t) => t`select * from app.oversight_claim('exploit_researcher', 3)`, (t) => t`select app.oversight_item('exploit_researcher', ${sub}::uuid) as d`,
+    (t) => t`select app.oversight_record('exploit_researcher', ${sub}::uuid, null, null, 'test')`,
+    (t) => t`select * from app.oversight_classify_claim(5)`, (t) => t`select * from app.cso_claim(3)`,
+    (t) => t`select app.oversight_models('exploit_researcher') as m`, (t) => t`select app.oversight_note_retry('exploit_researcher')`,
+    (t) => t`select app.model_failover_note('exploit_researcher', null, null, '[]'::jsonb)`,
+    (t) => t`select app.reviewer_served_note('exploit_researcher', 'submission', ${sub}::uuid, 'ministral-14b')`,
+    (t) => t`select * from app.oversight_report_claim()`, (t) => t`select * from app.oversight_crosscheck_claim()`, (t) => t`select app.gateway_check_claim() as m`,
+    (t) => t`select * from app.reviewer_bench_claim(3)`
+  ];
+  for (const [i, call] of calls.entries()) await timer(call).catch((e) => assert.fail('old call ' + i + ' refused: ' + e.message));
+  // The old H1 cycle end to end: a canary claimed and recorded, a second reading claimed and recorded, all roles at once.
+  const canaries = await timer((t) => t`select * from app.reviewer_canary_claim('quality_assurance')`);
+  assert.strictEqual(canaries.length, 1, 'a canary was due and claimed');
+  const [{ r: cr }] = await timer((t) => t`select app.reviewer_canary_record(${canaries[0].id}::uuid, 'ok', 'Fine', null, null) as r`);
+  assert.ok(['hit', 'miss'].includes(cr), cr);
+  const waiting = await second('solution_architect');
+  const seconds = await timer((t) => t`select * from app.reviewer_second_claim(3)`);
+  assert.ok(seconds.some((x) => x.id === waiting), 'the unscoped claim still serves every role');
+  const [{ r: sr }] = await timer((t) => t`select app.reviewer_second_record(${waiting}::uuid, 'ok', 'Fine', null, null) as r`);
+  assert.ok(['agreed', 'disagreed'].includes(sr), sr);
+});
+
 test('GR4: staged: one component isolated takes the unscoped originals from the site; the site\'s own refuse that component and still serve the others', async () => {
   assert.strictEqual(await isolate('exploit_researcher'), true);
   assert.deepStrictEqual(await rights('dog_app', UNSCOPED), all(UNSCOPED, false), 'the originals that take any role leave the site at the first isolation');
