@@ -12,6 +12,17 @@ He chose the STIG each time (harness/FACTS.md, Nov 8):
 - **3 failed sign-ins in 15 minutes lock the account**, every way in, GitHub's included, for 15 minutes; and processing halts on audit failure (V-222432, V-222486; the halt is the second part). This replaces "checks alert, never lock out" for these two (INTEGRITY.md records the exception). Aaron confirmed on Nov 9, after the review showed a failed try needs no PIN, key file or enrolled browser: "you need to follow NIST and DISA STIG guidelines". The cost: anyone who knows a member's GitHub username can lock that member's sign-in for 15 minutes at a time, Aaron's included, and with many networks many members at once (RISKS.md RK138, Medium). Narrowed by: nothing is tested or counted during a lock; 10 key-file tries an hour per IPv6 /48 or IPv4 /24 (NIST SP 800-63B 3.2.2); browsers already signed in stay signed in; Aaron releases a lock from the Console's Admins tab, with a reason.
 - **Members travelling in the EU, EEA, UK or Switzerland**: their confirmation record keeps its request details like every other (Aaron, Nov 9: "Record them too"; CHARTER.md section 2).
 
+## What later migrations added, 054 to 103 (read Dec 18, 2026)
+
+AL1 to AL16 above are 053's. Migrations 054 to 103 (all applied in production; OPERATIONS.md) added records of their own. Read from the migration files on Dec 18; not checked against the live database (no database access in that session):
+
+- **New audit events** written through 053's audit functions: the Engine's findings, fixes, forecasts, orders and precedents (056, 058); the buyer door's sign-in failures and refusals and its keys (063, dormant while payments are off); peer reviews and peer cases taken and decided (065 to 068); an OAuth approval (069); an owner's approval of an agent's request (072).
+- **Append-only, hash-chained logs** beside the audit log, each with its own checks: the Agentic Wall's decisions (`app.wall_decisions`, 073 on); the healer's steps (`app.heal_log`, 096); H0's route log of every pass (`app.route_log`, 097).
+- **Signed readings:** every reviewer reading is sealed with HMAC-SHA256 under the reviewer's H0 key (`app.verdict_seals`, 101), and the timer alerts when a seal no longer verifies.
+- **Random audits:** sampled Wall allows and passed work for the auditors' lanes (`app.audit_samples`, 077; 089 and 101 read and extend it); H2's random auditor re-reads what left by egress (102).
+
+**Still not built (the second part):** AL11 to AL15: the audit log's own hash chain with a signed daily digest, the weekly private copy off the system, the Console's audit view with filters and reports, the weekly review summary, and real-time alerts on an audit write failure. The rows marked "Second part" below are still open. Earned Reach (104, not merged) adds an export to a SIEM, which would bear on V-222481 and V-222482 once a SIEM exists (harness/PLAN.md, open decision 6).
+
 ## NIST SP 800-53 Rev 5
 
 | Control | Title | How it is met | Status |

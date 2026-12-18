@@ -65,7 +65,7 @@ Times are targets, counted from when someone notices. All times are recorded in 
    - 3a: the site's login off (`db/emergency/close-site-login.sql`). Tested on a throwaway database only (`test/preopen-safety.test.js`); not yet run on Supabase.
    - 3b: a new password (below).
 
-Check `/api/status` shows `"stage": "closed"`. While the site is closed, the timer route answers 503, so Second Look, Third Look and the other timers stop too (inferred from `api/cron.js`; not seen live).
+Check `/api/status` shows `"stage": "closed"`. While the site is closed, the timer route answers 503, so Second Look, Third Look and the other timers stop too (inferred from `api/cron.js`; not seen live). Caution: on Oct 29, before the go-live deploy, `/api/cron` answered 200 while the site was closed, and why is not known (OPERATIONS.md, Oct 29, "Not as recorded"); check the timers after a close instead of assuming they stopped. Since 100 the backup timer on GitHub also calls `/api/cron`, but only while the site is open.
 
 ### 4.2 Rotate the site's keys (route B: Claude never sees a secret)
 

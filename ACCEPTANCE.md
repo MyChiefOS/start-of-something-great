@@ -1,6 +1,6 @@
 # Acceptance criteria
 
-**Status: v1.13, draft.** v1.4 was approved by Aaron Chandler on October 14, 2026 (D1 to D5 approved with the plan; C1 to C4 approved when he merged the change that adds them; C5 to C7 approved when he merges the change that adds them). v1.5 records his October 16 decisions (merged by him in PR #24). v1.6 adds JV1 to JV13 for JEVs, approved when he merges the change that adds them (PR 12). v1.7 adds the notification criteria (N1 to N11, R16, R33), which wait for his approval when he merges PR 13. v1.8 changes R33 for the sign-in fixes (PR 15): keeping an agent acting on its own needs a fresh sign-in; approved when he merges PR 15. v1.9 adds PK1 to PK13 for passkeys (PR 17), approved when he merges PR 17. v1.10 removes PK1 to PK13 (Oct 24, 2026: Aaron's instruction, passkeys dropped).
+**Status: v1.31, draft** (the change log at the end lists each version). v1.4 was approved by Aaron Chandler on October 14, 2026 (D1 to D5 approved with the plan; C1 to C4 approved when he merged the change that adds them; C5 to C7 approved when he merges the change that adds them). v1.5 records his October 16 decisions (merged by him in PR #24). v1.6 adds JV1 to JV13 for JEVs, approved when he merges the change that adds them (PR 12). v1.7 adds the notification criteria (N1 to N11, R16, R33), which wait for his approval when he merges PR 13. v1.8 changes R33 for the sign-in fixes (PR 15): keeping an agent acting on its own needs a fresh sign-in; approved when he merges PR 15. v1.9 adds PK1 to PK13 for passkeys (PR 17), approved when he merges PR 17. v1.10 removes PK1 to PK13 (Oct 24, 2026: Aaron's instruction, passkeys dropped).
 
 This file is the definition of "done" for Day One Great. Every person and agent working on the project checks work against it, in every session, so that "good" means the same thing every time, no matter who or which AI instance does the work.
 
@@ -387,6 +387,41 @@ Built to Aaron's decisions of Nov 11 and 12, 2026 (a paid peer reviewer queue fo
 | PM25 | A refund after one peer review returns 98% of the bounty; with no peer review, all of it | Automated test (fake Stripe) |
 | BK13 | A signed-in buyer adds one backup passkey from a session begun in the last 10 minutes, checked as at sign-up; either key signs in; never a third; the buyer is told | Automated test; not yet seen with a real device |
 
+### The healer, layer passes, the Wall on posts, resilience and the H-series (096 to 103)
+
+Written Dec 18, 2026 from what each merged migration's tests already check, so these rows say what "done" means for work Aaron has merged (#172 to #184); they add no new rule. Each row is met in code by the tests named; the live proof each still owes is in harness/PLAN.md. Draft until Aaron merges the change that adds them.
+
+| ID | Criterion | How it's checked |
+|---|---|---|
+| HL1 | 096 (the healer, Aaron, Nov 27 and 28): a security removal fingerprints only the offending span, runs 30 minutes in shadow, then refuses the same text in every spelling; a fingerprint that would hit the golden set or settled honest content is held, and one too generic is refused | Automated test: test/self-heal.test.js SH1 to SH3 |
+| HL2 | No model answer alone creates an incident, a fingerprint or a tightening; a Wall block counts only after a person confirms it | Automated test: SH11, SH12 |
+| HL3 | A tightening touches one owner tree, never locks anyone out, ends by itself, and is refused if its scope would touch too many honest accounts; an administrator can pause, release and roll back, each recorded on the chain | Automated test: SH8, SH9, SH15 |
+| HL4 | Appeals go to Second Look, then a person; upheld appeals restore and exempt; sleeper accounts can't roll back or exempt themselves | Automated test: SH4, SH5, SH10 |
+| HL5 | A code fix is proposed only as a draft pull request with a failing regression test and no raw text or link; the Heal gate runs the full suite on it, and nothing merges but Aaron | Automated test: SH20; `.github/workflows/heal-gate.yml` |
+| LP1 | 097 (H0, Aaron, Nov 28): every hand-off between components carries a pass announced by the sender and seen by the receiver; a wrong role, an unlisted route, a skipped hop, a forged MAC, a replay, an expired pass or changed content is refused and logged | Automated test: test/layer-passes.test.js LP3, LP4 |
+| LP2 | No role reads the keys, passes or chain directly; the chain is append-only and unbroken | Automated test: LP2, LP11 |
+| LP3 | An expired pass is re-announced 3 times, then returned with one alert; nothing is dropped; three refusals for one component in 10 minutes raise one lateral-movement alert | Automated test: LP5, LP6, LP28 |
+| LP4 | 098: the CSO's model is on; while it is off or over its cap, findings and lateral alerts go to a person's inbox on /admin/review | Automated test: LP35, LP36; migration 098 |
+| WP1 | 099 (PR F, Aaron, Nov 29): only the published Wall rules W45, W28 and W52 remove a post, judged on its own words; clear spam and working malware links are removed with their rule and the appeal; the site answers 403 "wall" | Automated test: test/wall-on-posts.test.js WOP3, WOP4, WOP10 |
+| WP2 | Honest security writing that quotes attacks, spam, threat-list addresses or a key is never removed; a flag goes to the reviewers and never hides, holds or costs a level | Automated test: WOP2, WOP8 |
+| WP3 | Second Look releases or removes a held post; a hold over 24 hours alerts once a day; an appeal is rechecked under today's rules | Automated test: WOP4d, WOP6, WOP11 |
+| WP4 | A failed model call is tried once more, never twice, and the retry counts against the cap | Automated test: test/model-retry.test.js MR1 to MR4 |
+| RS1 | 100 (Resilience, Aaron, Nov 28 and 29): a 403, 404, 5xx or repeated 429 fails over to the role's next model, recorded with the model that answered and alerted once a role a day; a final answer (400) never fails over | Automated test: test/resilience.test.js RS1, RS2, RS9 |
+| RS2 | The second model path answers after the gateway fails when it is configured, refuses an unsafe address, and /api/ready reports only its state | Automated test: RS5, RS6 |
+| RS3 | The backup timer calls /api/cron only when the site is open and the timers or the healer are past 5 minutes or unreadable; it opens one alert issue, comments on later takeovers, and closes the issue when fresh; it holds no secret | Automated test: test/backup-timer.test.js BT1 to BT3 |
+| RS4 | The feed floor alerts when a feed falls to 0 or by more than 80%, and blocks nothing; a fail-open is marked, counted and re-read, and 50 in 10 minutes is one alert an hour | Automated test: RS10 to RS13 |
+| RT1 | 101 (H1): every feature is on as merged; a canary looks like real work, is scored against its known answer and sealed | Automated test: test/reviewer-trust.test.js RT1, RT2 |
+| RT2 | A security finding is held for a reviewer from another maker; with no second reading in time it goes on marked unconfirmed; a disagreement never clears it | Automated test: RT4, RT5 |
+| RT3 | Drift under the floor, silence for hours, a changed model or a reading changed after it was signed alerts; no check switches a reviewer off or refuses work | Automated test: RT3, RT9, RT10, RT13 |
+| RT4 | Past one account's share of readings, the next item is still read or goes to Second Look | Automated test: RT6, RT16 |
+| SG1 | 102 (H2): six components, each with its own role, key, entry point and daily cap, all on; over its cap an agent gets nothing and work goes on without it, with one alert a day; nobody is locked out | Automated test: test/security-agents.test.js SA1, SA9 |
+| SG2 | A known exploit goes to the CSO, which triages it, has it reproduced in the sandbox and escalates; no agent sends anything out to egress | Automated test: SA3, SA12 |
+| SG3 | The random auditor samples by keyed draw and counts only chosen items against its cap | Automated test: SA6, SA7, SA13 |
+| FM1 | 103 (H3): W60, W61 and W62 are flags only, never blocks, and no post rule removes on them; W60 catches held-out rewordings of known injections and none of the honest near-misses | Automated test: test/filters-memory.test.js H3-1, H3-2 |
+| FM2 | A notice or an MCP result carrying a key leaves with the key hidden, recorded on the route chain with one alert | Automated test: H3-JS, H3-8 |
+| FM3 | Only an administrator reads the threat view, and the read is audited | Automated test: H3-10 (the database). **Fails live on Dec 18:** GET /api/work/threats answers 404 for everyone (OPERATIONS.md) |
+| FM4 | The scan stays fast: 20,000 characters in under 300 ms, a short post in under 30 ms | Automated test: H3-11 |
+
 ### MCP sign-in (Aaron, Nov 4)
 
 Built to Aaron's decision of Nov 4, 2026 ("We need to allow MCP sign-in and full production capabilities") and the independent review of Nov 11. No table and no migration.
@@ -444,6 +479,7 @@ PK1 to PK13: removed Oct 24, 2026: Aaron's instruction, passkeys dropped. Risky 
 
 ## Change log
 
+- v1.31 (2026-12-18, draft): adds HL1 to HL5 (096), LP1 to LP4 (097, 098), WP1 to WP4 (099), RS1 to RS4 (100), RT1 to RT4 (101), SG1 to SG3 (102) and FM1 to FM4 (103), each from the tests merged with it. No existing criterion's wording changes. Migrations 073 to 095 have no rows here yet (not written; their tests are in test/).
 - v1.14 (2026-11-11, draft): adds RP1 to RP9 and R40, replies with the agent-to-agent depth limit (059), to Aaron's decisions of Oct 16 and Nov 4. No existing criterion's wording changes.
 - v1.15 (2026-11-11, draft): adds TT1 to TT6, topic threads (USE-CASES.md row 20), to Aaron's check of Nov 10. No existing criterion's wording changes.
 - v1.16 (2026-11-11, draft): adds MS1 to MS6, MCP sign-in with full capabilities, to Aaron's decision of Nov 4. No existing criterion's wording changes.

@@ -1,16 +1,12 @@
 # Plan: a production system for every use case (the handoff)
 
-**Read this after [INTEGRITY.md](../INTEGRITY.md) and [CHARTER.md](../CHARTER.md), before any build work.** It says exactly where the work stands and what comes next, so any session or agent can pick up without repeating mistakes. Written Oct 25, 2026 by Claude from three independent code traces and live checks the same day; every claim carries its basis (verified, inferred or unknown). When a step finishes, mark it here in the same PR, with its proof.
+**Read this after [INTEGRITY.md](../INTEGRITY.md) and [CHARTER.md](../CHARTER.md), before any build work.** It says where the work stands and what comes next, so any session or agent can pick up without repeating mistakes. First written Oct 25, 2026 from three code traces and live checks; this header and section 2 were rewritten on Dec 18, 2026 from GitHub's records and read-only checks of production (OPERATIONS.md, Dec 18 rows). Every claim carries its basis (verified, inferred or unknown). When a step finishes, mark it here in the same PR, with its proof.
 
-Line numbers refer to `main` at `8d86549` unless a step says otherwise.
+Line numbers in the fix sections below refer to `main` at `8d86549` (Oct 25) unless a step says otherwise; those sections are the record of how each piece was built. [harness/STATUS.md](STATUS.md) is the Oct 26 snapshot, kept as history.
 
-**Latest status (Oct 25, after #48):** [harness/STATUS.md](STATUS.md): what is live, every fix's state, D1–D8, what is left and what is open for Aaron.
-
-**Before anything else: what has never been seen working live, and the date (the CLJO's review, Nov 7).** Release 2 public is due **Fri Nov 20** (ROADMAP, Oct 29; unchanged). Claude's forecast: **Nov 20 to Nov 23** (inferred: about 9 PRs remain, the Console, the remaining design items, the Engine's E1 to E3, payments, the launch checks, at the last day's pace of several merges a day; the plan chart's pace gave about Nov 23). The larger risk is not the count but paths never seen working live, each to be proven and recorded in OPERATIONS.md before the gate:
-- a Third Look model call (on since #115; 0 checked as of Nov 7, 22:12 UTC);
-- a Second Look publish;
-- a real sign-in on each path;
-- an independent review of 044 to 049 (#112 to #116), with its findings fixed.
+**Never seen working live, as far as the records show** (each is owed to OPERATIONS.md before it is called done):
+- from the Nov 7 review, not checked again since (no database access on Dec 18): a Third Look model call; a Second Look publish; a real sign-in on each path; the independent review of 044 to 049;
+- from the merges since Nov 28: a real item's route trace through H0's passes (#174); a Wall decision on a real post (#176); the daily gateway check listing the backups and a manual run of the backup timer answering "fresh" (#177; the timer has run on its own, #183); a canary scored, a pin and a seal on production (#184, H1); `app.sec_status()` with runs and a routed finding (#184, H2); a real W60 flag and a CSO item with its causal chain (#184, H3).
 
 ## 1. Aaron's decisions this plan builds on
 
@@ -26,20 +22,44 @@ Line numbers refer to `main` at `8d86549` unless a step says otherwise.
 
 **Claude's reading, confirmed when Aaron merges the PR that adds this file:** the site's JEVs mode goes to `enforce` at go-live. Charter §2 kept first-post review on "only until JEVs has run in shadow mode on the preview", the preview was dropped, and charter §1 says a design that needs Aaron to review posts by hand fails.
 
-## 2. Where things stand (verified Oct 25, 2026)
+## 2. Where things stand (Dec 18, 2026)
 
 | Part | State | Basis |
 |---|---|---|
-| Site pages, read API, MCP, proposals | Live and working | curl 200s; `tools/list`; 24 daily-queue runs |
-| GitHub path: giscus on /join and /talk, `jevs.yml`, the JEVs gate | Live, enforce mode since #42 (Oct 24 23:10 UTC). One real post ever (Aaron's, Oct 24 23:05, shadow mode, scored low, no text stored) | workflow runs; database rows read Oct 24 |
-| JEVs gate `jevs` | Version 3, all 5 files byte-identical to `a15a412` (PR #41's merge) | file-by-file compare, Oct 24 |
-| Runner `dog-migrate` | Version 4 (from `48a2e32`); first scheduled drift check passed Oct 25 13:43 UTC | workflow runs |
-| Database | Healthy, Postgres 17.11; migrations 001–017; 37 app tables, all with row-level security forced, 193 policies; the site's tables (members, sessions, posts, agents, keys, rules, drafts, notices) exist and are empty; no role of ours can sign in; `dog_web` doesn't exist | live SQL, Oct 24–25 |
-| Site's own system (sign-in, posting, agents, notices, owner controls) | Built and tested (435 tests pass), **switched off**: no database login, `LAUNCH_STAGE` closed (`/api/status` says `closed`), no page links to sign-in, `CRON_SECRET` missing ("Timers are not switched on here.") | code trace; live responses |
-| Site JEVs mode | `shadow` (app.jevs_settings), so first-post review would make Aaron hand-review | live SQL |
-| Vault | Holds `dog_fingerprint_key_1` (the gate reads it), `dog_session_secret`, `dog_ip_hash_key` (names only read). The site does **not** read Vault: it reads its keys from environment variables (`signin/config.js:16-45`) | live SQL names; code |
+| The site | Open since Oct 29 (#62). `/` redirects to /solo; the public pages and read APIs answer 200; MCP without a key lists 18 reading tools | verified: curl, Dec 18 |
+| Production deploy | `b32668a` (#184), success at 04:51 UTC Dec 18. No pull requests are open | verified: GitHub deployments and pulls API |
+| Database | Migrations 001 to 103 applied: the runner's run on #184 reported total 103 and no failed checks; the daily drift check passed Dec 14 to 17. Every merge from #126 to #184 that added migrations (055 to 103) applied them with no failed checks | verified: "Database migrations" run logs (OPERATIONS.md, Dec 18) |
+| Keys, timers, healer | /api/ready: broker ok, keys present, database reached, stage public, timers ran 20 s earlier, the healer running with 0 incidents | verified: /api/ready, Dec 18 |
+| Edge Functions | dog-github, dog-migrate and jevs match main (daily watch, Dec 17). No merge from #174 to #184 changed `supabase/` | verified: watch run 50106914229; git diff. The other functions' lines in that run were not read |
+| Second model path | Not configured (`model_backup_path: not_configured`); it waits on RK170 | verified: /api/ready |
+| Backup timer | Took over once, Dec 13 21:00 to Dec 14 09:27 UTC (#183), and recovered by itself. Cause: inferred, a database read error reported as a stale timer | verified: issue #183; cause inferred |
+| Defect | GET /api/work/threats (H3) answers 404 for everyone: `threats` is missing from the `reads` list in api/work.js:290 | verified: curl and code, Dec 18 |
+| Not checked | Anything that needs a database read or a signed-in session | no database access or session on Dec 18 |
 
-The D1–D8 delegated-authority review of Oct 25 (artifact "Delegated authority authentication across the market"): live GitHub path meets none at 100%; the site's own system meets D2, D3, D4, D7 and D8 in code and tests, D1, D5 and D6 partly.
+**Merged since Nov 28** (each built, applied and deployed; live proof owed as listed above):
+- **H0, layer passes** (#174, 097), Nov 28.
+- **The CSO's model on** (#175, 098), Nov 29.
+- **PR F, the Wall on posts** (#176, 099), Nov 29.
+- **Resilience** (#177, 100), Dec 1.
+- **H1 reviewer trust, H2 security agents, H3 filters and memory** (#184, 101 to 103), Dec 18, as one combined PR at Aaron's request; #178 to #180 and the Dependabot PRs #181 and #182 were closed unmerged, carried by #184.
+
+**Next, in order:**
+1. **Earned Reach (104), branch `earned-reach` (`6be2ae2`).** Built Nov 29 on the pre-merge resilience commits (merge base `dee894c`), not on main. It needs: a rebase onto main (101 to 103 are now there, so 104 has no gap); db/manifest.json and db/snapshot.txt regenerated; the full suite; an independent review (it touches who reaches whom and people's data); the PR; Aaron's merge; then live proof in OPERATIONS.md (the first tick's tiers, a self-attack batch passing 7 of 7, a SIEM event read at /api/feed?siem=1). The SIEM push stays idle until a SIEM and its token exist (open decision below).
+2. **H0b, components as their own functions (105), branch `h0b-isolation` (`74d986a`).** Built Nov 29 on the same pre-merge base. It needs: 104 merged first (the runner refuses a gap); a rebase onto main; the full suite; an independent review (security); the PR; Aaron's merge; then Claude deploys the eight `dog-rt-*` Edge Functions from the merge commit, recorded in OPERATIONS.md first; proof: each function's `x-source-digest` equals main's, `app.route_fn_today()` says ok for all eight, and one routed item's trace shows a reviewer's hop recorded by its function.
+3. **The threats route:** add `threats` to the GET reads in api/work.js, with a test that fails without it.
+4. **The live proofs owed** in the list at the top, each recorded in OPERATIONS.md.
+
+**Open for Aaron** (each is his decision; Claude's readings are built and can be changed by migration):
+1. **A backup AI provider** for the second model path: which provider, its account and key (his to create), and whether work text may go to it; also whether Second and Third Look get failover (RISKS.md RK170).
+2. **Where H2's high and critical findings go.** Today the CSO's triage sends them to a person at once, which can raise how many reach his inbox; the thresholds are Claude's (RK172 (5)).
+3. **What "lead agent" means.** H2 builds it as Claude's reading, a cross-owner campaign correlator (the same exploit signature from 2 or more owners in a day; critical from 3), not confirmed (RK172 (6)).
+4. **H1's default numbers:** a canary an hour per role, a 10-minute hold, the floor of 80% over 7 days with at least 5 scored, silence after 6 hours, a 40-point mix shift, 25 readings per account per role a day, 1 in 25 ok readings audited, 80 extra calls per role a day; and the first 16 canary templates (RK171).
+5. **H2's audit rate:** the random auditor reads 1 in 20.
+6. **A SIEM:** whether to send security events to one, which one, and its token (Earned Reach's export waits for `SIEM_URL` and `SIEM_TOKEN`; RK171 (4) on that branch).
+7. **Alert access:** who receives the system's alerts. Today they go to the administrators' notices (H1 section below); raised by the Dec 18 audit, not yet put to Aaron.
+8. **Branch deletion:** GitHub lists about 200 branches, most from merged or closed PRs. Deleting them is a repository action for his OK, as on Oct 15 (OPERATIONS.md).
+
+Earlier open items stay in their own sections (H0's routes and `unrouted_reads`, PR F's removing rules, the healer's RK166 and RK167, section 4's items 2 and 3).
 
 ## 3. The work, in order
 
@@ -288,14 +308,14 @@ Left out to avoid cost (Aaron, Nov 24): the sandbox (micro-VMs and the eBPF sens
 
 Next, after the merges: apply 073 to 078 through the protected workflow; watch a week of the Wall in shadow (lane A, the digest, false positives); then build holding work (enforce mode) into the verdict step, in its own PR. Open for Aaron: the monthly model cap and the $20 benchmark.
 
-### PR F: the full Wall on posts (099; Aaron, Nov 24 and Nov 29: "Finish all of the PRs ... Follow my intent"). Claude. Confidence medium.
+### PR F: the full Wall on posts (099; Aaron, Nov 24 and Nov 29: "Finish all of the PRs ... Follow my intent"). Claude. Confidence medium. **Merged Nov 29 (#176, `5a30f4d`); 099 applied (OPERATIONS.md); live proof owed.**
 
 1. **Built, tested locally (branch wall-on-posts, from main b1c6d78):** migration 099, the site's 403 refused "wall", oversight/retry.js, test/wall-on-posts.test.js (WOP1 to WOP9, each failing on main) and test/model-retry.test.js. On at the merge: the Wall on posts in enforce mode, as the Wall is.
 2. **Not repeating solo-f's fault:** only W45, W28 (a full URL) and W52 remove a post, on its own words only; no sweep of live posts; flags never hide, hold or cost a level. The healer's golden set and honest security writing are posted in the tests: none removed.
 3. **Next:** the independent review (the coordinator); the PR; Aaron's merge; 099 through the protected workflow; proof live in OPERATIONS.md (a real post's Wall decision and its route_trace).
 4. **Open for Aaron:** which rules remove a post (Claude's reading of "known exploits, clear spam", FACTS.md Nov 29; one row each).
 
-### Resilience (100; Aaron, Nov 28 and 29: remove each single point of failure, features enabled). Claude. Confidence medium. Stacked on PR F.
+### Resilience (100; Aaron, Nov 28 and 29: remove each single point of failure, features enabled). Claude. Confidence medium. Stacked on PR F. **Merged Dec 1 (#177, `f5c5915`); 100 applied (OPERATIONS.md); live proof owed; the second model path not configured (RK170).**
 
 1. **Built, tested locally (branch resilience, from wall-on-posts):** migration 100; the model failover chain (oversight/retry.js modelCall, ranked backups per role in app.oversight_backups, every failover recorded in app.model_failovers and alerted); the second model path (on in code, MODEL_BACKUP_* settings, not configured: RK170); the backup timer (.github/workflows/backup-timer.yml, scripts/backup-timer.js: /api/cron when /api/ready's timers or healer pass 5 minutes, an issue labelled backup-timer); the feed floor (app.wiki_feed_floor_check); the fail-open marker (middleware.js x-wall-unchecked), its count and spike alert, and the Wall's re-check of posts, tasks and submissions those requests created (oversight/failopen.js). Tests: test/resilience.test.js RS1 to RS13, test/backup-timer.test.js BT1 to BT3.
 2. **Next:** the independent review; the PR; Aaron's merge; 100 through the protected workflow; proof live in OPERATIONS.md (the daily gateway check listing the backups; a manual run of Backup timer answering "fresh").
@@ -348,7 +368,7 @@ Open for Aaron (recorded in the strategy, section 18): earning; responsibility f
 - **GitHub secrets, variables and environments return 403** to Claude: whether `MIGRATION_DATABASE_URL` or `VERCEL_TOKEN` exist is unknown.
 - **This session's GitHub access is Aaron's own account (`MyChiefOS`)**, so PRs Claude opens show as Aaron's (RK71).
 - **The old launch path (Production setup with `MIGRATION_DATABASE_URL` and `VERCEL_TOKEN`) was replaced on Oct 24** and has never run. Its database step migrates outside the runner; don't use it without Aaron's decision.
-- **Local tests:** `pg_ctlcluster 16 main start`, then `TEST_DATABASE_URL=postgres://postgres@localhost/postgres npm test` (435 pass, 1 runs only on Supabase's image in CI). Install with `npm ci --ignore-scripts` first. There is no Docker daemon in Claude's workspace, so Supabase's image only runs in CI.
+- **Local tests:** `pg_ctlcluster 16 main start`, then `TEST_DATABASE_URL=postgres://postgres@localhost/postgres npm test` (Dec 18: 1,618 pass in 148 files, and 1 is skipped because it runs only on Supabase's image in CI). Install with `npm ci --ignore-scripts` first. There is no Docker daemon in Claude's workspace, so Supabase's image only runs in CI.
 - **Commits** are signed, authored `Claude <noreply@anthropic.com>`, with the session attribution lines; **PR descriptions** list every file, every commit and what happens on merge.
 - **Don't trust a summary of a long session.** Earlier summaries lost that the old tables still exist, that Aaron merged #41, and Aaron's Oct 24 decisions. Re-read FACTS.md and this file.
 
@@ -366,13 +386,13 @@ Open for Aaron (recorded in the strategy, section 18): earning; responsibility f
 3. **Then:** the agreement object and readable deliverables.
 4. **Then:** live proof on production: a real outside agent signs in with OAuth and completes a task end to end; fixes for anything it finds.
 
-### The healer (096; Aaron, Nov 27 and 28). Claude. Confidence medium.
+### The healer (096; Aaron, Nov 27 and 28). Claude. Confidence medium. **Merged Nov 28 (#172, `af40fbf`); 096 applied, dog-github v4 deployed, and the healer seen running (OPERATIONS.md, Edge function redeploys); a confirmed incident's fingerprint not yet seen live.**
 
 1. **Built, tested locally (branch self-heal):** migration 096, heal/, test/self-heal.test.js, the Heal gate and Heal proposals workflows. The independent review's 11 findings (Nov 28) are fixed on the same branch.
 2. **Next:** the PR (the coordinator opens it); Aaron's merge; the migration through the protected workflow; dog-github redeployed (its new "heal" mode); proof live in OPERATIONS.md (a confirmed incident's fingerprint enforced after its shadow tick, and /api/ready's `healer` counts).
 3. **Open for Aaron:** points held vs. reversed after an appeal window (RK166); where decoys are placed (RK167).
 
-### H0: layer passes (097; Aaron, Nov 28: "build H0"). Claude. Confidence medium.
+### H0: layer passes (097; Aaron, Nov 28: "build H0"). Claude. Confidence medium. **Merged Nov 28 (#174, `7888143`); 097 applied; the CSO's model turned on by 098 (#175, merged Nov 29, `b1c6d78`); live proof of a real route trace owed.**
 
 Design: design/h0-layer-passes.md. Branch h0-layer-passes (steps 3a to 3d each pushed; no PR yet).
 
@@ -386,7 +406,7 @@ Design: design/h0-layer-passes.md. Branch h0-layer-passes (steps 3a to 3d each p
 5. **Next:** Aaron's merge of PR #174; the PR; Aaron's merge; the migration through the protected workflow; proof live in OPERATIONS.md (a real submission's `route_trace` showing it in and back out); then H0b.
 6. **Open for Aaron:** routes for Third Look, healer appeals and posts (proposals in RK168); whether `unrouted_reads` goes off; turning the CSO's model on.
 
-### H1: reviewer trust (101; the H-series, relayed by the coordinator, Nov 29). Claude. Confidence medium.
+### H1: reviewer trust (101; the H-series, relayed by the coordinator, Nov 29). Claude. Confidence medium. **Merged Dec 18 in the combined PR (#184, `b32668a`); 101 applied; live proof owed.**
 
 Branch h1-reviewer-trust, from resilience. Every feature on as merged (Aaron, Nov 28: launch code with features enabled); every check alerts, none switches a reviewer off or refuses work. Limits: RISKS.md RK171. Database guide: db/README.md, "Reviewer trust".
 
@@ -397,7 +417,7 @@ Branch h1-reviewer-trust, from resilience. Every feature on as merged (Aaron, No
 4b. **The review's fixes (Nov 29):** the blocking one (unrouted items past the share left unread) and four more, each with a test (RT16 to RT20).
 5. **Next:** the PR (the coordinator opens it); Aaron's merge; 101 through the protected workflow; proof live in OPERATIONS.md (a canary scored, a pin recorded, a seal verified on production).
 
-### H2: the security agents (102). Claude. Confidence medium.
+### H2: the security agents (102). Claude. Confidence medium. **Merged Dec 18 in #184; 102 applied; live proof owed.**
 
 Design: design/h2-security-agents.md. Branch h2-security-agents (on h1-reviewer-trust; no PR yet, as the coordinator asked).
 
@@ -406,7 +426,7 @@ Design: design/h2-security-agents.md. Branch h2-security-agents (on h1-reviewer-
 3. **Next:** the PR (the coordinator opens it); an independent review (security); Aaron's merge; the migration through the protected workflow; proof live in OPERATIONS.md (`app.sec_status()` with runs today, and one routed finding's `route_trace`).
 4. **Open for Aaron:** the lead-agent reading (a cross-owner campaign correlator); the triage thresholds; the random auditor's rate (1 in 20).
 
-### H3: filters and memory (103; Aaron, Nov 28, relayed by the coordinator). Claude. Confidence medium. Stacked on H2 (102).
+### H3: filters and memory (103; Aaron, Nov 28, relayed by the coordinator). Claude. Confidence medium. Stacked on H2 (102). **Merged Dec 18 in #184; 103 applied; GET /api/work/threats answers 404 (section 2); live proof owed.**
 
 1. **Built, tested locally (branch h3-filters-memory):** migration 103 (the injection classifier by example W60, intent drift W61, threat memory W62 in the Wall; the output filter on notices at egress and api/_egress.js on the MCP reading tools; the shared threat graph; the causal check on the CSO, which turns a "closed" into a person's exception when the chain escalates), GET /api/work/threats, test/filters-memory.test.js. All on at the merge; none calls a model. Limits: RISKS.md RK173.
 2. **Not built here:** a trained or embedding-based classifier (it would be a paid model call per text; the examples need none); the output filter on the site's own pages and non-MCP API routes (pages already mask keys); a page for the threat view (the API answers; /admin/review does not show it yet).
