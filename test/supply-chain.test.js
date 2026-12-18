@@ -162,8 +162,9 @@ test('Dec 18 review, minor c: the role-switch rule (identity-only-in-db) covers 
 
 test('Dec 18 confirming review, minor b: the component pins go in the newest migration with a pins block; an older one is never rewritten', () => {
   const fd = require('../scripts/function-digests');
-  assert.strictEqual(fd.pinsTarget().file, 'db/migrations/107_component_pins.sql');
-  assert.strictEqual(fd.pinned().text, read('db/migrations/107_component_pins.sql'), 'up to date');
+  // 110 changed every component's function (the outbound allowlist), so its own pins block is the newest.
+  assert.strictEqual(fd.pinsTarget().file, 'db/migrations/110_signin_rate_spend_keys.sql');
+  assert.strictEqual(fd.pinned().text, read('db/migrations/110_signin_rate_spend_keys.sql'), 'up to date');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pins-'));
   try {
     fs.writeFileSync(path.join(dir, '107_pins.sql'), '-- pins:begin\n-- pins:end\n');

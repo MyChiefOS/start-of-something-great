@@ -7,6 +7,9 @@
 //       to the next request on a pooled connection.
 'use strict';
 
+// Guardrails round 2: every outbound request this function makes is checked against the site's allowlist (alerts only).
+require('../api/_outbound');
+
 const postgres = require('postgres');
 const { AsyncLocalStorage } = require('async_hooks');
 const v = require('./validate');

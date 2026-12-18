@@ -18,7 +18,7 @@ const { signinSender } = require('../notify/sender');
 // request (Dec 18 confirming review, B1). Compared by a hash of the values, never kept as text. The other settings the
 // flow reads (GITHUB_*, X_*, the email settings) are Vercel settings, never sent by the broker: changing one means a
 // redeploy, which starts fresh instances, so they need no rebuild here.
-const KEYED = /^(SESSION_SECRET|SESSION_SECRET_PREVIOUS|IP_HASH_KEY|IP_HASH_KEY_PREVIOUS|KEY_ROTATION_ENDS|FINGERPRINT_KEY_\d+)$/;
+const KEYED = /^(SESSION_SECRET|SESSION_SECRET_PREVIOUS|IP_HASH_KEY|IP_HASH_KEY_PREVIOUS|KEY_ROTATION_ENDS|FINGERPRINT_KEY_\d+|FINGERPRINT_ROTATION_ENDS)$/;
 function keySignature(env = process.env) {
   const h = require('crypto').createHash('sha256');
   for (const k of Object.keys(env).filter((n) => KEYED.test(n)).sort()) h.update(k + '=' + String(env[k]) + '\n');

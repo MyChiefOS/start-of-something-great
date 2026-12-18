@@ -59,7 +59,9 @@ test('KR2: a use is counted; past the end it warns at most once an hour per key,
 test('KR3: the report says states and counts only; the uptime monitor flags overdue, no end date and late uses, and passes otherwise', () => {
   rotation._reset();
   const none = rotation.report({ SESSION_SECRET: key(), IP_HASH_KEY: key(), FINGERPRINT_KEY_1: key() });
-  assert.deepStrictEqual(none, { SESSION_SECRET: { state: 'none', overlap_uses: 0, late_uses: 0, refused_uses: 0 }, IP_HASH_KEY: { state: 'none', overlap_uses: 0, late_uses: 0, refused_uses: 0 } });
+  // 109: and the fingerprint key's overlap: none, with key 1 alone.
+  assert.deepStrictEqual(none, { SESSION_SECRET: { state: 'none', overlap_uses: 0, late_uses: 0, refused_uses: 0 }, IP_HASH_KEY: { state: 'none', overlap_uses: 0, late_uses: 0, refused_uses: 0 },
+    FINGERPRINT_KEY: { state: 'none', current_version: 1, keys: 1 } });
   assert.strictEqual(rotation.needsAttention(none), false);
   assert.strictEqual(rotation.needsAttention(undefined), false, 'an older deployment without the field passes');
   const prev = key();

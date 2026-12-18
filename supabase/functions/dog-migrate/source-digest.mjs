@@ -4,7 +4,8 @@
 // function returns it as x-source-digest (R-3); the daily watch compares it with main's.
 export const SOURCE_FILES = {
   "_shared/github-oidc.mjs": "00cf45c9350dda3b31b92c6f976c21de2db1c79003e924456535344c9b6a0606",
+  "_shared/outbound.mjs": "450f7e5a2dca0f7ee50da514fbaa3eab2e0e5e98f477f7d2facc448e7aa05452",
   "dog-migrate/core.mjs": "3603bc10413fe8bc6d9f334256fa8af27b6d2ddb6ae770efe68b2914cadae8ae",
-  "dog-migrate/index.ts": "2b3d714b06173b8e5aed0cd3934cfc2f5649d30c9827a35dce8e1b74a46cfc7b",
+  "dog-migrate/index.ts": "24d20720394029530294297f800e88a1b394d22ebdfbee7306801f71ee4e1b69",
 };
-export const SOURCE_DIGEST = "3033cc2cc6ae06007e31b9b9e83a0c86d64ff8227ec2c219c5cd85af06eec605";
+export const SOURCE_DIGEST = "20ac9f8a17c002016e11e77cdfc7f4f2c15b84f1adeb3fea36db3fa0177a6eca";

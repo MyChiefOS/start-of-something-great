@@ -19,6 +19,11 @@ export const KEYS = { dog_session_secret: 'SESSION_SECRET', dog_ip_hash_key: 'IP
 // pastes a key anywhere (route B). Absent in the normal state; an absent one is never "missing".
 export const ROTATION = { dog_session_secret_previous: 'SESSION_SECRET_PREVIOUS', dog_ip_hash_key_previous: 'IP_HASH_KEY_PREVIOUS' };
 export const ROTATION_ENDS = 'dog_key_rotation_ends';
+// 109: a fingerprint key rotation adds keys rather than replacing one (keyops.fingerprint_key_rotate): the newer keys,
+// sent whenever Vault holds them (they are never removed), and the overlap's end date, sent only beside a newer key.
+export const NEWER_FINGERPRINT_KEYS = { dog_fingerprint_key_2: 'FINGERPRINT_KEY_2', dog_fingerprint_key_3: 'FINGERPRINT_KEY_3',
+  dog_fingerprint_key_4: 'FINGERPRINT_KEY_4', dog_fingerprint_key_5: 'FINGERPRINT_KEY_5' };
+export const FINGERPRINT_ROTATION_ENDS = 'dog_fingerprint_rotation_ends';
 // The Vault entry's name (not a secret): migration 022 keeps the site login's password under it.
 const LOGIN_ENTRY = 'dog_web_password';
 const MIN_KEY_BYTES = 32;
@@ -33,7 +38,8 @@ const b64 = (s) => {
 // Reads the four values, and a rotation's three if Vault holds them, in one query. Never logged or kept beyond the
 // reply. extra: on the preview branch only, the preview copy's mark (./target.mjs).
 export async function read(sql, extra = []) {
-  const names = [LOGIN_ENTRY, ...Object.keys(KEYS), ...Object.keys(ROTATION), ROTATION_ENDS, ...extra];
+  const names = [LOGIN_ENTRY, ...Object.keys(KEYS), ...Object.keys(ROTATION), ROTATION_ENDS, ...Object.keys(NEWER_FINGERPRINT_KEYS),
+    FINGERPRINT_ROTATION_ENDS, ...extra];
   const rows = await sql`select name, decrypted_secret as v from vault.decrypted_secrets where name = any(${names})`;
   return Object.fromEntries(rows.map((r) => [r.name, r.v]));
 }
@@ -54,8 +60,15 @@ export function shape(v, { ref = PROJECT_REF, marker = null } = {}) {
   if (missing.length) return { missing };
   // A rotation's previous keys go only beside a well-formed end date; the site decides from that date how long it
   // accepts them (signin/rotation.js).
-  const e = v[ROTATION_ENDS];
-  const ends = typeof e === 'string' && e.length === 10 && [...e].every((ch, i) => (i === 4 || i === 7 ? ch === '-' : ch >= '0' && ch <= '9')) ? e : null;
+  const day = (e) => (typeof e === 'string' && e.length === 10 && [...e].every((ch, i) => (i === 4 || i === 7 ? ch === '-' : ch >= '0' && ch <= '9')) ? e : null);
+  const ends = day(v[ROTATION_ENDS]);
+  // 109: the newer fingerprint keys, each only if strong, and the end date only beside one of them.
+  let newer = false;
+  for (const [name, setting] of Object.entries(NEWER_FINGERPRINT_KEYS)) {
+    if (typeof v[name] === 'string' && new TextEncoder().encode(v[name]).length >= MIN_KEY_BYTES) { keys[setting] = b64(v[name]); newer = true; }
+  }
+  const fpEnds = day(v[FINGERPRINT_ROTATION_ENDS]);
+  if (newer && fpEnds) keys.FINGERPRINT_ROTATION_ENDS = fpEnds;
   let rotating = false;
   if (ends) {
     for (const [name, setting] of Object.entries(ROTATION)) {

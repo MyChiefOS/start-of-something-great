@@ -17,10 +17,14 @@ import postgres from "npm:postgres@3.4.9";
 import { Refused, verify } from "../_shared/github-oidc.mjs";
 import { catalogChecks, leftovers, load, run, status, tokenUsed } from "./core.mjs";
 import { SOURCE_DIGEST } from "./source-digest.mjs";
+import { install, offList } from "../_shared/outbound.mjs";
+
+// Guardrails round 2: the hosts this function sends requests to (../_shared/outbound.mjs; alerts only).
+install("dog-migrate", ["token.actions.githubusercontent.com", "raw.githubusercontent.com"]);
 
 const AUDIENCE = "https://nksagchwpyljvjiwolmp.supabase.co/functions/v1/dog-migrate";
 const RAW = "https://raw.githubusercontent.com/MyChiefOS/start-of-something-great/";
-const reply = (status: number, body: unknown) => Response.json(body, { status, headers: { "x-source-digest": SOURCE_DIGEST } });
+const reply = (status: number, body: unknown) => Response.json(body, { status, headers: { "x-source-digest": SOURCE_DIGEST, "x-outbound-off-list": String(offList()) } });
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") return reply(405, { ok: false, error: "POST only" });

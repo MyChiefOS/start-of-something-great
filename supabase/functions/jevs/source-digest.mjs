@@ -4,9 +4,10 @@
 // function returns it as x-source-digest (R-3); the daily watch compares it with main's.
 export const SOURCE_FILES = {
   "_shared/github-oidc.mjs": "00cf45c9350dda3b31b92c6f976c21de2db1c79003e924456535344c9b6a0606",
+  "_shared/outbound.mjs": "450f7e5a2dca0f7ee50da514fbaa3eab2e0e5e98f477f7d2facc448e7aa05452",
   "dog-migrate/core.mjs": "3603bc10413fe8bc6d9f334256fa8af27b6d2ddb6ae770efe68b2914cadae8ae",
   "jevs/core.mjs": "05d064f096a0419127eb7716484559baaf911d9debedaabc20a081d11ecdc5a8",
-  "jevs/gate.mjs": "c3e2448f44b740567575d4a4d0e60bea8d496ac848ef04814ab0ea74d256c184",
-  "jevs/index.ts": "076c9e3105440b90d245486a62d4c2a706d0c32eee7af794629e77e60951aa34",
+  "jevs/gate.mjs": "e7b401cf773b700f99aa1fa689fb00928545f4a9b8db12160a04b0cb6eb34d03",
+  "jevs/index.ts": "0a9e4567c74af8bee30cc03549cb139fba302b04e875541d2a679d07c3c7c895",
 };
-export const SOURCE_DIGEST = "44811d596d195f249c7509b2056e92a4387cd186266f72ea1eba32b0442bb70c";
+export const SOURCE_DIGEST = "853bba98d1a6f56b0316f13bccc0a5d0cb52c84daf2647c71db17a4060a245fd";

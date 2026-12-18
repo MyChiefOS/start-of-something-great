@@ -24,7 +24,7 @@ test('the broker sends a rotation\'s previous keys only beside a well-formed end
   assert.ok(!('IP_HASH_KEY_PREVIOUS' in core.shape({ ...base, dog_ip_hash_key_previous: 'short', dog_key_rotation_ends: '2027-01-15' }).keys), 'a weak previous key is not sent');
   let asked;
   await core.read((strings, names) => { asked = names; return Promise.resolve([]); });
-  assert.deepStrictEqual(asked.slice().sort(), ['dog_fingerprint_key_1', 'dog_ip_hash_key', 'dog_ip_hash_key_previous', 'dog_key_rotation_ends', 'dog_session_secret', 'dog_session_secret_previous', 'dog_web_password']);
+  assert.deepStrictEqual(asked.slice().sort(), ['dog_fingerprint_key_1', 'dog_fingerprint_key_2', 'dog_fingerprint_key_3', 'dog_fingerprint_key_4', 'dog_fingerprint_key_5', 'dog_fingerprint_rotation_ends', 'dog_ip_hash_key', 'dog_ip_hash_key_previous', 'dog_key_rotation_ends', 'dog_session_secret', 'dog_session_secret_previous', 'dog_web_password']);
 });
 
 test('the site takes a rotation\'s settings from the broker when they appear, and drops them when they go; Vercel\'s own are never touched', async () => {

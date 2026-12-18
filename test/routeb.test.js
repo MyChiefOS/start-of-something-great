@@ -97,7 +97,7 @@ test('route B, the broker: only POST, only our production token, and it hands ou
   const sql = (strings, names) => { asked = names; return Promise.resolve([{ name: 'dog_web_password', v: 'x' }]); };
   await core.read(sql);
   // read() asks Vault for exactly these four names and a rotation's three (Dec 18 review, finding 1; sent only during one).
-  assert.deepStrictEqual(asked.sort(), ['dog_fingerprint_key_1', 'dog_ip_hash_key', 'dog_ip_hash_key_previous', 'dog_key_rotation_ends', 'dog_session_secret', 'dog_session_secret_previous', 'dog_web_password']);
+  assert.deepStrictEqual(asked.sort(), ['dog_fingerprint_key_1', 'dog_fingerprint_key_2', 'dog_fingerprint_key_3', 'dog_fingerprint_key_4', 'dog_fingerprint_key_5', 'dog_fingerprint_rotation_ends', 'dog_ip_hash_key', 'dog_ip_hash_key_previous', 'dog_key_rotation_ends', 'dog_session_secret', 'dog_session_secret_previous', 'dog_web_password']);
 });
 
 test('route B, the site: Vercel settings win; closed asks nothing; open asks the broker once, keeps the answer, survives an outage', async () => {
@@ -179,7 +179,11 @@ test('route B, /api/ready: says what is present and which step failed, never a v
   assert.deepStrictEqual(out, { identity_token: true, identity_token_verified: false, broker: 'ok', keys: true, github_signin: true, github_setting_names: ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'],
     database: { 'aws-0-us-east-1': 'reached' }, code_signin_keys: 'same_as_gate', stage: 'closed', stage_repo: 'public', vercel_env: null, launch_stage_set: true, model_backup_path: 'not_configured', siem_push: 'not_configured', timers: 'closed', rules: 'closed', healer: 'closed',
     // Dec 18 audit: no previous key set, so nothing to report but the states (signin/rotation.js).
-    key_rotation: { SESSION_SECRET: { state: 'none', overlap_uses: 0, late_uses: 0, refused_uses: 0 }, IP_HASH_KEY: { state: 'none', overlap_uses: 0, late_uses: 0, refused_uses: 0 } } }, 'stops at the first address that answers');
+    key_rotation: { SESSION_SECRET: { state: 'none', overlap_uses: 0, late_uses: 0, refused_uses: 0 }, IP_HASH_KEY: { state: 'none', overlap_uses: 0, late_uses: 0, refused_uses: 0 },
+      FINGERPRINT_KEY: { state: 'none', current_version: null, keys: 0 } },
+    // 109 and 110: counts read from the database only while the site is open; the outbound allowlist's own counts.
+    fingerprint_keys: 'closed', signin_rate: 'closed', outbound: out.outbound }, 'stops at the first address that answers');
+  assert.deepStrictEqual(Object.keys(out.outbound).sort(), ['off_list', 'off_list_hosts', 'on_list'], 'counts and host names only');
   assert.ok(!JSON.stringify(out).includes('"x"'), 'names only, never a value');
   // L2: while closed, the check's answer stays inside the check: nothing is written where the site reads settings.
   assert.deepStrictEqual(Object.keys(env).sort(), ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'LAUNCH_STAGE']);

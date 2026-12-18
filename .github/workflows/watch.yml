@@ -56,6 +56,12 @@ jobs:
             want=$(sed -n 's/^export const SOURCE_DIGEST = "\([0-9a-f]\{64\}\)";$/\1/p' "$dir/source-digest.mjs" 2>/dev/null)
             code=$(curl -sS --max-time 30 -o /dev/null -D headers.txt -w '%{http_code}' -X GET "$FUNCTIONS_URL/$fn" || echo none)
             got=$(tr -d '\r' < headers.txt 2>/dev/null | awk -F': ' 'tolower($1) == "x-source-digest" { print $2 }' | head -n 1)
+            # Guardrails round 2 (supabase/functions/_shared/outbound.mjs): requests this instance sent to a host off
+            # the function's allowlist. They were sent (the allowlist never blocks); a count above 0 is a finding.
+            off=$(tr -d '\r' < headers.txt 2>/dev/null | awk -F': ' 'tolower($1) == "x-outbound-off-list" { print $2 }' | head -n 1)
+            if [[ "$off" =~ ^[0-9]+$ ]] && [ "$off" -gt 0 ]; then
+              echo "- $fn: $off request(s) to a host off its outbound allowlist since this instance started; the function's log names the host" >> findings.txt
+            fi
             rm -f headers.txt
             if [ -z "$want" ]; then
               echo "- $fn: main has no source digest for it" >> findings.txt

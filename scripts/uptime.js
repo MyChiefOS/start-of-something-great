@@ -89,6 +89,13 @@ const CHECKS = [
     // until the end date plus 2 hours; this only opens the uptime issue. An answer without key_rotation passes.
     name: 'Key rotation window', path: '/api/ready', when: (ctx) => ctx.stage === 'public',
     test: (r, t) => r.status === 200 && !require('../signin/rotation').needsAttention(JSON.parse(t).key_rotation)
+  },
+  {
+    // Guardrails round 2 (api/_outbound.js): a request from the site to a host off its outbound allowlist. It was sent
+    // (the allowlist never blocks); this only opens the uptime issue, naming nothing but that it happened. An answer
+    // without outbound passes.
+    name: 'Outbound allowlist', path: '/api/ready', when: (ctx) => ctx.stage === 'public',
+    test: (r, t) => { if (r.status !== 200) return false; const o = JSON.parse(t).outbound; return !o || !(o.off_list > 0); }
   }
 ];
 const HEARTBEAT_S = 15 * 60;

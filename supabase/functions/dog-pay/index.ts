@@ -11,6 +11,10 @@
 import postgres from "npm:postgres@3.4.9";
 import { PayError, STRIPE, stripeClient, tick, verifyEvent, webhook } from "./core.mjs";
 import { SOURCE_DIGEST } from "./source-digest.mjs";
+import { install, offList } from "../_shared/outbound.mjs";
+
+// Guardrails round 2: the hosts this function sends requests to (../_shared/outbound.mjs; alerts only).
+install("dog-pay", ["api.stripe.com"]);
 
 // Its own address, from Supabase's own setting, so a copy on a branch registers the branch's address.
 const SELF = (Deno.env.get("SUPABASE_URL") || "https://nksagchwpyljvjiwolmp.supabase.co") + "/functions/v1/dog-pay";
@@ -19,7 +23,7 @@ const EVENTS = ["checkout.session.completed", "checkout.session.async_payment_su
 const CONNECT_EVENTS = ["account.updated"];
 const MAX_EVENT = 256_000;
 const GAP_MS = 2000; // per instance: a burst of pokes opens at most one database connection every 2 seconds
-const reply = (status: number, body: unknown) => Response.json(body, { status, headers: { "x-source-digest": SOURCE_DIGEST } });
+const reply = (status: number, body: unknown) => Response.json(body, { status, headers: { "x-source-digest": SOURCE_DIGEST, "x-outbound-off-list": String(offList()) } });
 
 let lastTick = 0;
 let secrets: { key?: string; hook?: string; connect?: string } = {};

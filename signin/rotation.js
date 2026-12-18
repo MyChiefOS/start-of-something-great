@@ -22,9 +22,11 @@
 // With no _PREVIOUS setting (the normal state) everything works exactly as before: one key, nothing extra accepted,
 // nothing reported.
 //
-// FINGERPRINT_KEY_1 is not rotated this way: older fingerprint keys stay by design (FINGERPRINT_KEY_2, 3, ... are
-// added, signin/config.js), and key 1 is also the code sign-in and JEVs gate key (RISKS.md RK88). INCIDENT-RESPONSE.md
-// 4.2 says what rotating key 1 still needs.
+// FINGERPRINT_KEY_1 is rotated differently (109): a new key is added (FINGERPRINT_KEY_2, then 3, up to 5), never
+// swapped in under the old name, because older fingerprint keys stay by design (signin/config.js; they recognise
+// accounts made under them and move them over). FINGERPRINT_ROTATION_ENDS (YYYY-MM-DD, UTC) marks the overlap, during
+// which the site also sends the username and key-file hashes under the previous key (fingerprintPrevious below), until
+// the end date plus 2 hours, as for the keys above. The same states are reported (fingerprintState).
 //
 // After a suspected leak, skip the overlap (set no _PREVIOUS): an accepted old key would let whoever has it forge what
 // it sealed. People then only restart a sign-in that was under way, and a resident confirms again.
@@ -97,6 +99,9 @@ function used(name, env = process.env, { now = Date.now(), log = console.warn, g
 function report(env = process.env, now = Date.now()) {
   const out = {};
   for (const k of ROTATING) out[k] = { state: stateOf(env, k, now), overlap_uses: counts[k].overlap, late_uses: counts[k].late, refused_uses: counts[k].refused };
+  // 109: the fingerprint key's overlap, and the newest key's number (a number, never a value).
+  const v = fingerprintVersions(env);
+  out.FINGERPRINT_KEY = { state: fingerprintState(env, now), current_version: v.length ? v[0] : null, keys: v.length };
   return out;
 }
 
@@ -104,10 +109,36 @@ function report(env = process.env, now = Date.now()) {
 // late use. The uptime monitor alerts on it; nothing is switched off.
 function needsAttention(r) {
   if (!r || typeof r !== 'object') return false;
-  return ROTATING.some((k) => r[k] && (['overdue', 'no_end_date', 'too_long'].includes(r[k].state) || r[k].late_uses > 0 || r[k].refused_uses > 0));
+  return ROTATING.some((k) => r[k] && (['overdue', 'no_end_date', 'too_long'].includes(r[k].state) || r[k].late_uses > 0 || r[k].refused_uses > 0))
+    || Boolean(r.FINGERPRINT_KEY && ['overdue', 'no_end_date', 'too_long'].includes(r.FINGERPRINT_KEY.state));
+}
+
+// ---- The fingerprint key's overlap (109) ----
+// The versions of the strong FINGERPRINT_KEY_<n> settings, newest first (as signin/config.js reads them).
+function fingerprintVersions(env) {
+  return Object.keys(env).map((k) => k.match(/^FINGERPRINT_KEY_(\d{1,3})$/)).filter(Boolean)
+    .filter((m) => strong(env[m[0]])).map((m) => Number(m[1])).filter((n) => n >= 1).sort((a, b) => b - a);
+}
+// none (no rotation under way: one key, or older keys with no end date, which only recognise accounts), overlap,
+// overdue (past the end date: still sent for 2 hours, then not), no_end_date (an end date that isn't a real date) and
+// too_long (more than 30 days ahead): the last two never send the previous key's hashes.
+function fingerprintState(env, now = Date.now()) {
+  if (fingerprintVersions(env).length < 2 || env.FINGERPRINT_ROTATION_ENDS === undefined || env.FINGERPRINT_ROTATION_ENDS === null) return 'none';
+  const end = endsAt({ KEY_ROTATION_ENDS: env.FINGERPRINT_ROTATION_ENDS });
+  if (end === null) return 'no_end_date';
+  if (end - now > MAX_WINDOW_MS) return 'too_long';
+  return now < end ? 'overlap' : 'overdue';
+}
+// The previous fingerprint key's version while its hashes are still sent, or null.
+function fingerprintPrevious(env, now = Date.now()) {
+  const s = fingerprintState(env, now);
+  const end = endsAt({ KEY_ROTATION_ENDS: env.FINGERPRINT_ROTATION_ENDS });
+  if (!(s === 'overlap' || (s === 'overdue' && now < end + GRACE_MS))) return null;
+  return fingerprintVersions(env)[1];
 }
 
 // For the tests: start this instance's counts again.
 function _reset() { for (const k of ROTATING) counts[k] = { overlap: 0, late: 0, refused: 0 }; for (const k of Object.keys(lastWarn)) delete lastWarn[k]; }
 
-module.exports = { ROTATING, GRACE_MS, RESIDENT_GRACE_MS, MAX_WINDOW_MS, previous, endsAt, stateOf, accepts, used, report, needsAttention, _reset };
+module.exports = { ROTATING, GRACE_MS, RESIDENT_GRACE_MS, MAX_WINDOW_MS, previous, endsAt, stateOf, accepts, used, report, needsAttention,
+  fingerprintVersions, fingerprintState, fingerprintPrevious, _reset };
