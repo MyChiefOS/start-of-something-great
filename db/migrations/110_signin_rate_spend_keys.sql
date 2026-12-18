@@ -22,13 +22,14 @@ set local role dog_owner;
 
 -- ---- 1. Sign-in steps ----
 create table app.signin_steps (
+  id uuid primary key default app.uuid_v7(),
   day date not null,
   lane text not null check (lane = any (array['code', 'key_file', 'browser'])),
   step text not null check (step = any (array['started', 'issued', 'claimed', 'finished', 'bad_username', 'no_file', 'pin_format',
     'rate_limited', 'expired', 'no_match', 'wrong_pin', 'paused', 'locked', 'start_again', 'confirm_pin', 'weak_pin', 'bad_proof',
     'no_key', 'cancelled', 'refused', 'declined', 'error'])),
   n integer not null default 0 check (n >= 0),
-  primary key (day, lane, step)
+  unique (day, lane, step)
 );
 alter table app.signin_steps enable row level security;
 alter table app.signin_steps force row level security;
@@ -118,7 +119,8 @@ grant execute on function app.signin_step(text, text[]), app.signin_rate(integer
 -- The price of one call for the two roles that don't book their calls in app.oversight_calls, in hundredths of a cent.
 -- Changed only by a migration, like 077's prices.
 create table app.model_call_prices (
-  role text primary key check (role = any (array['third_look', 'second_look'])),
+  id uuid primary key default app.uuid_v7(),
+  role text not null unique check (role = any (array['third_look', 'second_look'])),
   model text not null check (char_length(model) <= 80),
   centi_cents integer not null check (centi_cents between 1 and 100000),
   basis text not null check (char_length(basis) <= 400)
@@ -180,10 +182,15 @@ begin
 end
 $$;
 
--- The sign-in role (which owns the check below, reading agent keys as it does to sign agents in) may write exactly these
--- two notices: the owner's, and the administrator's alert, each by its own dedupe key.
-create policy notices_signin_agent_key on app.notices for insert to dog_signin
-  with check ((member_id is not null and kind = 'agent_key_posted' and dedupe_key like 'agentkey:posted:%')
+-- The sign-in role (which owns the check below, reading agent keys as it does to sign agents in) may also write exactly
+-- these two notices: the owner's, and the administrator's alert, each by its own dedupe key. 040's policy, widened (one
+-- policy per action and role, S1).
+drop policy notices_signin_insert on app.notices;
+create policy notices_signin_insert on app.notices for insert to dog_signin
+  with check ((member_id is not null and kind = any (array['agent_recovered', 'agent_recovery_set', 'signin_linked', 'signin_unlinked',
+                'signin_keyfile', 'signin_pin', 'signin_browser']))
+              or (member_id is null and kind = 'alert' and (dedupe_key like 'signin:capped:%' or dedupe_key like 'watch:%'))
+              or (member_id is not null and kind = 'agent_key_posted' and dedupe_key like 'agentkey:posted:%')
               or (member_id is null and kind = 'alert' and dedupe_key like 'agentkey:posted:alert:%'));
 
 grant create on schema app to dog_signin;

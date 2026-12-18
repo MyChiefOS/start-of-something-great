@@ -430,11 +430,11 @@
     },
     {
       "version": "109_fingerprint_key_rotation",
-      "sha256": "c33faaa0798234e7506c71138db9d736d32b25ec84ab07a083ae5e8847a05487"
+      "sha256": "c5f4b27b6c194d8a54ff83d28b4d91d9715052cd6350303d2594fd36a8b8c6fc"
     },
     {
       "version": "110_signin_rate_spend_keys",
-      "sha256": "bef9033e63fe357b5016d6847996c10c2b897a1f33c027cff82e6c2c69d4a023"
+      "sha256": "421288506e1efea7d7d03fd66133ed35f1963885adbc6b634d4ce0098416857f"
     }
   ]
 }

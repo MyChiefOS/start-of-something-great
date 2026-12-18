@@ -347,5 +347,17 @@
   "reach_tier_of": {
     "kind": "public read",
     "why": "104, Earned Reach: returns public data (live posts and published tiers, read as dog_public like app.feed) and writes nothing (its body has no insert, update or delete)."
+  },
+  "fingerprint_key_counts": {
+    "kind": "counts only",
+    "why": "109: how many key files and GitHub sign-in methods are on each fingerprint key's number: counts only, no row, no hash, no account. The same counts /api/ready shows."
+  },
+  "signin_rate": {
+    "kind": "counts only",
+    "why": "110: sign-in tries by day, lane and outcome, with each lane's rate: counts only, no person, no address, no hash. The same counts /api/ready shows."
+  },
+  "signin_step": {
+    "kind": "before sign-in, by design",
+    "why": "110: adds one to today's count for a lane and outcome from a fixed list; it stores no person, address or hash, and a caller holding the site's role can only inflate counts, which mislead nobody about anyone (RISKS.md RK177)."
   }
 }
