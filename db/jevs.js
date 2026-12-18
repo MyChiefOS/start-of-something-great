@@ -262,10 +262,11 @@ function previousResidentTag(req, ipKey, env) {
   return crypto.timingSafeEqual(Buffer.from(tag), Buffer.from(residentTag(Buffer.from(prev, 'base64'), hash))) ? hash : null;
 }
 // The confirming review, S2: a resident tag made with the previous IP key, still inside its window, reissued with the
-// current key (the tag to set, or null). Counts nothing itself; the read that accepted it already did.
+// current key (the tag to set, or null). Each reissue is a use of the previous key, counted (and, past the end date,
+// alerted) as RK175 says; one past its window is refused and counted too (the third review, fix 1).
 function residentRetag(req, ipKey, env = process.env, now = Date.now()) {
   const hash = previousResidentTag(req, ipKey, env);
-  if (!hash || !rotation.accepts(env, 'IP_HASH_KEY', now, rotation.RESIDENT_GRACE_MS)) return null;
+  if (!hash || !rotation.used('IP_HASH_KEY', env, { now, graceMs: rotation.RESIDENT_GRACE_MS })) return null;
   return residentTag(ipKey, hash);
 }
 function resident(req, ipKey, env = process.env) {

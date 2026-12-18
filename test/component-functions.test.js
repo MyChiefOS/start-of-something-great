@@ -305,11 +305,11 @@ test('CF10 (Dec 18 review, minor a; confirming review, S3): the eight are asked 
   const fast = async () => ({ status: 404, json: async () => ({}), headers: { get: () => null } });
   const ran = [];
   const caps = [];
-  const step = async (c, _r, _t, opts) => { ran.push(c); caps.push([retry.capAt(), opts.until]); clock += 40000; };
+  const step = async (c) => { ran.push(c); caps.push(retry.capAt()); clock += 40000; };
   const a = await comps.run(runTx, 'x'.repeat(40), { fetchImpl: fast, env: {}, now, step });
   assert.deepStrictEqual(ran, comps.COMPONENTS.slice(0, 3), 'at 0, 40 and 80 s; at 120 s only 30 s are left, so the rest don\'t start');
   assert.deepStrictEqual(a.deferred, comps.COMPONENTS.slice(3));
-  for (const [cap, until] of caps) assert.deepStrictEqual([cap, until], [150000 - comps.CALL_MS, 150000], 'no model call may start after the budget less one call');
+  for (const cap of caps) assert.strictEqual(cap, 150000 - comps.CALL_MS, 'no model call may start after the budget less one call (the cap is the one limit a step gets)');
   assert.strictEqual(retry.capAt(), 0, 'the cap is cleared after the steps');
   // The next minute starts one further along, so what waited isn't always the same four.
   ran.length = 0; clock = 60000 * 5;

@@ -15,7 +15,9 @@ const { signinSender } = require('../notify/sender');
 // The flow holds keys derived from the settings below (the OAuth state, form time and region keys, the previous
 // session key's, the IP key and the fingerprint keys). It is rebuilt whenever any of them changes, so a key rotation
 // (signin/rotation.js; the key broker refreshes them in process.env every 10 minutes) reaches a warm instance at its next
-// request (Dec 18 confirming review, B1). Compared by a hash of the values, never kept as text.
+// request (Dec 18 confirming review, B1). Compared by a hash of the values, never kept as text. The other settings the
+// flow reads (GITHUB_*, X_*, the email settings) are Vercel settings, never sent by the broker: changing one means a
+// redeploy, which starts fresh instances, so they need no rebuild here.
 const KEYED = /^(SESSION_SECRET|SESSION_SECRET_PREVIOUS|IP_HASH_KEY|IP_HASH_KEY_PREVIOUS|KEY_ROTATION_ENDS|FINGERPRINT_KEY_\d+)$/;
 function keySignature(env = process.env) {
   const h = require('crypto').createHash('sha256');

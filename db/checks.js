@@ -279,6 +279,7 @@ const DEFINERS = {
   // 104 (Earned Reach): the oracle's tick, the self-attack engine, seeds, the administrators' view and the SIEM export
   // (the site's timer and administrators); the arithmetic, the detector and the made-up graphs inside them only.
   'app.reach_tick()': { owner: 'dog_work', callers: 'dog_app' },
+  'app.reach_tick_run()': { owner: 'dog_work', callers: '' },
   'app.reach_self_attack()': { owner: 'dog_work', callers: 'dog_app' },
   'app.reach_seed_set(uuid, boolean, text)': { owner: 'dog_work', callers: 'dog_app' },
   'app.reach_admin()': { owner: 'dog_work', callers: 'dog_app' },

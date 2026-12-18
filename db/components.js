@@ -89,7 +89,7 @@ async function run(runTx, token, { fetchImpl = fetch, env = process.env, expecte
     const left = end - now();
     if (left < stepMinMs) { deferred.push(c); continue; }
     retry.capUntil(end - callMs);
-    try { await step(c, runTx, token, { fetchImpl, until: end }); } catch { /* logs nothing (027); the next minute tries again */ } finally { retry.clearCap(); }
+    try { await step(c, runTx, token, { fetchImpl }); } catch { /* logs nothing (027); the next minute tries again */ } finally { retry.clearCap(); }
   }
   return { asked: COMPONENTS.length, isolated: [...isolated].sort(), newly, onSite, deferred, results: Object.fromEntries(COMPONENTS.map((c, i) => [c, got[i]])) };
 }

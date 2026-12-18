@@ -343,3 +343,30 @@ test('ER15 (Dec 18 confirming review, S1): dust is not a second source: a partne
   } finally { await set(1); }
   assert.strictEqual((await asAdmin((t) => t`select app.reach_admin() as r`))[0].r.settings.amp_source_min_tier, 1);
 });
+
+test('ER16 (Dec 18 third review, fix 2): a run past its time limit is undone, marked as run with one alert, and doesn\'t repeat every minute; /api/cron gives it 45 seconds', async () => {
+  const src = require('fs').readFileSync(require.resolve('../api/cron.js'), 'utf8');
+  assert.match(src, /set local statement_timeout = '45s'`; await t`select app\.reach_tick\(\)`/);
+  // A made-up slow graph: the work takes 2 seconds against a 300 ms limit (a throwaway test database; restored after).
+  const [{ def }] = await q(`select pg_get_functiondef('app.reach_tick_run()'::regprocedure) as def`);
+  await asOwner(`alter table app.reach_settings disable row level security; update app.reach_settings set last_run_at = null, last_attack_at = null;
+    alter table app.reach_settings enable row level security`);
+  await q(`create or replace function app.reach_tick_run() returns jsonb language plpgsql security definer set search_path = pg_catalog as $f$
+    begin perform pg_sleep(2); update app.reach_settings set last_run_at = now(); return '{"ran": true}'::jsonb; end $f$`);
+  try {
+    const slow = () => timer(async (t) => { await t`set local statement_timeout = '300ms'`; return (await t`select app.reach_tick() as r`)[0].r; });
+    const t0 = Date.now();
+    assert.deepStrictEqual(await slow(), { ran: false, why: 'overran' });
+    assert.ok(Date.now() - t0 < 1500, 'cut off at the limit');
+    const [st] = await q(`select last_run_at, last_attack_at from app.reach_settings`);
+    assert.ok(st.last_run_at && st.last_attack_at, 'marked as run');
+    assert.ok((await q(`select count(*)::int n from app.notices where dedupe_key like 'reach-overran:%'`))[0].n === 1, 'one alert');
+    // The next minute's call, with the real work back, is not due (and the self-attack was marked too), so the overrun
+    // doesn't repeat.
+    await q(def);
+    const next = await slow();
+    assert.deepStrictEqual([next.ran, next.why, next.attack], [false, 'not_due', null]);
+  } finally {
+    await q(def);
+  }
+});

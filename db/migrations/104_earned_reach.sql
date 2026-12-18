@@ -599,7 +599,7 @@ revoke execute on function app.reach_self_attack() from public;
 grant execute on function app.reach_self_attack() to dog_app;
 
 -- ---- The slow oracle: the timer's tick ----
-create function app.reach_tick() returns jsonb
+create function app.reach_tick_run() returns jsonb
 language plpgsql security definer set search_path = pg_catalog as $$
 declare
   s record; run uuid; now_ timestamptz := now(); edges integer; changed integer := 0; flagged integer := 0; m record; hist smallint[];
@@ -679,6 +679,29 @@ begin
     attack := app.reach_self_attack();
   end if;
   return jsonb_build_object('ran', true, 'edges', edges, 'changed', changed, 'flagged', flagged, 'damped', damped, 'attack', attack);
+end $$;
+revoke execute on function app.reach_tick_run() from public;
+
+-- The timer's entry point (the third review, fix 2). /api/cron runs it under a statement timeout (45 s), before the
+-- Wall's appeal recheck and the healer. A run cut off by that timeout is undone as a whole, and then marked as run
+-- (last_run_at and last_attack_at), with one alert, so an overrun waits for the next day instead of repeating every
+-- minute; the published tiers stay as they were (they only ever move a step a day).
+create function app.reach_tick() returns jsonb
+language plpgsql security definer set search_path = pg_catalog as $$
+begin
+  if app.actor_kind() <> all (array['anon', 'system']) then
+    raise exception 'only the site''s timer runs the reach oracle' using errcode = '42501';
+  end if;
+  begin
+    return app.reach_tick_run();
+  exception when query_canceled then
+    update app.reach_settings set last_run_at = now(), last_attack_at = now();
+    perform app.notify(null, 'alert', 'Earned Reach: the daily run took too long and was skipped',
+      'The trust graph, the tiers and the self-attack ran past their time limit, so the run was undone and marked as done for today. '
+      || 'Nothing changed: the published tiers stay as they were. It runs again tomorrow; if this repeats, the graph has outgrown the limit.',
+      '/admin', null, null, 'reach-overran:' || to_char(now() at time zone 'UTC', 'YYYY-MM-DD'));
+    return jsonb_build_object('ran', false, 'why', 'overran');
+  end;
 end $$;
 revoke execute on function app.reach_tick() from public;
 grant execute on function app.reach_tick() to dog_app;

@@ -192,3 +192,24 @@ test('KR8 (Dec 18 confirming review, B1): a rotation reaches a warm instance: th
   auth._reset();
   rotation._reset();
 });
+
+test('KR9 (Dec 18 third review, fix 1): a resident tag reissued 10 days past the end is counted as a late use, and alerts', () => {
+  rotation._reset();
+  const cur = key();
+  const prev = key();
+  const ipKey = Buffer.from(cur, 'base64');
+  const token = c.token(32);
+  const req = { headers: { cookie: '__Host-dog_session=' + token + '; ' + jevs.RESIDENT + '=' + jevs.residentTag(Buffer.from(prev, 'base64'), c.sha256hex(token)) } };
+  const env = { IP_HASH_KEY: cur, IP_HASH_KEY_PREVIOUS: prev, KEY_ROTATION_ENDS: END };
+  const lines = [];
+  const realWarn = console.warn;
+  console.warn = (l) => lines.push(JSON.parse(l));
+  try {
+    assert.ok(jevs.residentRetag(req, ipKey, env, T_END + 10 * DAY), 'reissued');
+  } finally { console.warn = realWarn; }
+  assert.strictEqual(rotation.report(env, T_END + 10 * DAY).IP_HASH_KEY.late_uses, 1);
+  assert.deepStrictEqual([lines.length, lines[0] && lines[0].key, lines[0] && lines[0].accepted], [1, 'IP_HASH_KEY', true], 'one alert line');
+  assert.strictEqual(jevs.residentRetag(req, ipKey, env, T_END + 31 * DAY), null, 'past its window: not reissued');
+  assert.strictEqual(rotation.report(env).IP_HASH_KEY.refused_uses, 1);
+  rotation._reset();
+});
