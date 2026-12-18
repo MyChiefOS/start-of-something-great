@@ -50,9 +50,17 @@ test('FWL4: threat-list addresses and ranges are refused; others pass', () => {
   // 083 review: nested ranges, and 7,000 ranges checked fast.
   const many = Array.from({ length: 7000 }, (_, i) => (10 + (i >> 8)) + '.' + (i & 255) + '.0.0/16').concat(['44.0.0.0/8', '44.5.6.7']);
   assert.ok(fw.listed('44.5.6.7', many) && fw.listed('44.9.9.9', many) && !fw.listed('45.0.0.1', many));
-  const t0 = process.hrtime.bigint();
+  // Dec 18 audit: counted, not timed. The ranges are built once per list, and a lookup reads at most a binary search
+  // plus the 64-entry walk back, however long the list (a linear scan of 7,002 ranges would read thousands).
+  const s0 = fw.lookupStats();
   for (let i = 0; i < 10000; i++) fw.listed('198.51.' + (i & 255) + '.1', many);
-  assert.ok(Number(process.hrtime.bigint() - t0) / 1e6 < 200, '10,000 lookups in under 200 ms');
+  const s1 = fw.lookupStats();
+  assert.strictEqual(s1.builds - s0.builds, 0, '10,000 lookups reuse the built ranges');
+  const perLookup = (s1.steps - s0.steps) / 10000;
+  assert.ok(perLookup <= Math.ceil(Math.log2(many.length)) + 1 + 64, 'entries read a lookup: ' + perLookup);
+  const fresh = many.slice();
+  fw.listed('198.51.0.1', fresh);
+  assert.strictEqual(fw.lookupStats().builds - s1.builds, 1, 'a new list is built once');
 });
 
 test('FWL5: over the rate, 429 with try again; never a lockout (the next minute is served)', () => {
