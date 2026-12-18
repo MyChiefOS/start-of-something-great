@@ -255,7 +255,8 @@ const residentTag = (ipKey, hash) => crypto.createHmac('sha256', ipKey).update('
 function resident(req, ipKey, env = process.env) {
   const hash = sessionHash(req);
   const tag = cookies(req)[RESIDENT];
-  if (!hash || typeof tag !== 'string' || tag.length !== 64) return false;
+  // 64 hex characters, so both sides are 64 bytes (a multibyte cookie used to make timingSafeEqual throw).
+  if (!hash || typeof tag !== 'string' || !/^[0-9a-f]{64}$/.test(tag)) return false;
   if (crypto.timingSafeEqual(Buffer.from(tag), Buffer.from(residentTag(ipKey, hash)))) return true;
   const prev = rotation.previous(env, 'IP_HASH_KEY');
   // Only beside the current key it was rotated from: a key passed in from elsewhere (a test's own) never pairs with it.
