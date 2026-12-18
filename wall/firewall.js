@@ -122,6 +122,8 @@ function netKey(ip) {
   if (!ip.includes(':')) return 'n4:' + ip.split('.').slice(0, 3).join('.');
   const n = ipv6(ip); return n === null ? 'n6:?' : 'n6:' + (n >> 80n).toString(16);
 }
+// Read-only, for the tests (Dec 18 audit, FWL5b): how many keys this minute's map holds, and its minute.
+const rateStats = () => ({ tracked: seen.size, minute: seenMinute });
 function bump(k) { const n = (seen.get(k) || 0) + 1; if (seen.has(k) || seen.size < MAX_TRACKED) seen.set(k, n); return n; }
 function overRate(ip, now) {
   const minute = Math.floor(now / 60000);
@@ -258,4 +260,4 @@ function decide(req, { badAddresses = [], now = Date.now(), since = null } = {})
   return { rule: null, kind: null, action: 'allow', status: 200, enforced: false };
 }
 
-module.exports = { decide, inRange, ipv4, ipv6, decode, mode, listed, rateKey, netKey, BLOCKED_COUNTRIES, RATE_PER_MINUTE, LOG_DAYS, MAX_TRACKED, MAX_TARGET, MAX_BODY, NETWORK_FACTOR, INSTANCE_ALERT };
+module.exports = { decide, rateStats, inRange, ipv4, ipv6, decode, mode, listed, rateKey, netKey, BLOCKED_COUNTRIES, RATE_PER_MINUTE, LOG_DAYS, MAX_TRACKED, MAX_TARGET, MAX_BODY, NETWORK_FACTOR, INSTANCE_ALERT };
