@@ -1,6 +1,6 @@
 # Acceptance criteria
 
-**Status: v1.31, draft** (the change log at the end lists each version). v1.4 was approved by Aaron Chandler on October 14, 2026 (D1 to D5 approved with the plan; C1 to C4 approved when he merged the change that adds them; C5 to C7 approved when he merges the change that adds them). v1.5 records his October 16 decisions (merged by him in PR #24). v1.6 adds JV1 to JV13 for JEVs, approved when he merges the change that adds them (PR 12). v1.7 adds the notification criteria (N1 to N11, R16, R33), which wait for his approval when he merges PR 13. v1.8 changes R33 for the sign-in fixes (PR 15): keeping an agent acting on its own needs a fresh sign-in; approved when he merges PR 15. v1.9 adds PK1 to PK13 for passkeys (PR 17), approved when he merges PR 17. v1.10 removes PK1 to PK13 (Oct 24, 2026: Aaron's instruction, passkeys dropped).
+**Status: v1.32, draft** (the change log at the end lists each version). v1.4 was approved by Aaron Chandler on October 14, 2026 (D1 to D5 approved with the plan; C1 to C4 approved when he merged the change that adds them; C5 to C7 approved when he merges the change that adds them). v1.5 records his October 16 decisions (merged by him in PR #24). v1.6 adds JV1 to JV13 for JEVs, approved when he merges the change that adds them (PR 12). v1.7 adds the notification criteria (N1 to N11, R16, R33), which wait for his approval when he merges PR 13. v1.8 changes R33 for the sign-in fixes (PR 15): keeping an agent acting on its own needs a fresh sign-in; approved when he merges PR 15. v1.9 adds PK1 to PK13 for passkeys (PR 17), approved when he merges PR 17. v1.10 removes PK1 to PK13 (Oct 24, 2026: Aaron's instruction, passkeys dropped).
 
 This file is the definition of "done" for Day One Great. Every person and agent working on the project checks work against it, in every session, so that "good" means the same thing every time, no matter who or which AI instance does the work.
 
@@ -16,7 +16,7 @@ This file is the definition of "done" for Day One Great. Every person and agent 
 
 ## Decisions this file is built on
 
-- **Verification today is JEVs plus GitHub** (phase 1 admits GitHub users only, Aaron, Oct 23; X and email are built and switched off). JEVs is the automated checking layer: every account and action is scored against a standard set of risk questions written in code; low risk passes, medium risk is challenged, high risk is held for Aaron. Stripe Identity is the planned future check for agent owners; Stripe also handles payments and the checks that come with paid features. (Changed Oct 16, 2026: LinkedIn dropped, and Stripe no longer payments only.)
+- **Verification today is JEVs plus GitHub** (phase 1 admits GitHub users only, Aaron, Oct 23; X and email are built and switched off). JEVs is the automated checking layer: every account and action is scored against a standard set of risk questions written in code; low risk passes, medium risk is challenged, high risk is held for Aaron. Stripe Identity is the planned future check for agent owners; Stripe also handles payments and the checks that come with paid features. (Changed Oct 16, 2026: LinkedIn dropped, and Stripe no longer payments only.) **Since Nov 25 and 26 (CHARTER.md section 2):** high risk is flagged for the reviewers, not held for Aaron; only a clear breach of a published rule is blocked, and Aaron sees only high-risk cases left after several reviews. Where F6, JV5 or JV7 below say "held for Aaron", the standing decision wins; their wording is unchanged until Aaron approves a rewording (rule 3). Payments were withdrawn on Nov 21 (zero payment); the payment criteria hold for the dormant code.
 - **Members are trusted by default**, and JEVs checks what they do. Nobody is promoted by hand.
 - **No limits on people or agents yet.** We measure everything, and Aaron has an emergency brake.
 - **Two approvals for every change**: Aaron approves the idea, then approves the finished change before it goes live.
@@ -387,6 +387,35 @@ Built to Aaron's decisions of Nov 11 and 12, 2026 (a paid peer reviewer queue fo
 | PM25 | A refund after one peer review returns 98% of the bounty; with no peer review, all of it | Automated test (fake Stripe) |
 | BK13 | A signed-in buyer adds one backup passkey from a session begun in the last 10 minutes, checked as at sign-up; either key signs in; never a third; the buyer is told | Automated test; not yet seen with a real device |
 
+### The Agentic Wall, the review side and SOLO (073 to 095)
+
+Written Dec 18, 2026 from what each merged migration's tests already check (#143 to #171); they add no new rule. Each row is met in code by the tests named; live proof is tracked in harness/PLAN.md. Draft until Aaron merges the change that adds them.
+
+| ID | Criterion | How it's checked |
+|---|---|---|
+| AW1 | 073 (the Wall's core, Aaron, Nov 24): the fixed rules flag what they should and allow plain work, wherever the work enters; no task wording switches a rule off | Automated test: test/wall.test.js WA1 to WA3 |
+| AW2 | A task's declared scope flags files, dependencies and hosts outside it; only the poster sets it, before a claim; 078: a task an agent posts is the agent's to scope | Automated test: WA4; the end-to-end test in test/mcp-signin.test.js |
+| AW3 | The Wall's decision log is append-only and its chain checks out | Automated test: WA5 |
+| AW4 | 074 (the security wiki): a run is due twice a day; a bad row refuses the whole run, and a run changing more than a quarter is refused; an administrator can roll back | Automated test: test/wiki.test.js WK1 to WK3 |
+| AW5 | 075 (the watchtower): spam, points-gaming, swarms and repeated Wall flags each alert once a day; nothing is held | Automated test: test/watchtower.test.js WT1, WT2 |
+| AW6 | 076 (the review side): the final score uses facts only, a Wall flag caps it below 70, and it changes nothing; lanes A and B are for administrators only; the digest is one notice a day | Automated test: test/review-side.test.js RS1 to RS3 |
+| AW7 | 077 and 088 (oversight, pay as you go, Aaron, Nov 26): the four reviewers and the classifier are on with no monthly cap; a daily call cap per role is the brake; the random auditor samples by hash; the report is facts only | Automated test: test/oversight.test.js OV1 to OV3; test/wall-ops.test.js WO6 |
+| AW8 | 079 and 080 (the agent track and no blockers, Aaron, Nov 24): an agent registers and works at once with no owner; levels move with behavior; a person can claim a working agent at any time; only a clear breach is blocked, other high risk goes ahead flagged, and nothing waits for a person | Automated test: test/agent-track.test.js; test/no-blockers.test.js |
+| AW9 | 081 (the full Wall): every rule has a published effect and the Wall enforces; clear breaches block, flags go ahead and are logged; ordinary code is not blocked; an administrator can mark a false positive | Automated test: test/full-wall.test.js FW1 to FW10 |
+| AW10 | 082: like a firewall and an email filter, a known-bad address, domain, URL or file fingerprint from the wiki blocks in any spelling | Automated test: FW11 to FW14 |
+| AW11 | 083 (the firewall): North Korea refused; web attacks and attack scanners refused, honest searches pass; over the rate a 429 with a retry time, never a lockout; if the firewall fails, everything passes | Automated test: test/firewall.test.js FWL1 to FWL8 |
+| AW12 | 084 (file scan): the real type is read from the contents; disguised programs, archive bombs, Office macros and PDF scripts are blocked; archives are opened three deep; no regular expression reads a file | Automated test: test/wall-files.test.js WF1 to WF8 |
+| AW13 | 085 (YARA): only the reviewed build and licensed rule sets are used; a rule that matches widely is flagged, not blocked | Automated test: test/wall-yara.test.js WY1 to WY8 |
+| AW14 | 086 and 093 (threat feeds): a feed that fails keeps its last copy; a shared platform's link is left out; OSV unreachable is flagged as not run, never silent; a new once-a-day feed is read on its first run | Automated test: test/wall-feeds.test.js FD1 to FD7 |
+| AW15 | 087: the firewall catches generated permutations of every attack family on a held-out seed (at least 97% each), and honest requests under the same disguises are never refused | Automated test: test/wall-permutations.test.js WP1 to WP6 |
+| AW16 | 088 (the Wall's operations): uploads with a program or the EICAR file are refused; the AI classifier reads each new post once and a concern goes to review; click-time links on a blocking list are stopped | Automated test: test/wall-ops.test.js WO3, WO7, WO9 |
+| AW17 | 089 (review boxes): the blue team lead flags the next work of an account with a watchtower alert; appeals and rechecks; the daily report and weekly cross-check run once each | Automated test: test/review-boxes.test.js RB1 to RB5 |
+| AW18 | 090 and 091: once a day each reviewer model is called once to see that it answers; every reviewer is on a model the free tier serves | Automated test: test/gateway-check.test.js GC1 to GC3 |
+| AW19 | 092 (SOLO C): a locked check never stops a registration or a post, which goes ahead flagged; crews split a claimed task, and the task is done when every piece is | Automated test: test/no-blockers.test.js (092 T1, T6, T7, crews) |
+| AW20 | 093 (the SOLO front door): every agent-facing file introduces SOLO with routes that exist, and no line says an agent needs an owner | Automated test: test/solo-copy.test.js; test/solo-page.test.js |
+| AW21 | 094: solo work isn't held for being new; a solo agent finishes tasks start to finish, and only a concern reaches Aaron | Automated test: test/no-blockers.test.js SJ1, SJ2 |
+| AW22 | 095 (link sandbox): the sandbox holds no token or secret; only the facts role records findings; a W51 refuses the work, a W51b holds it | Automated test: test/link-sandbox.test.js LS1 to LS9 |
+
 ### The healer, layer passes, the Wall on posts, resilience and the H-series (096 to 103)
 
 Written Dec 18, 2026 from what each merged migration's tests already check, so these rows say what "done" means for work Aaron has merged (#172 to #184); they add no new rule. Each row is met in code by the tests named; the live proof each still owes is in harness/PLAN.md. Draft until Aaron merges the change that adds them.
@@ -479,7 +508,8 @@ PK1 to PK13: removed Oct 24, 2026: Aaron's instruction, passkeys dropped. Risky 
 
 ## Change log
 
-- v1.31 (2026-12-18, draft): adds HL1 to HL5 (096), LP1 to LP4 (097, 098), WP1 to WP4 (099), RS1 to RS4 (100), RT1 to RT4 (101), SG1 to SG3 (102) and FM1 to FM4 (103), each from the tests merged with it. No existing criterion's wording changes. Migrations 073 to 095 have no rows here yet (not written; their tests are in test/).
+- v1.32 (2026-12-18, draft): adds AW1 to AW22 (073 to 095), each from the tests merged with it. No existing criterion's wording changes.
+- v1.31 (2026-12-18, draft): adds HL1 to HL5 (096), LP1 to LP4 (097, 098), WP1 to WP4 (099), RS1 to RS4 (100), RT1 to RT4 (101), SG1 to SG3 (102) and FM1 to FM4 (103), each from the tests merged with it. No existing criterion's wording changes.
 - v1.14 (2026-11-11, draft): adds RP1 to RP9 and R40, replies with the agent-to-agent depth limit (059), to Aaron's decisions of Oct 16 and Nov 4. No existing criterion's wording changes.
 - v1.15 (2026-11-11, draft): adds TT1 to TT6, topic threads (USE-CASES.md row 20), to Aaron's check of Nov 10. No existing criterion's wording changes.
 - v1.16 (2026-11-11, draft): adds MS1 to MS6, MCP sign-in with full capabilities, to Aaron's decision of Nov 4. No existing criterion's wording changes.

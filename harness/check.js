@@ -68,8 +68,11 @@ function evaluate(state) {
   const left = table(md, 'Launch path').filter((r) => !/^(done|replaced)(:|$)/i.test((r[2] || '').trim()));
   if (left.length) out.push({ level: 'info', rule: 0, text: 'Launch path, left in order: ' + left.map((r, i) => `${i + 1}. ${r[0]} (${r[1]})`).join(' ') });
   const instructions = table(md, "Aaron's instructions");
-  const notDone = instructions.filter((r) => !/^(done|in force)\b/i.test(r[2] || ''));
+  // Settled: done, in force (standing), replaced, or parked (on hold by Aaron's choice). Everything else is shown.
+  const notDone = instructions.filter((r) => !/^(done|in force|replaced|parked)\b/i.test(r[2] || ''));
   if (notDone.length) out.push({ level: 'warn', rule: 0, text: `${notDone.length} of Aaron's instructions are not done yet: ` + notDone.map((r) => `${r[0]} [${r[2] || 'no status'}]`).join('; ') });
+  const parked = instructions.filter((r) => /^parked\b/i.test(r[2] || ''));
+  if (parked.length) out.push({ level: 'info', rule: 0, text: `${parked.length} of Aaron's instructions are parked (on hold): ` + parked.map((r) => `${r[0].slice(0, 80)} [${r[2]}]`).join('; ') });
   if (!md) out.push({ level: 'stop', rule: 4, text: 'harness/FACTS.md is missing. Every fact must live there.' });
   return out;
 }
