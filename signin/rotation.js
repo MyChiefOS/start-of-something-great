@@ -8,9 +8,12 @@
 // §2's fallback).
 //
 // The previous key's window (Dec 18 review, finding 4; Aaron's to reverse, RISKS.md RK175): it is accepted only until
-// KEY_ROTATION_ENDS plus 2 hours. Everything it sealed (a sign-in's state, a form's time, a region confirmation, a
-// resident tag) lives at most 2 hours past its making, so nothing honest needs it longer: at worst a sign-in under way
-// starts again. An end date more than 30 days ahead, or none, or a bad one, is not a window at all: the previous key is
+// KEY_ROTATION_ENDS plus 2 hours. What SESSION_SECRET seals (a sign-in's state, a form's time, a region confirmation)
+// lives at most 2 hours past its making, so nothing honest needs it longer: at worst a sign-in under way starts again.
+// The one exception is IP_HASH_KEY's resident tag (__Host-dog_resident, db/jevs.js), which lasts a session's 30 days:
+// a tag made with the previous IP key is accepted until KEY_ROTATION_ENDS plus SESSION_DAYS, and /auth/me (every page
+// asks it) quietly reissues it with the current key on its first use (the confirming review, S2), so a resident keeps
+// their confirmation across the rotation. An end date more than 30 days ahead, or none, or a bad one, is not a window at all: the previous key is
 // refused and the state alerts ("too_long", "no_end_date"). Every use of a previous key is counted; a late one (past
 // the end date) and every refused one alert: a warning line in the function's log (at most one an hour per key and
 // instance) and a count in /api/ready's "key_rotation", which the uptime monitor reads (scripts/uptime.js). This
@@ -29,7 +32,8 @@
 
 const ROTATING = ['SESSION_SECRET', 'IP_HASH_KEY'];
 const WARN_EVERY_MS = 3600 * 1000;
-const GRACE_MS = 2 * 3600 * 1000; // what a previous key sealed lives at most this long
+const GRACE_MS = 2 * 3600 * 1000; // what a previous SESSION_SECRET sealed lives at most this long
+const RESIDENT_GRACE_MS = 30 * 24 * 3600 * 1000; // the resident tag: a session's days (signin/config.js SESSION_DAYS)
 const MAX_WINDOW_MS = 30 * 24 * 3600 * 1000; // an end date further ahead than this is refused, not trusted
 
 // A base64 key of at least 32 bytes, or null (as signin/config.js reads the current keys).
@@ -59,10 +63,11 @@ function stateOf(env, name, now = Date.now()) {
   return now < end ? 'overlap' : 'overdue';
 }
 
-// Whether a value made with the previous key may still be accepted now.
-function accepts(env, name, now = Date.now()) {
+// Whether a value made with the previous key may still be accepted now. graceMs: how long past the end date (2 hours;
+// the resident tag passes RESIDENT_GRACE_MS).
+function accepts(env, name, now = Date.now(), graceMs = GRACE_MS) {
   const s = stateOf(env, name, now);
-  return s === 'overlap' || (s === 'overdue' && now < endsAt(env) + GRACE_MS);
+  return s === 'overlap' || (s === 'overdue' && now < endsAt(env) + graceMs);
 }
 
 // This instance's uses of previous keys since it started: during the overlap, and late (past it, or with no end date).
@@ -71,9 +76,9 @@ const lastWarn = {};
 
 // Called when a value checked out only under the previous key. Never throws. Counts the use, warns when it is late or
 // refused, and returns whether the value may be accepted (the caller refuses the value, never the person, when not).
-function used(name, env = process.env, { now = Date.now(), log = console.warn } = {}) {
+function used(name, env = process.env, { now = Date.now(), log = console.warn, graceMs = GRACE_MS } = {}) {
   if (!counts[name]) return false;
-  const ok = accepts(env, name, now);
+  const ok = accepts(env, name, now, graceMs);
   const state = stateOf(env, name, now);
   const late = !ok || state !== 'overlap';
   counts[name][!ok ? 'refused' : late ? 'late' : 'overlap']++;
@@ -105,4 +110,4 @@ function needsAttention(r) {
 // For the tests: start this instance's counts again.
 function _reset() { for (const k of ROTATING) counts[k] = { overlap: 0, late: 0, refused: 0 }; for (const k of Object.keys(lastWarn)) delete lastWarn[k]; }
 
-module.exports = { ROTATING, GRACE_MS, MAX_WINDOW_MS, previous, endsAt, stateOf, accepts, used, report, needsAttention, _reset };
+module.exports = { ROTATING, GRACE_MS, RESIDENT_GRACE_MS, MAX_WINDOW_MS, previous, endsAt, stateOf, accepts, used, report, needsAttention, _reset };

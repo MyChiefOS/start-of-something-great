@@ -12,14 +12,27 @@ const db = require('../db');
 const notifyConfig = require('../notify/config');
 const { signinSender } = require('../notify/sender');
 
+// The flow holds keys derived from the settings below (the OAuth state, form time and region keys, the previous
+// session key's, the IP key and the fingerprint keys). It is rebuilt whenever any of them changes, so a key rotation
+// (signin/rotation.js; the key broker refreshes them in process.env every 10 minutes) reaches a warm instance at its next
+// request (Dec 18 confirming review, B1). Compared by a hash of the values, never kept as text.
+const KEYED = /^(SESSION_SECRET|SESSION_SECRET_PREVIOUS|IP_HASH_KEY|IP_HASH_KEY_PREVIOUS|KEY_ROTATION_ENDS|FINGERPRINT_KEY_\d+)$/;
+function keySignature(env = process.env) {
+  const h = require('crypto').createHash('sha256');
+  for (const k of Object.keys(env).filter((n) => KEYED.test(n)).sort()) h.update(k + '=' + String(env[k]) + '\n');
+  return h.digest('hex');
+}
 let flow;
-function get() {
-  if (!flow) {
-    const cfg = config.load();
+let flowSig = null;
+function get({ env = process.env, configured = db.configured, makeFlow = make } = {}) {
+  const sig = keySignature(env);
+  if (!flow || sig !== flowSig) { // off (null) is never kept: the broker may set the database and keys on a later request
+    const cfg = config.load(env);
     // PR 13: email links go out through Amazon SES once Aaron switches it on (EMAIL-SETUP.md), skipping addresses that
     // bounced or complained; until then they stay off.
-    const sendEmail = db.configured() ? signinSender(notifyConfig.load(), { run: db.run, keys: cfg.fingerprintKeys }) : null;
-    flow = cfg.ready && db.configured() ? make({ config: cfg, run: db.run, providers: PROVIDERS, sendEmail }) : null;
+    const sendEmail = configured() ? signinSender(notifyConfig.load(), { run: db.run, keys: cfg.fingerprintKeys }) : null;
+    flow = cfg.ready && configured() ? makeFlow({ config: cfg, run: db.run, providers: PROVIDERS, sendEmail }) : null;
+    flowSig = sig;
   }
   return flow;
 }
@@ -92,5 +105,7 @@ module.exports = async (req, res) => {
 };
 
 module.exports.ROUTES = ROUTES;
+module.exports._get = get;
+module.exports._reset = () => { flow = undefined; flowSig = null; };
 // Every database call in this route knows its request, for the audit log (053).
 module.exports = require('../db').entry(module.exports);

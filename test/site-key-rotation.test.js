@@ -48,10 +48,16 @@ test('the site takes a rotation\'s settings from the broker when they appear, an
     keys = { SESSION_SECRET: 'bmV3ZXI=', IP_HASH_KEY: 'aXA=', FINGERPRINT_KEY_1: 'ZnA=' };
     await later();
     assert.deepStrictEqual([env.SESSION_SECRET_PREVIOUS, env.KEY_ROTATION_ENDS], [undefined, undefined], 'its end reaches it too');
-    // A previous key set in Vercel (the fallback) stays when the broker sends none.
+    // One source, never mixed (the confirming review, minor c): a previous key set in Vercel means Vercel's rotation
+    // settings are used and none of the broker's, even an end date Vercel lacks.
     env.IP_HASH_KEY_PREVIOUS = 'dmVyY2Vs';
+    keys = { ...keys, SESSION_SECRET_PREVIOUS: 'bmV3', KEY_ROTATION_ENDS: '2027-01-15' };
     await later();
-    assert.strictEqual(env.IP_HASH_KEY_PREVIOUS, 'dmVyY2Vs');
+    assert.deepStrictEqual([env.IP_HASH_KEY_PREVIOUS, env.SESSION_SECRET_PREVIOUS, env.KEY_ROTATION_ENDS], ['dmVyY2Vs', undefined, undefined], 'Vercel\'s only');
+    // Vercel's gone: the broker's three, together.
+    delete env.IP_HASH_KEY_PREVIOUS;
+    await later();
+    assert.deepStrictEqual([env.IP_HASH_KEY_PREVIOUS, env.SESSION_SECRET_PREVIOUS, env.KEY_ROTATION_ENDS], [undefined, 'bmV3', '2027-01-15'], 'the broker\'s only');
   } finally { Date.now = realNow; sk._reset(); }
 });
 

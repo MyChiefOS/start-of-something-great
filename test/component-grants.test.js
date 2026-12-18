@@ -35,7 +35,7 @@ let web, server, su, admin, worker, room, project;
 const q = (s) => su.unsafe(s);
 const timer = (fn) => db.tx(web, { actor: 'anon' }, fn);
 const as = (role, fn) => su.begin(async (t) => { await t.unsafe('set local role ' + role); return fn(t); });
-// The digests 105 pins (Dec 18 review, finding 5): main's, from db/component-digests.json.
+// The digests the migrations pin (105 and 107) (Dec 18 review, finding 5): main's, from db/component-digests.json.
 const PINNED = require('../db/component-digests.json');
 
 const REVIEWERS = ['exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect'];
@@ -264,7 +264,7 @@ test('GR5: all eight isolated: the site holds no component\'s claim, read, recor
   assert.deepStrictEqual(found, [], 'the coverage check accepts the isolated state');
 });
 
-test('GR7 (Dec 18 review, finding 5): a component is isolated only by the digest 105 pinned; the pins are main\'s, and only the owner writes them', async () => {
+test('GR7 (Dec 18 review, finding 5): a component is isolated only by the digest the migrations pinned (107); the pins are main\'s, and only the owner writes them', async () => {
   await assert.rejects(timer((t) => t`select app.route_fn_isolate('cso', ${'ab'.repeat(32)})`), /not the digest this migration pinned/);
   const rows = await q(`select component, digest from app.route_fn_expected order by component`);
   assert.deepStrictEqual(Object.fromEntries(rows.map((r) => [r.component, r.digest])), PINNED, 'the database pins what db/component-digests.json says');
@@ -273,4 +273,16 @@ test('GR7 (Dec 18 review, finding 5): a component is isolated only by the digest
       or has_table_privilege('${role}', 'app.route_fn_expected', 'delete') as w`);
     assert.strictEqual(w, false, role + ' can\'t write the pins');
   }
+});
+
+test('GR8 (Dec 18 confirming review, minor a): two overlapping timer runs isolating at once both finish cleanly, one after the other', async () => {
+  await q(`delete from app.route_fn_isolated`);
+  await q(`set role dog_work; grant execute on function app.oversight_claim(text, integer), app.oversight_item(text, uuid), app.oversight_record(text, uuid, text, text, text),
+    app.reviewer_second_claim(integer), app.reviewer_second_record(uuid, text, text, text, text), app.reviewer_canary_claim(text), app.reviewer_bench_claim(integer),
+    app.reviewer_canary_record(uuid, text, text, text, text), app.oversight_note_retry(text), app.model_failover_note(text, uuid, text, jsonb),
+    app.reviewer_served_note(text, text, uuid, text), app.oversight_classify_claim(integer), app.oversight_classify_record(uuid, text, text, text),
+    app.cso_claim(integer), app.cso_record(uuid, text, text, text) to dog_app; reset role`);
+  const outs = await Promise.allSettled([isolate('classifier'), isolate('cso'), isolate('classifier')]);
+  assert.deepStrictEqual(outs.map((o) => o.status), ['fulfilled', 'fulfilled', 'fulfilled'], JSON.stringify(outs.map((o) => o.reason && o.reason.message)));
+  assert.deepStrictEqual(outs.map((o) => o.value).sort(), [false, true, true], 'each isolated once; the repeat finds it done');
 });

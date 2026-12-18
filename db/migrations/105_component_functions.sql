@@ -161,10 +161,10 @@ grant select, insert on app.route_fn_isolated to dog_work;
 
 -- The digest each component's function must answer with before it is isolated (Dec 18 review, finding 5): main's, as
 -- reviewed in this migration, so a function deployed from any other code can't take a component off the site. Written
--- only here, as the owner; dog_work (app.route_fn_isolate) reads it. scripts/function-digests.js writes the rows below
--- from db/component-digests.json and --check fails if they differ. Once 105 is applied, a change to a component's
--- digest needs a new migration that updates these rows (as the owner); until then the changed function isn't isolated
--- and the site keeps doing its step (alerts only).
+-- only by migrations, as the owner; dog_work (app.route_fn_isolate) reads it. The rows are written by migration 107 and
+-- by any later one with a pins block (scripts/function-digests.js fills it from db/component-digests.json; db/README.md,
+-- "Pinning a component's digest"). Until a component's row exists and matches, its function isn't isolated and the
+-- site keeps doing its step (alerts only).
 create table app.route_fn_expected (
   id uuid primary key default app.uuid_v7(),
   component text not null unique check (component in ('exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect',
@@ -172,17 +172,6 @@ create table app.route_fn_expected (
   digest text not null check (char_length(digest) = 64 and digest ~ '^[0-9a-f]{64}$'),
   set_at timestamptz not null default now()
 );
--- pins:begin (written by scripts/function-digests.js from db/component-digests.json; do not edit)
-insert into app.route_fn_expected (component, digest) values
-  ('classifier', '4d5c376b1bcbae5caffcbb60bd17569263dd3465d1512f60feccf3ee5d826a02'),
-  ('cso', '71bc8509acc548cc4a8523237086cc29f7c274e696b596def3299f75d60466e4'),
-  ('exploit_researcher', '5b87727ec22fd378a0c09086d682e2f016a85407e4a615493c94a24879191a1c'),
-  ('penetration_tester', '44147159efc1a691a0aaacc2bd3faed04b735fc8b503fb8b071c5f7648317668'),
-  ('quality_assurance', '2de42b9010497745b6849f93824422a1748fd8e4d76262d0bf09245362d14205'),
-  ('second_look', 'e592f4ca750201dbbab181b9edcbbf25b655b46cc16a3510ebe48f55f8cb906d'),
-  ('solution_architect', '00377107e982d74abe32c2576cbed7e57d9b1fc48833d97827ceddfee2837a21'),
-  ('third_look', '589551da897a02e2209dfd297b8ae96a7e047e282b42787dcca4573b78c61ff6');
--- pins:end
 alter table app.route_fn_expected enable row level security;
 alter table app.route_fn_expected force row level security;
 create policy route_fn_expected_owner on app.route_fn_expected for all to dog_owner using (true) with check (true);
@@ -218,6 +207,9 @@ begin
     raise exception 'only the site''s timer isolates a component' using errcode = '42501';
   end if;
   if p_digest is null or p_digest !~ '^[0-9a-f]{64}$' then raise exception 'bad digest' using errcode = '22023'; end if;
+  -- One isolation at a time (the confirming review, minor a): two timer runs that overlap would otherwise revoke the same
+  -- grants at once ("tuple concurrently updated"); the second waits, then finds the work done.
+  perform pg_advisory_xact_lock(hashtext('app.route_fn_isolate'));
   if not exists (select 1 from app.route_fn_expected e where e.component = p_component and e.digest = p_digest) then
     raise exception 'not the digest this migration pinned for %', p_component using errcode = '22023';
   end if;

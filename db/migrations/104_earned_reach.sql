@@ -51,6 +51,9 @@ create table app.reach_settings (
   t_trusted double precision not null default 0.1,
   t_amplified double precision not null default 0.5,
   amp_min_sources smallint not null default 2 check (amp_min_sources between 1 and 10),
+  -- The tier a member must reach on its own for its trust to count as a source (1, member; the confirming review, S1).
+  -- A setting Aaron can change (RISKS.md RK174 (6)).
+  amp_source_min_tier smallint not null default 1 check (amp_source_min_tier between 0 and 3),
   oracle_hours smallint not null default 24 check (oracle_hours between 1 and 168),
   attack_hours smallint not null default 24 check (attack_hours between 1 and 168),
   pool_days smallint not null default 14 check (pool_days between 1 and 90),
@@ -312,33 +315,44 @@ begin
 end $$;
 revoke execute on function app.reach_tier(double precision, smallint) from public;
 
--- How many different members passed trust to p_node in this run (owner clusters are already merged). An in-neighbor
--- counts only if trust reaches it from a seed without passing through p_node itself, at a hop it can still pass on
--- (before the last), over the same capped out-edges propagation uses. So a dead end at the hop limit can't make up the
--- second source, and neither can an account whose only trust came through p_node (Dec 18 review, finding 2: a lone
--- seed hires A; A and a new account B pass tasks to each other; B's trust is A's own, so B is not A's second source).
+-- How many different members passed trust to p_node in this run (owner clusters are already merged). A member counts
+-- as a source only if, with p_node taken out of the graph, the trust it holds at hops it can still pass on (before the
+-- last) reaches amp_source_min_tier (1, member) on its own. So:
+--   * a dead end at the hop limit, which passes nothing, can't make up the second source;
+--   * an account whose only trust came through p_node itself isn't one (Dec 18 review, finding 2: a lone seed hires A;
+--     A and a new account B pass tasks to each other; B's trust is A's own);
+--   * dust isn't one (the confirming review, S1: a seed's hire H with 49 other workers passes B a share far under the
+--     member threshold; B doing one task for A doesn't make B A's second source).
+-- It propagates once more in a scratch run without p_node, so it is called only for a member whose raw tier is
+-- amplified (app.reach_damp) and by the self-attack.
 create function app.reach_sources(p_run uuid, p_node uuid) returns integer
-language sql stable security definer set search_path = pg_catalog as $$
-  with recursive s as (select max_hops, max_out_edges from app.reach_settings limit 1),
-  capped as (
-    select x.src, x.dst from (
-      select e0.src, e0.dst, row_number() over (partition by e0.src order by e0.last_at desc, e0.dst) as rk
-        from app.reach_edges e0 where e0.run_id = p_run) x, s where x.rk <= s.max_out_edges),
-  reached (node, hop) as (
-    select n.node, 1 from app.reach_nodes n where n.run_id = p_run and n.is_seed and n.node <> p_node
-    union
-    select c.dst, r.hop + 1 from reached r join capped c on c.src = r.node, s
-     where r.hop < s.max_hops and c.dst <> p_node)
-  select count(distinct c.src)::integer
-    from capped c
-   where c.dst = p_node and c.src in (select node from reached)
-$$;
+language plpgsql security definer set search_path = pg_catalog as $$
+declare s record; scratch uuid := app.uuid_v7(); nseeds integer; n integer;
+begin
+  select * into s from app.reach_settings limit 1;
+  insert into app.reach_nodes (run_id, node, joined_at, is_seed, synthetic)
+    select scratch, x.node, x.joined_at, x.is_seed, true from app.reach_nodes x where x.run_id = p_run and x.node <> p_node;
+  insert into app.reach_edges (run_id, src, dst, w, last_at)
+    select scratch, e.src, e.dst, e.w, e.last_at from app.reach_edges e where e.run_id = p_run and e.src <> p_node and e.dst <> p_node;
+  nseeds := app.reach_propagate(scratch);
+  select count(distinct c.src)::integer into n
+    from (select x.src from (
+            select e0.src, e0.dst, row_number() over (partition by e0.src order by e0.last_at desc, e0.dst) as rk
+              from app.reach_edges e0 where e0.run_id = p_run) x
+           where x.rk <= s.max_out_edges and x.dst = p_node) c
+   where app.reach_tier(coalesce((select sum(m.mass) from app.reach_mass m
+                                   where m.run_id = scratch and m.node = c.src and m.hop <= s.max_hops), 0) * greatest(nseeds, 0), 0::smallint)
+         >= s.amp_source_min_tier
+     and nseeds > 0;
+  perform app.reach_clear(scratch);
+  return coalesce(n, 0);
+end $$;
 revoke execute on function app.reach_sources(uuid, uuid) from public;
 
 -- The damp: amplified needs trust from amp_min_sources different members; a seed is never damped. Never lowers a tier
 -- below trusted (2), so nobody falls toward the plain feed because of it.
 create function app.reach_damp(p_run uuid, p_node uuid, p_tier smallint) returns smallint
-language plpgsql stable security definer set search_path = pg_catalog as $$
+language plpgsql security definer set search_path = pg_catalog as $$
 declare s record;
 begin
   if p_tier < 3 then return p_tier; end if;
@@ -544,6 +558,30 @@ begin
   if not ok then failed := failed + 1; end if;
   perform app.reach_clear(run);
 
+  -- 10. The confirming review's dust (S1): a lone seed hires A; a second seed hires H, who also has 49 other workers;
+  --     B does one task for H, so B holds dust; then B posts a task A does. B's share is far under the member threshold,
+  --     so it isn't A's second source: A stays below amplified.
+  run := app.uuid_v7(); h := array[gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid()];
+  insert into app.reach_nodes (run_id, node, joined_at, is_seed, synthetic)
+    values (run, h[1], now_ - interval '400 days', true, true), (run, h[2], now_ - interval '400 days', true, true),
+           (run, h[3], now_ - interval '60 days', false, true), (run, h[4], now_ - interval '30 days', false, true), (run, h[5], now_ - interval '1 day', false, true);
+  spam := '{}';
+  for k in 1 .. 49 loop spam := spam || gen_random_uuid(); end loop;
+  insert into app.reach_nodes (run_id, node, joined_at, synthetic) select run, x, now_ - interval '20 days', true from unnest(spam) x;
+  insert into app.reach_edges (run_id, src, dst, w, last_at)
+    values (run, h[1], h[4], 1, now_ - interval '1 hour'), (run, h[2], h[3], 1, now_ - interval '1 hour'),
+           (run, h[3], h[5], 1, now_ - interval '1 hour'), (run, h[5], h[4], 1, now_ - interval '1 hour');
+  insert into app.reach_edges (run_id, src, dst, w, last_at) select run, h[3], x, 1, now_ - interval '2 hours' from unnest(spam) x;
+  perform app.reach_propagate(run);
+  select o.score into v from app.reach_out o where o.run_id = run and o.node = h[4];
+  select o.score into v2 from app.reach_out o where o.run_id = run and o.node = h[5];
+  k := app.reach_damp(run, h[4], app.reach_tier(v, 0::smallint));
+  ok := k < 3; d := jsonb_build_object('score', v, 'raw_tier', app.reach_tier(v, 0::smallint), 'tier', k, 'sources', app.reach_sources(run, h[4]), 'partner_score', v2);
+  insert into app.reach_attack_runs (batch, scenario, passed, detail) values (batch, 'seed_hire_with_dust_partner', ok, d);
+  results := results || jsonb_build_object('scenario', 'seed_hire_with_dust_partner', 'passed', ok);
+  if not ok then failed := failed + 1; end if;
+  perform app.reach_clear(run);
+
   update app.reach_settings set last_attack_at = now_;
   delete from app.reach_attack_runs where created_at < now_ - interval '90 days';
   perform app.siem_note('reach', 'reach.self_attack', case when failed > 0 then 4 else 1 end::smallint,
@@ -677,7 +715,7 @@ begin
   select * into s from app.reach_settings limit 1;
   return jsonb_build_object(
     'settings', jsonb_build_object('decay', s.decay, 'max_hops', s.max_hops, 'max_out_edges', s.max_out_edges, 'max_pair_points', s.max_pair_points,
-      'thresholds', jsonb_build_object('member', s.t_member, 'trusted', s.t_trusted, 'amplified', s.t_amplified), 'amp_min_sources', s.amp_min_sources,
+      'thresholds', jsonb_build_object('member', s.t_member, 'trusted', s.t_trusted, 'amplified', s.t_amplified), 'amp_min_sources', s.amp_min_sources, 'amp_source_min_tier', s.amp_source_min_tier,
       'oracle_hours', s.oracle_hours, 'attack_hours', s.attack_hours, 'pool_days', s.pool_days, 'pool_every', s.pool_every,
       'last_run_at', s.last_run_at, 'last_attack_at', s.last_attack_at),
     'tiers', coalesce((select jsonb_object_agg(t::text, c) from (select published_tier t, count(*) c from app.reach_scores group by 1) x), '{}'::jsonb),

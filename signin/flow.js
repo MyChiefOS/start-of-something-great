@@ -891,6 +891,12 @@ function make(deps) {
 
     async me(req, res) {
       const who = await current(req);
+      // The confirming review, S2: a resident tag made with the previous IP key is reissued with the current one on use,
+      // so the member keeps their confirmation across a rotation (db/jevs.js residentRetag).
+      if (who && config.ipKey) {
+        const retag = jevs.residentRetag(req, config.ipKey);
+        if (retag) h.addCookie(res, h.cookie(RESIDENT, retag, { maxAge: SESSION_DAYS * 86400 }));
+      }
       // How many of your notices are unread, for the menu's "Account (n)" (nav.js), so the menu needs one request per
       // page and not two (the people-wayfinding review, finding 1). A count only; null if it can't be read.
       let unread = null;

@@ -86,11 +86,11 @@ test('ER1: on at the merge: the settings exist with the spec\'s numbers (decay 0
   assert.strictEqual((await tick()).ran, false, 'and the oracle is slow: not again the same day');
 });
 
-test('ER2: the self-attack engine passes all 10 checks and leaves no made-up data behind', async () => {
+test('ER2: the self-attack engine passes all 11 checks and leaves no made-up data behind', async () => {
   const r = (await timer((t) => t`select app.reach_self_attack() as r`))[0].r;
   assert.strictEqual(r.failed, 0, JSON.stringify(r.results));
   assert.deepStrictEqual(r.results.map((x) => x.scenario).sort(), ['detector_sees_ring', 'detector_spares_honest', 'edge_spam_capped', 'honest_still_earn',
-    'lone_seed_one_hire', 'real_graph_ring', 'ring_no_edge_in', 'ring_one_edge_in', 'seed_hire_with_sybil_partner', 'two_sources_amplify']);
+    'lone_seed_one_hire', 'real_graph_ring', 'ring_no_edge_in', 'ring_one_edge_in', 'seed_hire_with_dust_partner', 'seed_hire_with_sybil_partner', 'two_sources_amplify']);
   for (const t of ['reach_nodes', 'reach_edges', 'reach_mass', 'reach_out']) assert.strictEqual((await q(`select count(*)::int n from app.${t}`))[0].n, 0, t + ' is emptied');
   const members = (await q('select count(*)::int n from app.members'))[0].n;
   const scored = (await q('select count(*)::int n from app.reach_scores'))[0].n;
@@ -268,7 +268,7 @@ test('ER11: a lone seed\'s one hire can\'t reach amplified in one step: the damp
   const r = (await timer((t) => t`select app.reach_self_attack() as r`))[0].r;
   await asOwner(`alter table app.reach_settings disable row level security; update app.reach_settings set amp_min_sources = 2;
     alter table app.reach_settings enable row level security`);
-  assert.deepStrictEqual(r.results.filter((x) => !x.passed).map((x) => x.scenario).sort(), ['lone_seed_one_hire', 'seed_hire_with_sybil_partner']);
+  assert.deepStrictEqual(r.results.filter((x) => !x.passed).map((x) => x.scenario).sort(), ['lone_seed_one_hire', 'seed_hire_with_dust_partner', 'seed_hire_with_sybil_partner']);
   assert.ok((await q(`select count(*)::int n from app.notices where kind = 'alert' and member_id is null and title like 'Earned Reach self-attack:%'`))[0].n >= 1);
   // Alerts only: the hired member still posts live into the ordinary feed.
   await promote(su, y.id);
@@ -325,4 +325,21 @@ test('ER14 (Dec 18 review, minor b): the output filter runs before the SIEM copy
   const [e] = await q(`select title from app.siem_events where detail->>'dedupe' = '${dedupe}'`);
   assert.ok(e, 'the alert reached the SIEM');
   assert.ok(!e.title.includes(key), 'with the key hidden: ' + e.title);
+});
+
+test('ER15 (Dec 18 confirming review, S1): dust is not a second source: a partner far under the member threshold doesn\'t make a seed\'s hire amplified; the threshold is a setting', async () => {
+  const sa = (await timer((t) => t`select app.reach_self_attack() as r`))[0].r;
+  const [x] = await q(`select passed, detail from app.reach_attack_runs where batch = '${sa.batch}' and scenario = 'seed_hire_with_dust_partner'`);
+  assert.strictEqual(x.passed, true, JSON.stringify(x.detail));
+  assert.deepStrictEqual([x.detail.raw_tier, x.detail.tier, x.detail.sources], [3, 2, 1]);
+  assert.ok(x.detail.partner_score > 0 && x.detail.partner_score < 0.02, 'the partner holds dust: ' + x.detail.partner_score);
+  // At 0 the setting counts any member with trust of its own (the earlier rule), and the dust partner counts again.
+  const set = (n) => asOwner(`alter table app.reach_settings disable row level security; update app.reach_settings set amp_source_min_tier = ${n};
+    alter table app.reach_settings enable row level security`);
+  await set(0);
+  try {
+    const r = (await timer((t) => t`select app.reach_self_attack() as r`))[0].r;
+    assert.ok(r.results.some((y) => y.scenario === 'seed_hire_with_dust_partner' && !y.passed), 'the self-attack alerts when the threshold is off');
+  } finally { await set(1); }
+  assert.strictEqual((await asAdmin((t) => t`select app.reach_admin() as r`))[0].r.settings.amp_source_min_tier, 1);
 });

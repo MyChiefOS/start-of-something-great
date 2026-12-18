@@ -154,3 +154,41 @@ test('KR7 (Dec 18 review, finding 4): the previous key is refused from KEY_ROTAT
   assert.match(src, /return rotation\.used\('SESSION_SECRET'\) \? old : null;/);
   rotation._reset();
 });
+
+test('KR8 (Dec 18 confirming review, B1): a rotation reaches a warm instance: the cached sign-in flow is rebuilt with the new keys, and the previous key is refused there after ENDS plus 2 hours', () => {
+  rotation._reset();
+  const auth = require('../api/auth');
+  auth._reset();
+  const made = [];
+  const makeFlow = (deps) => { made.push(deps.config); return { config: deps.config }; };
+  const fp = key();
+  const k1 = key();
+  const k2 = key();
+  const env = { SESSION_SECRET: k1, IP_HASH_KEY: key(), FINGERPRINT_KEY_1: fp };
+  const get = () => auth._get({ env, configured: () => true, makeFlow });
+  const f1 = get();
+  assert.strictEqual(get(), f1, 'kept while nothing changes');
+  assert.strictEqual(made.length, 1);
+  // The broker's refresh rotates the keys in process.env under the same warm instance.
+  Object.assign(env, { SESSION_SECRET: k2, SESSION_SECRET_PREVIOUS: k1, KEY_ROTATION_ENDS: END });
+  const f2 = get();
+  assert.notStrictEqual(f2, f1, 'rebuilt');
+  assert.deepStrictEqual([f2.config.sessionKey, f2.config.sessionKeyPrevious], [k2, k1], 'seals with the new key, opens with the old');
+  // A value sealed with the old key opens under the rebuilt flow only inside the window.
+  const sealed = c.seal(c.subkey(k1, 'region confirmation'), 'yes');
+  const open = (now) => {
+    const old = c.open(c.subkey(f2.config.sessionKeyPrevious, 'region confirmation'), sealed);
+    return old !== null && rotation.used('SESSION_SECRET', env, { now, log: () => {} }) ? old : null;
+  };
+  assert.strictEqual(open(T_END - DAY), 'yes');
+  assert.strictEqual(open(T_END + rotation.GRACE_MS), null, 'refused after ENDS plus 2 hours on the same instance');
+  // The end of the rotation reaches it too.
+  delete env.SESSION_SECRET_PREVIOUS; delete env.KEY_ROTATION_ENDS;
+  assert.strictEqual(get().config.sessionKeyPrevious, null);
+  // Off is never kept: with no database yet the flow is off, and it comes on at the next request once there is one.
+  auth._reset();
+  assert.strictEqual(auth._get({ env, configured: () => false, makeFlow }), null);
+  assert.ok(auth._get({ env, configured: () => true, makeFlow }));
+  auth._reset();
+  rotation._reset();
+});

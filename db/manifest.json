@@ -414,15 +414,19 @@
     },
     {
       "version": "104_earned_reach",
-      "sha256": "e41ccfd3d0e6241f7abb5fa0102090e38ccecb2544acdcc590c1aae19d6ee73e"
+      "sha256": "2dfc2db9fec0420cf01c3b0ff61d363db8d8cf8b19ca3c50fb0836d356dbde1b"
     },
     {
       "version": "105_component_functions",
-      "sha256": "c4f38e88d29092cffe9e007893ad677c768c2958ed3bda7aaf0d659c29c91178"
+      "sha256": "0dbcb21f4bbfdd7fe44fb63a3cfa78a379221de92178b97120af626cb3b69231"
     },
     {
       "version": "106_site_key_rotation",
       "sha256": "7ab5715691a28ceb2c593c20ac78b5a17350903fada8f51b52072e76b7e6c414"
+    },
+    {
+      "version": "107_component_pins",
+      "sha256": "8a8131c4bc4092d23fbc36c43c40cbfe27128f50d095f6a7febd7611ff22df0b"
     }
   ]
 }

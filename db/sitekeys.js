@@ -68,18 +68,33 @@ function apply(body, env = process.env) {
     if (db.hasAddress(env)) return; // Vercel's settings win
     db.setAddress(url, env);
     const keys = {};
-    for (const [k, v] of Object.entries(body.keys || {})) if (!env[k]) { env[k] = v; keys[k] = v; }
+    for (const [k, v] of Object.entries(body.keys || {})) if (!ROTATION_SETTINGS.includes(k) && !env[k]) { env[k] = v; keys[k] = v; }
     applied = { url, keys };
+    applyRotation(body.keys || {}, env);
     return;
   }
   if (applied.url !== url) { db.replaceAddress(url, env); applied.url = url; }
   const given = body.keys || {};
   for (const [k, v] of Object.entries(given)) {
-    if (k in applied.keys) { if (applied.keys[k] !== v) { env[k] = v; applied.keys[k] = v; } } else if (ROTATION_SETTINGS.includes(k) && !env[k]) { env[k] = v; applied.keys[k] = v; }
+    if (ROTATION_SETTINGS.includes(k)) continue;
+    if (k in applied.keys && applied.keys[k] !== v) { env[k] = v; applied.keys[k] = v; }
   }
-  // A rotation's settings come and go (Dec 18 review, finding 1): one the broker gave and no longer gives is removed;
-  // one set in Vercel is never touched.
-  for (const k of ROTATION_SETTINGS) if (k in applied.keys && !(k in given)) { delete env[k]; delete applied.keys[k]; }
+  applyRotation(given, env);
+}
+
+// A rotation's settings come and go (Dec 18 review, finding 1), and always from one source together (the confirming
+// review, minor c): if Vercel holds any of them, Vercel's are used and the broker's are ignored; otherwise the broker's
+// three replace whatever it gave before, and one it no longer gives is removed. Never a previous key from one source
+// with an end date from the other.
+function applyRotation(given, env) {
+  const fromVercel = ROTATION_SETTINGS.some((k) => env[k] !== undefined && !(k in applied.keys));
+  if (fromVercel) {
+    for (const k of ROTATION_SETTINGS) if (k in applied.keys) { delete env[k]; delete applied.keys[k]; }
+    return;
+  }
+  for (const k of ROTATION_SETTINGS) {
+    if (k in given) { env[k] = given[k]; applied.keys[k] = given[k]; } else if (k in applied.keys) { delete env[k]; delete applied.keys[k]; }
+  }
 }
 
 // Second Look (034): the token, read without removing it, for the one other place it may go: Vercel's own AI Gateway

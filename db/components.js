@@ -20,8 +20,15 @@ const COMPONENTS = ['exploit_researcher', 'penetration_tester', 'quality_assuran
 // this part can't take more than about BUDGET_MS of the route's 300 seconds, and everything /api/cron runs after it
 // (the wiki, Earned Reach, the Wall's appeal recheck, the fail-open recheck, the healer, the security agents) still runs.
 // A step not started waits for the next minute, as a failed one does.
+// The confirming review, S3: each step gets the time left. A step starts only if one model call (CALL_MS, the longest
+// any step makes) can still finish inside the budget, and while it runs no model call may start after the budget less
+// CALL_MS (oversight/retry.js capUntil), so no step runs past the budget. The order the steps start in turns by one
+// every minute, so the same components (the classifier, Second Look, Third Look, the CSO) aren't always the ones left
+// for the next minute.
 const WAIT_MS = 90000;
 const BUDGET_MS = 150000;
+const CALL_MS = 60000;
+const STEP_MIN_MS = CALL_MS + 5000;
 const functionName = (c) => 'dog-rt-' + c.replace(/_/g, '-');
 // The functions' base address: the same fixed choice as the key broker's (db/sitekeys.js functionsBase).
 const base = (env = process.env) => functionsBase(env);
@@ -50,8 +57,9 @@ function siteStep(component, runTx, token, opts) {
   return roles.reviewerStep(runTx, token, component, opts);
 }
 
-async function run(runTx, token, { fetchImpl = fetch, env = process.env, expected = EXPECTED, waitMs = WAIT_MS, budgetMs = BUDGET_MS, step = siteStep } = {}) {
-  const started = Date.now();
+async function run(runTx, token, { fetchImpl = fetch, env = process.env, expected = EXPECTED, waitMs = WAIT_MS, budgetMs = BUDGET_MS, step = siteStep,
+  now = Date.now, stepMinMs = STEP_MIN_MS, callMs = CALL_MS } = {}) {
+  const started = now();
   const at = base(env);
   if (!at || typeof token !== 'string' || token.length < 20) return { asked: 0 };
   let isolated = [];
@@ -71,13 +79,19 @@ async function run(runTx, token, { fetchImpl = fetch, env = process.env, expecte
       } catch { /* not isolated: the site keeps doing its step */ }
     }
   }
-  const onSite = COMPONENTS.filter((c) => !isolated.has(c));
+  const waiting = COMPONENTS.filter((c) => !isolated.has(c));
+  const turn = waiting.length ? Math.floor(started / 60000) % waiting.length : 0;
+  const onSite = waiting.slice(turn).concat(waiting.slice(0, turn));
+  const end = started + budgetMs;
+  const retry = require('../oversight/retry');
   const deferred = [];
   for (const c of onSite) {
-    if (Date.now() - started >= budgetMs) { deferred.push(c); continue; }
-    try { await step(c, runTx, token, { fetchImpl }); } catch { /* logs nothing (027); the next minute tries again */ }
+    const left = end - now();
+    if (left < stepMinMs) { deferred.push(c); continue; }
+    retry.capUntil(end - callMs);
+    try { await step(c, runTx, token, { fetchImpl, until: end }); } catch { /* logs nothing (027); the next minute tries again */ } finally { retry.clearCap(); }
   }
   return { asked: COMPONENTS.length, isolated: [...isolated].sort(), newly, onSite, deferred, results: Object.fromEntries(COMPONENTS.map((c, i) => [c, got[i]])) };
 }
 
-module.exports = { run, base, functionName, siteStep, COMPONENTS, WAIT_MS, BUDGET_MS };
+module.exports = { run, base, functionName, siteStep, COMPONENTS, WAIT_MS, BUDGET_MS, CALL_MS, STEP_MIN_MS };

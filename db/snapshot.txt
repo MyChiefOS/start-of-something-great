@@ -742,6 +742,7 @@ constraint app.reach_seeds reach_seeds_member_id_key UNIQUE (member_id)
 constraint app.reach_seeds reach_seeds_pkey PRIMARY KEY (id)
 constraint app.reach_seeds reach_seeds_reason_check CHECK (((char_length(reason) >= 3) AND (char_length(reason) <= 300)))
 constraint app.reach_settings reach_settings_amp_min_sources_check CHECK (((amp_min_sources >= 1) AND (amp_min_sources <= 10)))
+constraint app.reach_settings reach_settings_amp_source_min_tier_check CHECK (((amp_source_min_tier >= 0) AND (amp_source_min_tier <= 3)))
 constraint app.reach_settings reach_settings_attack_hours_check CHECK (((attack_hours >= 1) AND (attack_hours <= 168)))
 constraint app.reach_settings reach_settings_check CHECK (((t_member > (0)::double precision) AND (t_member < t_trusted) AND (t_trusted < t_amplified) AND (t_amplified <= (10)::double precision)))
 constraint app.reach_settings reach_settings_decay_check CHECK (((decay > (0)::double precision) AND (decay < (1)::double precision)))
@@ -1929,6 +1930,7 @@ default app.reach_scores.score = 0
 default app.reach_seeds.created_at = now()
 default app.reach_seeds.id = app.uuid_v7()
 default app.reach_settings.amp_min_sources = 2
+default app.reach_settings.amp_source_min_tier = 1
 default app.reach_settings.attack_hours = 24
 default app.reach_settings.decay = 0.5
 default app.reach_settings.id = app.uuid_v7()
@@ -2714,19 +2716,19 @@ function app.public_agents(p_before uuid, p_limit integer) owner=dog_public exec
 function app.public_decisions() owner=dog_jevs execute=dog_jevs,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=4c8d8c52cc6ebfecc4d8ff3b779f2b34
 function app.public_oversight() owner=dog_jevs execute=dog_jevs,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=3aa36cb2740d544fb09c28c3df936a30
 function app.rate_limit_hit(p_bucket text, p_key_hash text, p_window_seconds integer, p_max integer) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=b9f1f156d4d146d471d5f4118e98abd8
-function app.reach_admin() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=47caf1046bab557d03d1f7d8e667746b
+function app.reach_admin() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=48c263139d820efec33f0e8e6b707cff
 function app.reach_build(p_run uuid) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=161cdc71ea173d491420a2b6ef9cf0b1
 function app.reach_clear(p_run uuid) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=cfaf2e93dc072ea1e305a9866bf9b160
-function app.reach_damp(p_run uuid, p_node uuid, p_tier smallint) owner=dog_work execute=dog_work language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=smallint body_md5=0c5419a36ab992deb648ac925470ad34
+function app.reach_damp(p_run uuid, p_node uuid, p_tier smallint) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=smallint body_md5=0c5419a36ab992deb648ac925470ad34
 function app.reach_detect(p_run uuid, p_now timestamp with time zone) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(node uuid, kind text, detail jsonb) body_md5=032f65318d962cc529fb459c9eb040c5
 function app.reach_feed(p_lane text, p_limit integer) owner=dog_public execute=dog_public,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(id uuid, lane text, body text, published_at timestamp with time zone, author_id uuid, author_name text, author_level smallint, agent_id uuid, agent_name text, delegation text, rules_version integer, agent_chain jsonb, author_admin boolean, reach_tier smallint, slot text) body_md5=166d4d9aa2d61e4d1b870f65c410330f
 function app.reach_newcomers(p_lane text, p_limit integer) owner=dog_public execute=dog_public,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(id uuid, lane text, body text, published_at timestamp with time zone, author_id uuid, author_name text, author_level smallint, agent_id uuid, agent_name text, delegation text, rules_version integer, agent_chain jsonb, author_admin boolean, reach_tier smallint, slot text) body_md5=6be1647c2ba1092bf6d88f900d26e9e7
 function app.reach_propagate(p_run uuid) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=ad92af4c9518eafc396ffeb6ac0c29f1
 function app.reach_seed_set(p_member uuid, p_on boolean, p_reason text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=23c297d849445a96c0d2aaadaaeaf328
-function app.reach_self_attack() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=408a39186d1259b329393614ca9c8f0d
+function app.reach_self_attack() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=892de68cd3d90314e468de6ba61e0844
 function app.reach_sim_honest(p_run uuid, p_now timestamp with time zone) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=uuid[] body_md5=c2c42b381d8f0db891239178e324bb8c
 function app.reach_sim_ring(p_run uuid, p_now timestamp with time zone, p_size integer) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=uuid[] body_md5=96f6281843916c39d3145c9b4d1efc83
-function app.reach_sources(p_run uuid, p_node uuid) owner=dog_work execute=dog_work language=sql volatile=s definer=true config=search_path=pg_catalog returns=integer body_md5=f7479e5f53eef1568cae106a8c41cc39
+function app.reach_sources(p_run uuid, p_node uuid) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=021d9c2291e691db74c8678e517dd36f
 function app.reach_tick() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=68c555d3c2cebb6cb7a6a41bc9a1a4b5
 function app.reach_tier(p_score double precision, p_level smallint) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=smallint body_md5=a435ecf5e5f515012eda726009c90e25
 function app.reach_tier_of(p_member uuid) owner=dog_public execute=dog_public,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=smallint body_md5=85da4d49cac5d87aea0e33621805d77a
@@ -2823,7 +2825,7 @@ function app.route_call(p_op text, p_args jsonb) owner=dog_owner execute=dog_own
 function app.route_chain_ok() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=364432b362157e9ce6893579d434d9bc
 function app.route_content_hash(p_kind text, p_ref uuid) owner=dog_owner execute=dog_owner,dog_rt_edge,dog_rt_wall,dog_rt_reviewer_classifier,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect,dog_rt_second_look,dog_rt_third_look,dog_rt_cso,dog_rt_human,dog_rt_egress,dog_heal,dog_rt_blue_team,dog_rt_jev_exploit,dog_rt_lead_agent,dog_rt_media_review,dog_rt_pen_tester,dog_rt_random_auditor language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=dfdcbef7e27bfbed96187163a504603f
 function app.route_core(p_me text, p_caller text, p_op text, p_args jsonb) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=jsonb body_md5=7f551e39dd79eeff18ebbc51c9bb9b0c
-function app.route_fn_isolate(p_component text, p_digest text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=36bd3a587c44d20477f1c3d6bb162955
+function app.route_fn_isolate(p_component text, p_digest text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=0c0b1a03199be48e5bb8b44fb62e127b
 function app.route_fn_isolate_sl() owner=dog_jevs execute=dog_jevs,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=b7eadb6d6f4575df2e2cce9df11f048c
 function app.route_fn_isolated_list() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=text[] body_md5=fd40a02a21940e32b0af5842ef598c32
 function app.route_fn_note(p_component text, p_outcome text, p_status integer, p_calls integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=cd3bad8f4eef6952e0d220a0b56a8beb

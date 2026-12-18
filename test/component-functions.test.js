@@ -288,22 +288,44 @@ test('CF9: before isolation the site keeps its rights; the reviewers\' shared fu
 });
 
 
-test('CF10 (Dec 18 review, minor a): the eight are asked at once with one wait cap, and the site\'s own steps stop starting past the budget, so the rest of /api/cron keeps its time', async () => {
+test('CF10 (Dec 18 review, minor a; confirming review, S3): the eight are asked at once with one wait cap; a site step starts only if it can finish inside the budget, model calls are capped to it, and the start order turns every minute', async () => {
   const comps = require('../db/components');
+  const retry = require('../oversight/retry');
   assert.ok(comps.WAIT_MS <= 90000 && comps.BUDGET_MS <= 150000, 'well inside the route\'s 300 seconds');
   // Functions that never answer: all eight are waited on together, for the cap, not one after another.
   const hang = (url, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(Object.assign(new Error('t'), { name: 'TimeoutError' }))));
   const runTx = async (_o, fn) => fn((strings) => (strings.join('').includes('route_fn_isolated_list') ? [{ list: [] }] : [{ r: false }]));
-  const steps = [];
-  const step = async (c) => { steps.push(c); await new Promise((r) => setTimeout(r, 30)); };
   const t0 = Date.now();
-  const out = await comps.run(runTx, 'x'.repeat(40), { fetchImpl: hang, env: {}, waitMs: 200, budgetMs: 260, step });
-  const took = Date.now() - t0;
-  assert.ok(took < 200 * 2 + 200, 'one wait for all eight, not eight in a row: ' + took + ' ms');
-  assert.deepStrictEqual(Object.values(out.results).map((r) => r.outcome), Array(8).fill('timeout'));
-  assert.ok(steps.length >= 1 && steps.length < 8, 'some site steps ran, the rest were deferred: ' + steps.length);
-  assert.deepStrictEqual([...steps, ...out.deferred], comps.COMPONENTS, 'each step either ran or waits for the next minute');
-  // And /api/cron still reaches the Wall's appeal recheck and the healer after the components (their order in the route).
+  const quick = await comps.run(runTx, 'x'.repeat(40), { fetchImpl: hang, env: {}, waitMs: 200, step: async () => {} });
+  assert.ok(Date.now() - t0 < 200 * 2 + 300, 'one wait for all eight, not eight in a row');
+  assert.deepStrictEqual(Object.values(quick.results).map((r) => r.outcome), Array(8).fill('timeout'));
+  // A made-up clock: minute 0 starts at 0. Each step takes 40 s; the budget is 150 s; a step needs 65 s left to start.
+  let clock = 0;
+  const now = () => clock;
+  const fast = async () => ({ status: 404, json: async () => ({}), headers: { get: () => null } });
+  const ran = [];
+  const caps = [];
+  const step = async (c, _r, _t, opts) => { ran.push(c); caps.push([retry.capAt(), opts.until]); clock += 40000; };
+  const a = await comps.run(runTx, 'x'.repeat(40), { fetchImpl: fast, env: {}, now, step });
+  assert.deepStrictEqual(ran, comps.COMPONENTS.slice(0, 3), 'at 0, 40 and 80 s; at 120 s only 30 s are left, so the rest don\'t start');
+  assert.deepStrictEqual(a.deferred, comps.COMPONENTS.slice(3));
+  for (const [cap, until] of caps) assert.deepStrictEqual([cap, until], [150000 - comps.CALL_MS, 150000], 'no model call may start after the budget less one call');
+  assert.strictEqual(retry.capAt(), 0, 'the cap is cleared after the steps');
+  // The next minute starts one further along, so what waited isn't always the same four.
+  ran.length = 0; clock = 60000 * 5;
+  const b = await comps.run(runTx, 'x'.repeat(40), { fetchImpl: fast, env: {}, now, step });
+  assert.deepStrictEqual(ran, [comps.COMPONENTS[5], comps.COMPONENTS[6], comps.COMPONENTS[7]], 'minute 5 starts with the sixth');
+  assert.ok(b.deferred.includes('exploit_researcher'));
+  const firsts = new Set();
+  for (let m = 0; m < 8; m++) { ran.length = 0; clock = m * 60000; await comps.run(runTx, 'x'.repeat(40), { fetchImpl: fast, env: {}, now, step }); firsts.add(ran[0]); }
+  assert.strictEqual(firsts.size, 8, 'over eight minutes every component starts first once');
+  // And a capped run starts no model call past the cap.
+  retry.capUntil(Date.now() - 1);
+  try {
+    const got = await retry.gatewayCall(async () => assert.fail('no call'), 'https://example.invalid', {}, 1000);
+    assert.strictEqual(got.error, 'run deadline');
+  } finally { retry.clearCap(); }
+  // /api/cron still reaches the Wall's appeal recheck and the healer after the components (their order in the route).
   const src = require('fs').readFileSync(require.resolve('../api/cron.js'), 'utf8');
   const i = src.indexOf("require('../db/components').run");
   assert.ok(i > 0 && src.indexOf('app.wall_recheck_run()') > i && src.indexOf('app.heal_run()') > i);

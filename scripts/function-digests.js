@@ -95,22 +95,43 @@ function componentDigests(root = ROOT) {
 }
 
 // The same digests pinned in the database (Dec 18 review, finding 5): the rows between "-- pins:begin" and "-- pins:end"
-// in the migration that holds them (105 until it is applied; after that a new migration carries the markers).
-const PINS_IN = 'db/migrations/105_component_functions.sql';
-function pinned(root = ROOT, file = path.join(__dirname, '..', PINS_IN)) {
-  const text = fs.readFileSync(file, 'utf8');
+// in the newest migration that holds such a block (105 today). The block is an upsert, so any later migration can carry
+// one. Applied migrations are never edited (the runner refuses a changed one): this script fills the block only when its
+// migration is the newest of all, the one still being built; otherwise it stops and asks for a new migration with a
+// block (db/README.md, "Pinning a component's digest"), which it then fills (the confirming review, minor b).
+const MIGRATIONS = path.join(__dirname, '..', 'db', 'migrations');
+const PIN_BEGIN = '-- pins:begin';
+const PIN_END = '-- pins:end\n';
+function pinBlock(root = ROOT) {
   const d = JSON.parse(componentDigests(root));
-  const block = '-- pins:begin (written by scripts/function-digests.js from db/component-digests.json; do not edit)\n'
+  return PIN_BEGIN + ' (written by scripts/function-digests.js from db/component-digests.json; do not edit)\n'
     + 'insert into app.route_fn_expected (component, digest) values\n'
-    + Object.keys(d).sort().map((k) => "  ('" + k + "', '" + d[k] + "')").join(',\n') + ';\n-- pins:end\n';
-  const at = text.indexOf('-- pins:begin');
-  const end = text.indexOf('-- pins:end\n');
-  if (at < 0 || end < at) throw new Error(PINS_IN + ' has no pins block');
-  return text.slice(0, at) + block + text.slice(end + '-- pins:end\n'.length);
+    + Object.keys(d).sort().map((k) => "  ('" + k + "', '" + d[k] + "')").join(',\n')
+    + '\non conflict (component) do update set digest = excluded.digest, set_at = now();\n' + PIN_END;
+}
+function pinsTarget(dir = MIGRATIONS) {
+  const files = fs.readdirSync(dir).filter((f) => /^\d{3}_.+\.sql$/.test(f)).sort();
+  const marked = files.filter((f) => fs.readFileSync(path.join(dir, f), 'utf8').includes(PIN_BEGIN));
+  if (!marked.length) throw new Error('no migration has a pins block');
+  return { file: path.posix.join('db/migrations', marked[marked.length - 1]), newest: marked[marked.length - 1] === files[files.length - 1] };
+}
+function pinned(root = ROOT, dir = MIGRATIONS) {
+  const { file, newest } = pinsTarget(dir);
+  const text = fs.readFileSync(path.join(dir, path.basename(file)), 'utf8');
+  const at = text.indexOf(PIN_BEGIN);
+  const end = text.indexOf(PIN_END);
+  if (at < 0 || end < at) throw new Error(file + ' has a broken pins block');
+  const want = text.slice(0, at) + pinBlock(root) + text.slice(end + PIN_END.length);
+  if (want !== text && !newest) {
+    throw new Error('a component\'s digest changed, and ' + file + ' is not the newest migration, so it may already be applied: add a new '
+      + 'migration with a pins block (db/README.md, "Pinning a component\'s digest"), then run this again');
+  }
+  return { file, text: want };
 }
 
 if (require.main === module) {
-  const want = { ...build(), [COMPONENT_DIGESTS]: componentDigests(), [PINS_IN]: pinned() };
+  const pins = pinned();
+  const want = { ...build(), [COMPONENT_DIGESTS]: componentDigests(), [pins.file]: pins.text };
   const repo = path.join(__dirname, '..');
   if (process.argv.includes('--check')) {
     const stale = Object.entries(want).filter(([f, text]) => !fs.existsSync(path.join(repo, f)) || fs.readFileSync(path.join(repo, f), 'utf8') !== text);
@@ -121,4 +142,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { componentDigests, COMPONENT_DIGESTS, PINS_IN, pinned, build, functions, sources, digestOf, relativeImports, DIGEST_FILE, ROOT };
+module.exports = { componentDigests, COMPONENT_DIGESTS, pinned, pinsTarget, pinBlock, build, functions, sources, digestOf, relativeImports, DIGEST_FILE, ROOT };
