@@ -568,7 +568,7 @@ test('automatic level 2, with no wait: JEVs promotes an account as soon as every
   await run(throwaway.ctx, (t) => jevs.mark(t, { kind: 'disposable', keyHash: c.sha256hex('jevs disposable') }));
   assert.strictEqual((await check(throwaway)).effect, 'none');
   const slowed = await member({ level: 1, name: 'Slowed', ageDays: 30 });
-  assert.strictEqual(await run(aaron.ctx, (t) => require('../db/members').lowerTrustLevel(t, slowed.id, 0)), true);
+  assert.strictEqual(await run(aaron.ctx, (t) => require('./helpers/members').lowerTrustLevel(t, slowed.id, 0)), true);
   assert.strictEqual((await check(slowed)).effect, 'none', 'Aaron\'s lower level holds');
   // A member travelling in a declined region: J13 scores 40 and stops promotion, unless they confirmed at sign-in that
   // they live outside it, which scores 0 for that session.

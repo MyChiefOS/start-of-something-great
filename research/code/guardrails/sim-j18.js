@@ -91,12 +91,10 @@ for (const [k, gen] of Object.entries(LEAK)) {
   out.leaks[k] = {};
   let broken = 0;
   for (const [w, wrap] of Object.entries(WRAP)) {
-    let caught = 0, keyGone = 0;
+    let caught = 0;
     for (let i = 0; i < N / 4; i++) {
       const key = gen(); const t = wrap(key); const r = maskSecrets(t);
       if (r.hits) caught++;
-      // A catch must actually remove the key (or its password part) from the text.
-      if (!r.text.includes(key) && !(k === 'database password' && r.text.includes('[key hidden]') === false)) keyGone++;
       if (w === 'plain') { const c = maskContacts(t); if (!c.includes(key) || maskSecrets(c).hits === 0) broken++; }
     }
     out.leaks[k][w] = +(caught / (N / 4) * 100).toFixed(1);

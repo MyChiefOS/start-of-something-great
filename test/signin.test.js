@@ -609,7 +609,7 @@ test('the sign-in function can\'t attach a method to someone else, or sign in wh
 
 test('a level Aaron lowers by hand survives the member\'s next sign-in, and no level is raised by hand', async () => {
   const env = setup({ accounts: { 'github:9401': { accountId: '9401', level: 1, recheckAfter: null }, 'github:9402': { accountId: '9402', level: 1, recheckAfter: null } } });
-  const members = require('../db/members');
+  const members = require('./helpers/members');
   // Fix 3: Aaron is a real administrator with his own session (an invented member ID no longer acts as anyone).
   const adminAct = (fn) => withAdmin((boss) => db.tx(web, { actor: 'admin', ...boss }, fn));
   const slow = await oauth(env, 'github', '9401');

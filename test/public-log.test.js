@@ -20,7 +20,7 @@ const V = require('./fixtures/transparency-dev-merkle.json');
 
 const root = path.join(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
-let L, W, CLI, WIT;
+let L, CLI, WIT;
 // The verifier as these tests use it: their logs have keys of their own, so the repository's pin of the production key
 // (verifier/log-key.js) is left out (repoPin: null) unless a test passes it; the last test below checks the pin itself.
 let REAL;
@@ -312,7 +312,6 @@ const postgres = require('postgres');
 const db = require('../db');
 const c = require('../signin/crypto');
 const store = require('../db/signin');
-const logdb = require('../db/log');
 const { migrate } = require('../scripts/migrate');
 const { problems } = require('../db/checks');
 const { promote, shadowMode, asSignin } = require('./helpers');
