@@ -431,6 +431,14 @@
     {
       "version": "108_audit_logging_part2",
       "sha256": "c40ee09ae4df9a9e99f7815a271df7bbdc989ef895fd741b035e6c4b96901869"
+    },
+    {
+      "version": "109_fingerprint_key_rotation",
+      "sha256": "c33faaa0798234e7506c71138db9d736d32b25ec84ab07a083ae5e8847a05487"
+    },
+    {
+      "version": "110_signin_rate_spend_keys",
+      "sha256": "bef9033e63fe357b5016d6847996c10c2b897a1f33c027cff82e6c2c69d4a023"
     }
   ]
 }
