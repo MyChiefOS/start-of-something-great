@@ -3,9 +3,10 @@
 // lines "<sha256>  <path>\n" below, in this order, paths from supabase/functions/ (as sha256sum prints them). The
 // function returns it as x-source-digest (R-3); the daily watch compares it with main's.
 export const SOURCE_FILES = {
+  "_shared/outbound.mjs": "450f7e5a2dca0f7ee50da514fbaa3eab2e0e5e98f477f7d2facc448e7aa05452",
   "_shared/vercel-oidc.mjs": "178678d3570abbedd2565e55dac7a679b3b9b3231f72155611d33f4729f623fd",
-  "dog-keys/core.mjs": "c1d525c8f9551b8b9041bc5d4dc56177bb7bca22604061eedf3dab07d13314ca",
-  "dog-keys/index.ts": "ae27c09779cd89fb1130db2e25c31aa1c6b28c9432185e2cf7560903de7b71f1",
+  "dog-keys/core.mjs": "c0215443794d2e3f912b86d0713052748bfde10d81157f77ea2c25647428b828",
+  "dog-keys/index.ts": "68ab84dd36cdab04b33300cc4ba6d372e5225f52bc220d3db354bebf68d31388",
   "dog-keys/target.mjs": "af1ae5a1fdf83d1dbef1d2e2e6fc2cd3f9adb06caee616a24367d24f71730dbb",
 };
-export const SOURCE_DIGEST = "da3ffbf5605a5f39766713a6cec7f050aaa8dadf11af1ef1846795c998e71211";
+export const SOURCE_DIGEST = "7be9c0106088164b29c17d55e04d35f3d45eed432bc6c0c1ecd52405bc9fb8b7";

@@ -13,10 +13,14 @@ import { Refused, verify } from "../_shared/github-oidc.mjs";
 import { load } from "../dog-migrate/core.mjs";
 import { handleCopy } from "./copy.mjs";
 import { SOURCE_DIGEST } from "./source-digest.mjs";
+import { install, offList } from "../_shared/outbound.mjs";
+
+// Guardrails round 2: the hosts this function sends requests to (../_shared/outbound.mjs; alerts only).
+install("dog-copy", ["token.actions.githubusercontent.com", "raw.githubusercontent.com"]);
 import { target } from "./target.mjs";
 
 const RAW = "https://raw.githubusercontent.com/MyChiefOS/start-of-something-great/";
-const reply = (status: number, body: unknown) => Response.json(body, { status, headers: { "x-source-digest": SOURCE_DIGEST } });
+const reply = (status: number, body: unknown) => Response.json(body, { status, headers: { "x-source-digest": SOURCE_DIGEST, "x-outbound-off-list": String(offList()) } });
 const where = target(Deno.env.get("SUPABASE_URL"));
 
 Deno.serve(async (req) => {

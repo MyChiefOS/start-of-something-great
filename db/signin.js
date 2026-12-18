@@ -211,9 +211,27 @@ async function deleteAccount(t) {
 }
 
 // Signing in with a code posted through giscus (023; Aaron, Oct 28). A new code for one browser (only keyed hashes).
-async function codeIssue(t, { codeHash, browserHash, loginHash, fileKey }) {
-  await t`select app.code_issue(${hex('codeHash', codeHash)}, ${hex('browserHash', browserHash)}, ${hex('loginHash', loginHash)},
-    ${hex('fileKey', fileKey)})`;
+// 109: with the key's number, and during a fingerprint key rotation the username and key file under the previous key.
+async function codeIssue(t, { codeHash, browserHash, loginHash, fileKey, keyVersion = 1, loginHash2 = null, fileKey2 = null, keyVersion2 = null }) {
+  const second = keyPair(loginHash2, fileKey2, keyVersion2, keyVersion);
+  const args = [hex('codeHash', codeHash), hex('browserHash', browserHash), hex('loginHash', loginHash), hex('fileKey', fileKey)];
+  try {
+    await t.savepoint((x) => x`select app.code_issue(${args[0]}, ${args[1]}, ${args[2]}, ${args[3]},
+      ${keyNo('keyVersion', keyVersion)}::smallint, ${second.login}, ${second.file}, ${second.version}::smallint)`);
+  } catch (e) {
+    // Between the deploy and the migration (109 not applied yet): the old call, which is the same for key 1 alone.
+    if (!(e.code === '42883' && keyVersion === 1 && second.login === null)) throw e;
+    await t`select app.code_issue(${args[0]}, ${args[1]}, ${args[2]}, ${args[3]})`;
+  }
+}
+// A fingerprint key's number (1 to 5, as signin/config.js reads at most five), and the previous key's two hashes and
+// number, all three or none, and older than the current key.
+const keyNo = (field, n) => v.int(field, n, { min: 1, max: 5 });
+function keyPair(login, file, version, current) {
+  if (login === null && file === null && version === null) return { login: null, file: null, version: null };
+  const n = keyNo('keyVersion2', version);
+  if (n >= current) throw new v.ValidationError('keyVersion2', 'must be older than the current key');
+  return { login: hex('loginHash2', login), file: hex('keyHash2', file), version: n };
 }
 
 // 037 (Aaron, Nov 5, 2026): a browser key and a PIN at the end of every way in. Byte strings go to the database as
@@ -283,15 +301,26 @@ async function codeSignInPin(t, { browserHash, displayName, sessionHash, session
 
 // Lane 2: the key file and the PIN, adding this browser. { status: 'ok', ..., keyId } or { status: 'no_match' |
 // 'start_again' | 'wrong_pin' (triesLeft) | 'weak_pin' | 'bad_proof' }, or { refused }.
-async function fileSignInPin(t, { loginHash, keyHash, displayName, sessionHash, sessionDays, region: rg = null, pin: p, pinAgain = null, publicKey, label, ...pr }) {
+async function fileSignInPin(t, { loginHash, keyHash, keyVersion = 1, loginHash2 = null, keyHash2 = null, keyVersion2 = null, displayName, sessionHash, sessionDays, region: rg = null, pin: p, pinAgain = null, publicKey, label, ...pr }) {
   const a = proof(pr);
+  const kv = keyNo('keyVersion', keyVersion);
+  const second = keyPair(loginHash2, keyHash2, keyVersion2, kv);
   const args = [hex('loginHash', loginHash), hex('keyHash', keyHash), v.text('displayName', displayName, { max: 80 }), hex('sessionHash', sessionHash),
     v.int('sessionDays', sessionDays, { min: 1, max: 30 }), region(rg), pin(p), bytes('publicKey', publicKey, 65),
     v.text('label', label, { min: 3, max: 40, pattern: LABEL })];
   try {
-    const [r] = await t.savepoint((x) => x`select * from app.file_sign_in_pin(${args[0]}, ${args[1]}, ${args[2]}, ${args[3]},
-      ${args[4]}::integer, ${args[5]}, ${args[6]}, ${args[7]}, ${args[8]}, ${a.challenge}, ${a.origin}, ${a.signature},
-      ${typeof pinAgain === 'string' && PIN.test(pinAgain) ? pinAgain : null})`);
+    const again = typeof pinAgain === 'string' && PIN.test(pinAgain) ? pinAgain : null;
+    let r;
+    try {
+      [r] = await t.savepoint((x) => x`select * from app.file_sign_in_pin(${args[0]}, ${args[1]}, ${kv}::smallint, ${second.login},
+        ${second.file}, ${second.version}::smallint, ${args[2]}, ${args[3]},
+        ${args[4]}::integer, ${args[5]}, ${args[6]}, ${args[7]}, ${args[8]}, ${a.challenge}, ${a.origin}, ${a.signature}, ${again})`);
+    } catch (e) {
+      // Between the deploy and the migration (109 not applied yet): the old call, the same for key 1 alone.
+      if (!(e.code === '42883' && kv === 1 && second.login === null)) throw e;
+      [r] = await t.savepoint((x) => x`select * from app.file_sign_in_pin(${args[0]}, ${args[1]}, ${args[2]}, ${args[3]},
+        ${args[4]}::integer, ${args[5]}, ${args[6]}, ${args[7]}, ${args[8]}, ${a.challenge}, ${a.origin}, ${a.signature}, ${again})`);
+    }
     return out(r);
   } catch (e) {
     if (e.code === 'P0001' && REFUSALS.includes(e.message)) return { refused: e.message };
@@ -397,5 +426,14 @@ async function watchTravel(t, { sessionHash, place = null, km = null, prev = nul
   return r.alerted === true;
 }
 
-module.exports = { watchSignin, watchReach, watchSession, watchTravel, codeIssue, challengeIssue, codeStatus, codeSignInPin, fileSignInPin,
+// 110: one answer's sign-in steps, counted for today (counts only; app.signin_steps).
+const LANES = ['code', 'key_file', 'browser'];
+async function signinStep(t, lane, steps) {
+  if (!LANES.includes(lane) || !Array.isArray(steps) || !steps.length || steps.length > 3 || !steps.every((x) => typeof x === 'string' && /^[a-z_]{1,24}$/.test(x))) {
+    throw new v.ValidationError('steps', 'is not a sign-in step');
+  }
+  await t`select app.signin_step(${lane}, ${steps}::text[])`;
+}
+
+module.exports = { signinStep, watchSignin, watchReach, watchSession, watchTravel, codeIssue, challengeIssue, codeStatus, codeSignInPin, fileSignInPin,
   browserSignIn, browserKeyPublic, buyerKeyPublic, buyerRegister, buyerSignIn, buyerKeyBackup, signinMethods, browserKeyRemove, pinChange, rateLimitHit, emailTokenIssue, emailTokenRedeem, signIn, link, unlink, regionConfirmUse, known, sessionResolve, sessionEnd, sessionsEndAll, account, rename, deleteAccount };

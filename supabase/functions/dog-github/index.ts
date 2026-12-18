@@ -12,8 +12,12 @@ import { Refused, verify } from "../_shared/github-oidc.mjs";
 import { tokenUsed } from "../dog-migrate/core.mjs";
 import { handle } from "./core.mjs";
 import { SOURCE_DIGEST } from "./source-digest.mjs";
+import { install, offList } from "../_shared/outbound.mjs";
 
-const reply = (status: number, body: unknown) => Response.json(body, { status, headers: { "Cache-Control": "no-store", "x-source-digest": SOURCE_DIGEST } });
+// Guardrails round 2: the hosts this function sends requests to (../_shared/outbound.mjs; alerts only).
+install("dog-github", ["token.actions.githubusercontent.com"]);
+
+const reply = (status: number, body: unknown) => Response.json(body, { status, headers: { "Cache-Control": "no-store", "x-source-digest": SOURCE_DIGEST, "x-outbound-off-list": String(offList()) } });
 
 Deno.serve(async (req) => {
   let sql: ReturnType<typeof postgres> | null = null;

@@ -131,6 +131,11 @@ async function dashboard(t, { limit = 50 } = {}) {
     group by body_fp having count(*) > 1
     order by count(distinct author_id) desc, count(*) desc, max(created_at) desc limit 10`;
   const brakes = await t`select * from app.brakes where lifted_at is null order by created_at`;
+  // 110: the sign-in rate over 30 days (counts only) and each role's model spend this month and last. Each is null when
+  // it can't be read (before migration 110), so the rest of the page still loads.
+  const optional = async (q) => { try { return (await t.savepoint(q))[0].s; } catch (e) { if (e.code === '42883' || e.code === '42501') return null; throw e; } };
+  const signinRate = await optional((x) => x`select app.signin_rate(30) as s`);
+  const modelSpend = await optional((x) => x`select app.model_spend(2) as s`);
   const everyone = brakes.find((b) => b.member_id === null) || null;
   const byMember = new Map(brakes.filter((b) => b.member_id !== null).map((b) => [b.member_id, b]));
   const rows = owners;
@@ -141,7 +146,9 @@ async function dashboard(t, { limit = 50 } = {}) {
       agents: o.active_agents, new_agents_24h: o.new_agents_24h, people_posts_24h: o.people_24h, agent_posts_24h: o.agents_24h,
       posts_7d: o.posts_7d, repeats_7d: o.repeats_7d, posts_total: o.posts_total, brake: shapeBrake(byMember.get(o.id)) })),
     most_agents: mostAgents.map((o) => ({ id: o.id, name: o.display_name, status: o.status, agents: o.agents })),
-    repeated_texts: repeated.map((r) => ({ posts: r.posts, authors: r.authors, sample: r.sample, last_at: r.last_at }))
+    repeated_texts: repeated.map((r) => ({ posts: r.posts, authors: r.authors, sample: r.sample, last_at: r.last_at })),
+    signin_rate: signinRate,
+    model_spend: modelSpend
   };
 }
 

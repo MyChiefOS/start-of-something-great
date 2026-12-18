@@ -9,6 +9,10 @@ import postgres from "npm:postgres@3.4.9";
 import { Refused, verify } from "../_shared/vercel-oidc.mjs";
 import { handle, read } from "./core.mjs";
 import { SOURCE_DIGEST } from "./source-digest.mjs";
+import { install, offList } from "../_shared/outbound.mjs";
+
+// Guardrails round 2: the hosts this function sends requests to (../_shared/outbound.mjs; alerts only).
+install("dog-keys", ["oidc.vercel.com"]);
 import { checksFor, target } from "./target.mjs";
 
 const checks = checksFor(target(Deno.env.get("SUPABASE_URL")), { verify, read });
@@ -16,7 +20,7 @@ const checks = checksFor(target(Deno.env.get("SUPABASE_URL")), { verify, read })
 // x-source-digest on every answer (R-3): the SHA-256 digest of this function's source files on the commit it was
 // deployed from (./source-digest.mjs), read by the daily watch (.github/workflows/watch.yml).
 const reply = (status: number, body: unknown) =>
-  Response.json(body, { status, headers: { "Cache-Control": "no-store", "x-source-digest": SOURCE_DIGEST } });
+  Response.json(body, { status, headers: { "Cache-Control": "no-store", "x-source-digest": SOURCE_DIGEST, "x-outbound-off-list": String(offList()) } });
 
 Deno.serve(async (req) => {
   if (Number(req.headers.get("content-length") || "0") > 1024) return reply(413, { ok: false, error: "request too large" });

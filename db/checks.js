@@ -486,6 +486,21 @@ const DEFINERS = {
   'app.code_status(text)': 'dog_signin',
   'app.code_sign_in_pin(text, text, text, integer, text, text, bytea, text, text, text, bytea, boolean)': 'dog_signin',
   'app.file_sign_in_pin(text, text, text, text, integer, text, text, bytea, text, text, text, bytea, text)': 'dog_signin',
+  // 109 (INCIDENT-RESPONSE.md 4.2): rotating the fingerprint key with an overlap. The code with its key's number and the
+  // previous key's hashes; the gate's claim with the account's fingerprint under every key; lane 2 with both keys'
+  // hashes; how far a rotation has got (counts, for /api/ready).
+  'app.code_issue(text, text, text, text, smallint, text, text, smallint)': 'dog_signin',
+  'app.code_claim_keys(text, text, boolean, text[], smallint)': { owner: 'dog_signin', callers: 'dog_jevs' },
+  'app.file_sign_in_pin(text, text, smallint, text, text, smallint, text, text, integer, text, text, bytea, text, text, text, bytea, text)': 'dog_signin',
+  'app.fingerprint_key_counts()': 'dog_signin',
+  // 110: the sign-in steps (the site counts each answer; a claimed code is counted by a trigger) and their rate (public
+  // counts); the model spend per role a month (an administrator); the gate's check for our own agent keys on GitHub.
+  'app.signin_step(text, text[])': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.signin_steps_claimed()': { owner: 'dog_owner', callers: '' },
+  'app.signin_rate(integer)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.signin_wilson(bigint, bigint)': { owner: 'dog_owner', callers: '' },
+  'app.model_spend(integer)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.gh_agent_keys_posted(text[])': { owner: 'dog_signin', callers: 'dog_jevs' },
   // The review of 037 (M2): a browser key's public half, so the site checks lane 3's signature itself too.
   'app.browser_key_public(uuid)': 'dog_signin',
   'app.browser_sign_in(uuid, text, text, integer, text, text, text, text, bytea)': 'dog_signin',

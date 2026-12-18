@@ -45,6 +45,12 @@ const REFETCH_COOL_MS = 30_000;
 
 // The settings of a key rotation's overlap (signin/rotation.js), which the broker sends only during one.
 const ROTATION_SETTINGS = ['SESSION_SECRET_PREVIOUS', 'IP_HASH_KEY_PREVIOUS', 'KEY_ROTATION_ENDS'];
+// 109: the fingerprint key rotation's end date, which comes and goes on its own (its keys stay: FINGERPRINT_KEY_2 and up
+// are added once and kept, below).
+const FP_ROTATION_SETTINGS = ['FINGERPRINT_ROTATION_ENDS'];
+const COMES_AND_GOES = [...ROTATION_SETTINGS, ...FP_ROTATION_SETTINGS];
+// A fingerprint key the broker starts sending after this instance's first answer (a rotation, 109) is taken in then.
+const NEW_KEY = /^FINGERPRINT_KEY_[2-5]$/;
 let last = null; // { at, body }
 let applied = null; // { url, keys: {name: value} } what this instance put in place from the broker
 const inflight = new Map(); // token -> promise, so one bad token can't fail another request (L1)
@@ -68,31 +74,34 @@ function apply(body, env = process.env) {
     if (db.hasAddress(env)) return; // Vercel's settings win
     db.setAddress(url, env);
     const keys = {};
-    for (const [k, v] of Object.entries(body.keys || {})) if (!ROTATION_SETTINGS.includes(k) && !env[k]) { env[k] = v; keys[k] = v; }
+    for (const [k, v] of Object.entries(body.keys || {})) if (!COMES_AND_GOES.includes(k) && !env[k]) { env[k] = v; keys[k] = v; }
     applied = { url, keys };
-    applyRotation(body.keys || {}, env);
+    applyRotation(body.keys || {}, env, ROTATION_SETTINGS);
+    applyRotation(body.keys || {}, env, FP_ROTATION_SETTINGS);
     return;
   }
   if (applied.url !== url) { db.replaceAddress(url, env); applied.url = url; }
   const given = body.keys || {};
   for (const [k, v] of Object.entries(given)) {
-    if (ROTATION_SETTINGS.includes(k)) continue;
+    if (COMES_AND_GOES.includes(k)) continue;
     if (k in applied.keys && applied.keys[k] !== v) { env[k] = v; applied.keys[k] = v; }
+    else if (!(k in applied.keys) && NEW_KEY.test(k) && env[k] === undefined) { env[k] = v; applied.keys[k] = v; }
   }
-  applyRotation(given, env);
+  applyRotation(given, env, ROTATION_SETTINGS);
+  applyRotation(given, env, FP_ROTATION_SETTINGS);
 }
 
 // A rotation's settings come and go (Dec 18 review, finding 1), and always from one source together (the confirming
 // review, minor c): if Vercel holds any of them, Vercel's are used and the broker's are ignored; otherwise the broker's
 // three replace whatever it gave before, and one it no longer gives is removed. Never a previous key from one source
 // with an end date from the other.
-function applyRotation(given, env) {
-  const fromVercel = ROTATION_SETTINGS.some((k) => env[k] !== undefined && !(k in applied.keys));
+function applyRotation(given, env, group) {
+  const fromVercel = group.some((k) => env[k] !== undefined && !(k in applied.keys));
   if (fromVercel) {
-    for (const k of ROTATION_SETTINGS) if (k in applied.keys) { delete env[k]; delete applied.keys[k]; }
+    for (const k of group) if (k in applied.keys) { delete env[k]; delete applied.keys[k]; }
     return;
   }
-  for (const k of ROTATION_SETTINGS) {
+  for (const k of group) {
     if (k in given) { env[k] = given[k]; applied.keys[k] = given[k]; } else if (k in applied.keys) { delete env[k]; delete applied.keys[k]; }
   }
 }
