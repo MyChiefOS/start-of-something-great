@@ -18,7 +18,7 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
 test('R-3: every function has a source digest file, and each is up to date (run node scripts/function-digests.js)', () => {
   const want = digests.build();
-  assert.deepStrictEqual(Object.keys(want).sort(), ['dog-copy', 'dog-github', 'dog-keys', 'dog-migrate', 'dog-pay', 'dog-rt-classifier', 'dog-rt-cso', 'dog-rt-exploit-researcher',
+  assert.deepStrictEqual(Object.keys(want).sort(), ['dog-copy', 'dog-github', 'dog-keys', 'dog-migrate', 'dog-pay', 'dog-rt-audit-copy', 'dog-rt-classifier', 'dog-rt-cso', 'dog-rt-exploit-researcher',
     'dog-rt-penetration-tester', 'dog-rt-quality-assurance', 'dog-rt-second-look', 'dog-rt-solution-architect', 'dog-rt-third-look', 'jevs'].map((n) => 'supabase/functions/' + n + '/source-digest.mjs'));
   for (const [f, text] of Object.entries(want)) assert.strictEqual(read(f), text, f + ' is stale: run node scripts/function-digests.js');
 });

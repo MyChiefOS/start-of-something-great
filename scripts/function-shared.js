@@ -18,7 +18,8 @@ const path = require('path');
 const REPO = path.join(__dirname, '..');
 const OUT = path.join(REPO, 'supabase', 'functions', '_shared', 'site');
 // The entry points the component functions use; everything they require comes along.
-const ENTRIES = ['oversight/roles.js', 'db/secondlook.js', 'db/thirdlook.js'];
+// 108 (RK178): the audit log's private copy runs as its own component too.
+const ENTRIES = ['oversight/roles.js', 'db/secondlook.js', 'db/thirdlook.js', 'oversight/auditcopy.js'];
 const BUILTINS = new Set(['crypto', 'dns', 'https', 'net', 'url', 'util', 'buffer']);
 
 function requires(text) {

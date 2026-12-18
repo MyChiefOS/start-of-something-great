@@ -14,7 +14,8 @@
 const { functionsBase } = require('./sitekeys');
 const EXPECTED = require('./component-digests.json');
 
-const COMPONENTS = ['exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect', 'classifier', 'second_look', 'third_look', 'cso'];
+// 108 (RK178): audit_copy, the audit log's private copy, the same way.
+const COMPONENTS = ['exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect', 'classifier', 'second_look', 'third_look', 'cso', 'audit_copy'];
 // The timer's budget (Dec 18 review, minor a): the eight are asked at once and waited on for at most WAIT_MS together;
 // the site's own steps for components not isolated yet stop starting once BUDGET_MS has passed since this run began. So
 // this part can't take more than about BUDGET_MS of the route's 300 seconds, and everything /api/cron runs after it
@@ -54,6 +55,7 @@ function siteStep(component, runTx, token, opts) {
   if (component === 'cso') return roles.cso(runTx, token, opts.fetchImpl);
   if (component === 'second_look') return require('./secondlook').run(runTx, token, opts);
   if (component === 'third_look') return require('./thirdlook').run(runTx, token, opts);
+  if (component === 'audit_copy') return require('../oversight/auditcopy').run(runTx, { oidc: token, ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}) });
   return roles.reviewerStep(runTx, token, component, opts);
 }
 

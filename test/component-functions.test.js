@@ -19,14 +19,16 @@ const { asSignin } = require('./helpers');
 const ROOT = path.join(__dirname, '..');
 const FN = path.join(ROOT, 'supabase', 'functions');
 const COMPONENTS = ['exploit_researcher', 'penetration_tester', 'quality_assurance', 'solution_architect', 'classifier', 'second_look', 'third_look', 'cso'];
+// 108 (RK178): the audit log's private copy runs the same way, as a ninth function (not a layer-pass component).
+const ALL = COMPONENTS.concat(['audit_copy']);
 
 test('CF1: the generated site modules and every function digest are current; each dog-rt-* function fixes its own component and checks its caller itself', () => {
   execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'function-shared.js'), '--check'], { stdio: 'pipe' });
   execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'function-digests.js'), '--check'], { stdio: 'pipe' });
   const toml = fs.readFileSync(path.join(ROOT, 'supabase', 'config.toml'), 'utf8');
   const dirs = fs.readdirSync(FN).filter((d) => d.startsWith('dog-rt-')).sort();
-  assert.deepStrictEqual(dirs, COMPONENTS.map((x) => 'dog-rt-' + x.replace(/_/g, '-')).sort());
-  for (const comp of COMPONENTS) {
+  assert.deepStrictEqual(dirs, ALL.map((x) => 'dog-rt-' + x.replace(/_/g, '-')).sort());
+  for (const comp of ALL) {
     const name = 'dog-rt-' + comp.replace(/_/g, '-');
     const src = fs.readFileSync(path.join(FN, name, 'index.ts'), 'utf8');
     assert.ok(src.includes('const COMPONENT = "' + comp + '";'), name + ' fixes its component');
@@ -195,12 +197,12 @@ test('CF7: the site\'s timer asks all eight functions at once with its identity 
   const runTx = async (_o, fn) => fn((strings, ...vals) => { noted.push(vals); return Promise.resolve([]); });
   const token = 'tok.' + 'y'.repeat(40);
   const out = await comps.run(runTx, token, { fetchImpl, env: { VERCEL_ENV: 'production' } });
-  assert.strictEqual(out.asked, 8);
-  assert.deepStrictEqual([out.isolated, out.onSite.length], [[], 8], 'no digest in the answers: nothing is isolated, the site does every step');
-  assert.deepStrictEqual(asked.map((a) => a.url).sort(), COMPONENTS.map((x) => 'https://nksagchwpyljvjiwolmp.supabase.co/functions/v1/dog-rt-' + x.replace(/_/g, '-')).sort());
+  assert.strictEqual(out.asked, 9);
+  assert.deepStrictEqual([out.isolated, out.onSite.length], [[], 9], 'no digest in the answers: nothing is isolated, the site does every step');
+  assert.deepStrictEqual(asked.map((a) => a.url).sort(), ALL.map((x) => 'https://nksagchwpyljvjiwolmp.supabase.co/functions/v1/dog-rt-' + x.replace(/_/g, '-')).sort());
   assert.ok(asked.every((a) => a.method === 'POST' && a.auth === 'Bearer ' + token));
   assert.deepStrictEqual(noted.find((v) => v[0] === 'cso').slice(1, 3), ['missing', 404]);
-  assert.strictEqual(noted.filter((v) => v[1] === 'ok').length, 7);
+  assert.strictEqual(noted.filter((v) => v[1] === 'ok').length, 8);
   assert.deepStrictEqual(await comps.run(runTx, null, { fetchImpl }), { asked: 0 });
   assert.deepStrictEqual(await comps.run(runTx, token, { fetchImpl, env: { VERCEL_ENV: 'preview' } }).then((r) => r.asked), 0, 'a preview with no branch asks nothing');
 });
@@ -215,17 +217,17 @@ test('CF8: the timer isolates a component only when its function answers 200 wit
   const sub = await submission('CF8 one');
   const wrong = await comps.run((o, fn) => db.tx(web, o, fn), token, { env, fetchImpl: componentFetch(su, gateway({ verdict: 'ok', reason: 'Does the task' }), { digest: 'f'.repeat(64) }) });
   assert.deepStrictEqual(wrong.isolated, []);
-  assert.strictEqual(wrong.onSite.length, 8);
+  assert.strictEqual(wrong.onSite.length, 9);
   assert.strictEqual((await q(`select verdict from app.oversight_calls where submission_id = '${sub}' and role = 'quality_assurance'`))[0].verdict, 'ok');
   // Not deployed (404): the same, and no alert.
   const alertsBefore = (await q(`select count(*)::int as k from app.notices where dedupe_key like 'route-fn:%'`))[0].k;
   const missing = await comps.run((o, fn) => db.tx(web, o, fn), token, { env, fetchImpl: async () => ({ status: 404, headers: { get: () => null }, json: async () => ({}) }) });
-  assert.deepStrictEqual([missing.isolated, missing.onSite.length], [[], 8]);
+  assert.deepStrictEqual([missing.isolated, missing.onSite.length], [[], 9]);
   assert.strictEqual((await q(`select count(*)::int as k from app.notices where dedupe_key like 'route-fn:%'`))[0].k, alertsBefore);
   // Main's code: each function answers with its own digest, so each is isolated, once; then the site does no step.
   const sub2 = await submission('CF8 two');
   const good = await comps.run((o, fn) => db.tx(web, o, fn), token, { env, fetchImpl: componentFetch(su, gateway({ verdict: 'ok', reason: 'Does the task' })) });
-  assert.deepStrictEqual(good.newly.sort(), COMPONENTS.slice().sort());
+  assert.deepStrictEqual(good.newly.sort(), ALL.slice().sort());
   assert.deepStrictEqual(good.onSite, []);
   assert.strictEqual((await q(`select verdict from app.oversight_calls where submission_id = '${sub2}' and role = 'quality_assurance'`))[0].verdict, 'ok', 'read by its function');
   await assert.rejects(timer((t) => t`select * from app.oversight_claim('quality_assurance', 3)`), /permission denied/);
@@ -238,7 +240,8 @@ test('CF8: the timer isolates a component only when its function answers 200 wit
     app.oversight_classify_claim(integer), app.oversight_classify_record(uuid, text, text, text), app.cso_claim(integer), app.cso_record(uuid, text, text, text),
     app.sl_item_claim(integer), app.sl_item_decide(uuid, text, text, text), app.tl_claim(integer), app.tl_read(uuid, text, text), app.tl_release(uuid, text),
     app.tl_decide(uuid, text, text, text, jsonb, text, boolean, boolean, integer) to dog_app; reset role;
-    set role dog_jevs; grant execute on function app.sl_claim(integer), app.sl_decide(uuid, text, text, text, jsonb, integer, text, boolean, text, integer) to dog_app; reset role`);
+    set role dog_jevs; grant execute on function app.sl_claim(integer), app.sl_decide(uuid, text, text, text, jsonb, integer, text, boolean, text, integer) to dog_app; reset role;
+    set role dog_owner; grant execute on function app.audit_copy_claim(integer), app.audit_copy_result(bigint, bigint, boolean, text, jsonb, uuid[]) to dog_app; reset role`);
 });
 
 test('CF9: before isolation the site keeps its rights; the reviewers\' shared functions leave at the first isolation (the site uses *_site); once all eight are isolated the site\'s login can no longer claim, read or answer for any of them', async () => {
@@ -255,7 +258,7 @@ test('CF9: before isolation the site keeps its rights; the reviewers\' shared fu
   const [{ list }] = await timer((t) => t`select app.route_fn_isolated_list() as list`);
   assert.deepStrictEqual(list, COMPONENTS.slice().sort());
   const [{ k }] = await q(`select count(*)::int as k from app.notices where dedupe_key like 'route-fn-isolated:%'`);
-  assert.strictEqual(k, 8, 'one notice per component isolated');
+  assert.strictEqual(k, 9, 'one notice per component isolated (the eight, and the audit copy in CF8)');
   await assert.rejects(timer((t) => t`select app.route_fn_isolate('cso', 'not a digest')`), /bad digest/);
   await assert.rejects(db.tx(web, { actor: 'member', memberId: worker.id, session: worker.session }, (t) => t`select app.route_fn_isolate('cso', ${PINNED.cso})`), /only the site's timer/);
   const calls = [
@@ -298,7 +301,7 @@ test('CF10 (Dec 18 review, minor a; confirming review, S3): the eight are asked 
   const t0 = Date.now();
   const quick = await comps.run(runTx, 'x'.repeat(40), { fetchImpl: hang, env: {}, waitMs: 200, step: async () => {} });
   assert.ok(Date.now() - t0 < 200 * 2 + 300, 'one wait for all eight, not eight in a row');
-  assert.deepStrictEqual(Object.values(quick.results).map((r) => r.outcome), Array(8).fill('timeout'));
+  assert.deepStrictEqual(Object.values(quick.results).map((r) => r.outcome), Array(9).fill('timeout'));
   // A made-up clock: minute 0 starts at 0. Each step takes 40 s; the budget is 150 s; a step needs 65 s left to start.
   let clock = 0;
   const now = () => clock;
@@ -317,8 +320,8 @@ test('CF10 (Dec 18 review, minor a; confirming review, S3): the eight are asked 
   assert.deepStrictEqual(ran, [comps.COMPONENTS[5], comps.COMPONENTS[6], comps.COMPONENTS[7]], 'minute 5 starts with the sixth');
   assert.ok(b.deferred.includes('exploit_researcher'));
   const firsts = new Set();
-  for (let m = 0; m < 8; m++) { ran.length = 0; clock = m * 60000; await comps.run(runTx, 'x'.repeat(40), { fetchImpl: fast, env: {}, now, step }); firsts.add(ran[0]); }
-  assert.strictEqual(firsts.size, 8, 'over eight minutes every component starts first once');
+  for (let m = 0; m < 9; m++) { ran.length = 0; clock = m * 60000; await comps.run(runTx, 'x'.repeat(40), { fetchImpl: fast, env: {}, now, step }); firsts.add(ran[0]); }
+  assert.strictEqual(firsts.size, 9, 'over nine minutes every component (the audit copy too) starts first once');
   // And a capped run starts no model call past the cap.
   retry.capUntil(Date.now() - 1);
   try {

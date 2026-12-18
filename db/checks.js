@@ -30,7 +30,7 @@ const ROUTE_COMPONENTS = {
 const ROUTE_ROLES = Object.values(ROUTE_COMPONENTS).filter((r) => r !== 'dog_heal');
 // The roles that requests act as. dog_signin acts only inside the reviewed sign-in functions below.
 const ACTING = ['dog_app', 'dog_signin', 'dog_public', 'dog_limits', 'dog_erase', 'dog_delegate', 'dog_jevs', 'dog_timers', 'dog_log', 'dog_work', 'dog_ghsync', 'dog_heal',
-  'dog_witness', 'dog_pay'].concat(ROUTE_ROLES);
+  'dog_witness', 'dog_pay', 'dog_rt_audit_copy'].concat(ROUTE_ROLES);
 // 027: the timers' role. It belongs to dog_app only (so the timers run under the site's own policies), can't sign in,
 // no role can act as it (027 lets dog_owner do so only while it hands the role its function), and it owns exactly one
 // function, app.timers_run, the slot-gated wrapper.
@@ -90,8 +90,11 @@ const DEFINERS = {
   'app.audit_chain_run()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.audit_chain_resume(text)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.audit_failure_note(text, text)': { owner: 'dog_owner', callers: 'dog_app' },
-  'app.audit_copy_claim(integer)': { owner: 'dog_owner', callers: 'dog_app' },
-  'app.audit_copy_result(bigint, bigint, boolean, text, jsonb, uuid[])': { owner: 'dog_owner', callers: 'dog_app' },
+  // RK178: the copy's two run as its own role (dog-rt-audit-copy); the site's login keeps them only until that function
+  // answers with main's digest (app.route_fn_isolate, then app.audit_copy_isolate).
+  'app.audit_copy_claim(integer)': { owner: 'dog_owner', callers: ['dog_app,dog_rt_audit_copy', 'dog_rt_audit_copy'] },
+  'app.audit_copy_result(bigint, bigint, boolean, text, jsonb, uuid[])': { owner: 'dog_owner', callers: ['dog_app,dog_rt_audit_copy', 'dog_rt_audit_copy'] },
+  'app.audit_copy_isolate()': { owner: 'dog_owner', callers: 'dog_work' },
   'app.audit_status()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.audit_weekly_run()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.log_audit_digest(date, bigint, text)': { owner: 'dog_log', callers: 'dog_owner' },
@@ -985,7 +988,7 @@ async function problems(sql, { snapshot } = {}) {
     left join pg_roles r on r.oid = a.grantee
     where n.nspname = 'app' and coalesce(r.rolname, '') <> 'dog_owner'
       and not (coalesce(r.rolname, '') = any (${['dog_app', 'dog_signin', 'dog_public', 'dog_limits', 'dog_erase', 'dog_delegate', 'dog_jevs', 'dog_log', 'dog_work', 'dog_ghsync',
-                                         'dog_witness', 'dog_pay', 'dog_heal'].concat(ROUTE_ROLES)}) and a.privilege_type = 'USAGE')`;
+                                         'dog_witness', 'dog_pay', 'dog_heal', 'dog_rt_audit_copy'].concat(ROUTE_ROLES)}) and a.privilege_type = 'USAGE')`;
   for (const g of appSchema) add('schema app grants ' + g.privilege + ' to ' + g.grantee + '; the acting roles may only use it (S1)');
 
   // The audit log: read the table, write only the four content columns.

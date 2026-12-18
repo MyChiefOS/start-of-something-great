@@ -162,8 +162,9 @@ test('Dec 18 review, minor c: the role-switch rule (identity-only-in-db) covers 
 
 test('Dec 18 confirming review, minor b: the component pins go in the newest migration with a pins block; an older one is never rewritten', () => {
   const fd = require('../scripts/function-digests');
-  assert.strictEqual(fd.pinsTarget().file, 'db/migrations/107_component_pins.sql');
-  assert.strictEqual(fd.pinned().text, read('db/migrations/107_component_pins.sql'), 'up to date');
+  // 108 carries the newest block (RK178: dog-rt-audit-copy's digest joins the pins); 107's stays as applied.
+  assert.strictEqual(fd.pinsTarget().file, 'db/migrations/108_audit_logging_part2.sql');
+  assert.strictEqual(fd.pinned().text, read('db/migrations/108_audit_logging_part2.sql'), 'up to date');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pins-'));
   try {
     fs.writeFileSync(path.join(dir, '107_pins.sql'), '-- pins:begin\n-- pins:end\n');

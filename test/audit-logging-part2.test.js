@@ -221,7 +221,7 @@ test('AL13 (V-222481, V-222482, V-222506): the records go to a private Vercel Bl
   assert.strictEqual(calls.length, 0);
   let al = await alerts('audit:copy:%');
   assert.strictEqual(al.length, 1);
-  assert.match(al[0].body, /BLOB_STORE_ID/);
+  assert.match(al[0].body, /a migration records its ID/);
   assert.strictEqual((await q('select copied_seq from app.audit_copy_state'))[0].copied_seq, '-1');
 
   // Connected (OIDC and the store's ID): two private files, the records' range in their names.
@@ -265,19 +265,24 @@ test('AL13 (V-222481, V-222482, V-222506): the records go to a private Vercel Bl
   al = await alerts('audit:copy:%');
   assert.strictEqual(al.length, 1, 'one alert a day');
   // The next try goes through.
-  const again = await copy.run((ctx, fn) => db.tx(web, ctx, fn), { env: { BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_Store9_secretpart' }, fetchImpl });
+  // The store's ID as the database records it (set by migration once a store is connected) wins over the site's.
+  await asOwner(`update app.audit_copy_state set store_id = 'Store9'`);
+  const seen = [];
+  const again = await copy.run((ctx, fn) => db.tx(web, ctx, fn), { env: {}, oidc: 'oidc-token-' + 'y'.repeat(30), fetchImpl: async (u, i) => { seen.push(i.headers['x-vercel-blob-store-id']); return fetchImpl(u, i); } });
+  assert.ok(seen.length && seen.every((x) => x === 'Store9'));
   assert.ok(again.copied > 0);
 
   // A request file a year old is deleted from the store and marked so; the records' files never are.
   await asOwner(`update app.audit_copies set newest_at = now() - interval '400 days'`);
   calls.length = 0;
-  const del = await copy.run((ctx, fn) => db.tx(web, ctx, fn), { env: { BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_Store9_secretpart' }, fetchImpl });
+  const del = await copy.run((ctx, fn) => db.tx(web, ctx, fn), { env: {}, oidc: 'oidc-token-' + 'y'.repeat(30), fetchImpl });
   assert.ok(del.deleted >= 1);
   const d = calls.find((x) => /\/delete$/.test(x.url));
   assert.ok(JSON.parse(d.init.body).urls.every((u) => /\/requests\//.test(u)));
   const kinds = await q(`select kind, count(*) filter (where deleted_at is not null)::int as gone from app.audit_copies group by kind order by kind`);
   assert.deepStrictEqual(kinds.map((k) => [k.kind, k.gone > 0]), [['records', false], ['requests', true]]);
-  assert.strictEqual(copy.auth({ BLOB_READ_WRITE_TOKEN: 'not a token' }), null, 'a malformed token is not used');
+  assert.strictEqual(copy.auth({ BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_Store9_secretpart' }, null), null, 'no long-lived token is used, only the identity token');
+  assert.strictEqual(copy.auth({}, 'oidc-token-' + 'y'.repeat(30), 'bad id!'), null);
 });
 
 test('AL14 (V-222487 to V-222496): an administrator searches and exports the records as they are, in order, and each search is recorded', async () => {
@@ -335,4 +340,45 @@ test('AL15 (V-222622, V-222484): a weekly review summary, once a week, and immed
   const st = (await alerts('audit:setting:%')).filter((a) => /work settings/.test(a.body));
   assert.strictEqual(st.length, 1, 'a settings change alerts at once');
   assert.match(st[0].body, /work settings changed \(check_daily\)/);
+});
+
+test('RK178: once its own function answers with main\'s digest, only the copy\'s role can claim the records or mark them copied; the site\'s login is refused', async () => {
+  const expected = require('../db/component-digests.json').audit_copy;
+  assert.match(expected, /^[0-9a-f]{64}$/, 'the function\'s digest is pinned');
+  // Before: the site still copies (nothing waits on a deploy).
+  await asOwner(`update app.audit_copy_state set lease_until = null, last_ok_at = null`);
+  await db.tx(web, anon, (t) => t`select app.audit_copy_claim(1)`);
+  await asOwner(`update app.audit_copy_state set lease_until = null`);
+  // A wrong digest isolates nothing; the pinned one does, once.
+  await assert.rejects(db.tx(web, anon, (t) => t`select app.route_fn_isolate('audit_copy', ${'0'.repeat(64)})`), /not the digest/);
+  const [{ r }] = await db.tx(web, anon, (t) => t`select app.route_fn_isolate('audit_copy', ${expected}) as r`);
+  assert.strictEqual(r, true);
+  assert.strictEqual((await alerts('route-fn-isolated:audit_copy')).length, 1);
+  // The site's login, whoever it acts as, can no longer read the records or mark a range copied.
+  for (const ctx of [anon, aaron.ctx]) {
+    await assert.rejects(db.tx(web, ctx, (t) => t`select app.audit_copy_claim(5000)`), /permission denied/);
+    await assert.rejects(db.tx(web, ctx, (t) => t`select app.audit_copy_result(0, 0, true, null, '[]'::jsonb, '{}'::uuid[])`), /permission denied/);
+  }
+  const viaSite = await copy.run((ctx, fn) => db.tx(web, ctx, fn), { env: {}, oidc: 'oidc-token-' + 'z'.repeat(30), fetchImpl: async () => assert.fail('no upload') });
+  assert.strictEqual(viaSite.state, 'error', 'the site\'s step now gets nothing');
+  // The copy's own role (what dog-rt-audit-copy acts as) still copies.
+  await db.tx(web, aaron.ctx, (t) => t`select app.audit_admin_read('work_queue')`);
+  await sealAll();
+  await asOwner(`update app.audit_copy_state set last_ok_at = now() - interval '2 days', lease_until = null`);
+  const asRole = (_o, fn) => su.begin(async (t) => { await t`select set_config('role', 'dog_rt_audit_copy', true)`; return fn(t); });
+  const puts = [];
+  const out = await copy.run(asRole, { env: {}, oidc: 'oidc-token-' + 'z'.repeat(30), fetchImpl: async (u, i) => {
+    puts.push(i.headers['x-vercel-blob-access']);
+    return { status: 200, json: async () => ({ url: 'https://abc.private.blob.vercel-storage.com/x' }) };
+  } });
+  assert.ok(out.copied > 0, JSON.stringify(out));
+  assert.ok(puts.length === 2 && puts.every((x) => x === 'private'));
+  // The role can't do anything else with the audit log.
+  await assert.rejects(asRole(null, (t) => t`select count(*) from app.audit_log`), /permission denied/);
+  await assert.rejects(asRole(null, (t) => t`select app.audit_status()`), /permission denied/);
+  // The database's own list of who may call them.
+  const [{ callers }] = await q(`select array_agg(distinct r.rolname order by r.rolname) as callers from pg_proc p
+    cross join lateral aclexplode(p.proacl) a join pg_roles r on r.oid = a.grantee
+    where p.proname in ('audit_copy_claim', 'audit_copy_result') and a.privilege_type = 'EXECUTE' and r.rolname <> 'dog_owner'`);
+  assert.deepStrictEqual(callers, ['dog_rt_audit_copy']);
 });

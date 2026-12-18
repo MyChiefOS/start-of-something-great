@@ -337,7 +337,10 @@ create table app.audit_copy_state (
   last_try_at timestamptz,
   last_error text check (char_length(last_error) <= 120),
   -- A claim is held 5 minutes, so two timer runs never copy the same records.
-  lease_until timestamptz
+  lease_until timestamptz,
+  -- The private Blob store's ID (not a secret: it names the store, it opens nothing). Set by a migration once a store is
+  -- connected to the project (RISKS.md RK178), so neither the site nor a request chooses where the copy goes.
+  store_id text check (char_length(store_id) between 1 and 64 and store_id ~ '^[A-Za-z0-9]+$')
 );
 alter table app.audit_copy_state enable row level security;
 alter table app.audit_copy_state force row level security;
@@ -386,7 +389,7 @@ begin
   update app.audit_copy_state set lease_until = now() + interval '5 minutes', last_try_at = now() where singleton;
   hi := least(head, s.copied_seq + lim);
   if hi <= s.copied_seq then
-    return jsonb_build_object('from', null, 'to', null, 'records', '[]'::jsonb, 'requests', '[]'::jsonb, 'delete', old);
+    return jsonb_build_object('from', null, 'to', null, 'records', '[]'::jsonb, 'requests', '[]'::jsonb, 'delete', old, 'store', s.store_id);
   end if;
   -- Each line names this application (V-222475) and carries its link, so the copy checks itself.
   select jsonb_agg(jsonb_build_object('app', 'dayonegreat', 'seq', ch.seq, 'prev_hash', ch.prev_hash, 'hash', ch.hash,
@@ -400,7 +403,7 @@ begin
            'user_agent', n.user_agent, 'referer', n.referer, 'method', n.method, 'path', n.path, 'host', n.host) order by ch.seq), '[]'::jsonb)
     into nets
     from app.audit_chain ch join app.audit_net n on n.audit_id = ch.audit_id where ch.seq > s.copied_seq and ch.seq <= hi;
-  return jsonb_build_object('from', s.copied_seq + 1, 'to', hi, 'newest', newest, 'records', recs, 'requests', nets, 'delete', old);
+  return jsonb_build_object('from', s.copied_seq + 1, 'to', hi, 'newest', newest, 'records', recs, 'requests', nets, 'delete', old, 'store', s.store_id);
 end $$;
 
 -- The timer's report. ok: the range is copied (both files); otherwise why, and an alert once a day.
@@ -429,7 +432,7 @@ begin
     perform app.notify(null, 'alert', 'The audit log''s private copy failed',
       'The copy of the audit records to the private Vercel Blob store didn''t go through (' || why || '). The records wait in the '
       || 'database and the next run tries again. ' || case when why = 'not_configured' then 'No private Blob store is connected to the '
-      || 'project yet: connect one (Storage, Blob, access Private) so Vercel sets BLOB_STORE_ID, or set BLOB_READ_WRITE_TOKEN. ' else '' end
+      || 'project yet: once one is connected (Storage, Blob, access Private), a migration records its ID. ' else '' end
       || 'Last good copy: ' || coalesce(to_char(s.last_ok_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI') || ' UTC', 'never') || '.',
       '/admin/console', null, null, 'audit:copy:' || to_char(now() at time zone 'UTC', 'YYYYMMDD'));
   end if;
@@ -609,4 +612,110 @@ revoke execute on function app.audit_chain_run(), app.audit_chain_resume(text), 
 grant execute on function app.audit_chain_run(), app.audit_chain_resume(text), app.audit_failure_note(text, text), app.audit_copy_claim(integer),
   app.audit_copy_result(bigint, bigint, boolean, text, jsonb, uuid[]), app.audit_search(jsonb, text, integer, boolean), app.audit_status(),
   app.audit_weekly_run() to dog_app;
+reset role;
+
+-- ================= RK178: the copy as its own component (H0b, the pattern of 105) =================
+-- The copy's claim returns audit records with their network addresses, and its report marks a range copied. Run by the
+-- site, whoever holds the site's database login could call either as anyone. So the copy runs in its own Edge Function
+-- (supabase/functions/dog-rt-audit-copy), acting as its own role, dog_rt_audit_copy (no sign-in; only dog_owner is a
+-- member; the site's login is not), with the login Supabase gives every function: no password, key or token is stored.
+-- Its caller, the site's timer, is proved by Vercel's identity token and can only say "run now". Staged as 105 stages
+-- the others: the site keeps copying until the function answers 200 with the source digest pinned below (main's), then
+-- app.route_fn_isolate takes both functions from the site's login, once and for good, and the copy goes on in the
+-- function. Deploys come only after the merge, so nothing waits on a deploy.
+reset role;
+do $rt_copy$
+begin
+  if not exists (select 1 from pg_roles where rolname = 'dog_rt_audit_copy') then
+    create role dog_rt_audit_copy nologin noinherit nobypassrls;
+  end if;
+  grant dog_rt_audit_copy to dog_owner;
+end
+$rt_copy$;
+set local role dog_owner;
+grant usage on schema app to dog_rt_audit_copy;
+grant execute on function app.audit_copy_claim(integer), app.audit_copy_result(bigint, bigint, boolean, text, jsonb, uuid[]) to dog_rt_audit_copy;
+
+-- Taken from the site's login once the function answered with main's digest (called by app.route_fn_isolate only).
+create function app.audit_copy_isolate() returns void
+language plpgsql security definer set search_path = pg_catalog as $$
+begin
+  revoke execute on function app.audit_copy_claim(integer), app.audit_copy_result(bigint, bigint, boolean, text, jsonb, uuid[]) from dog_app;
+end $$;
+revoke execute on function app.audit_copy_isolate() from public;
+grant execute on function app.audit_copy_isolate() to dog_work;
+
+-- 105's tables name the components they accept: audit_copy joins them.
+do $widen$
+declare t text; c text;
+begin
+  foreach t in array array['route_fn_calls', 'route_fn_isolated', 'route_fn_expected'] loop
+    select con.conname into c from pg_constraint con
+      where con.conrelid = ('app.' || t)::regclass and con.contype = 'c' and pg_get_constraintdef(con.oid) like '%component%cso%';
+    if c is null then raise exception '108: % has no component list to widen', t; end if;
+    execute format('alter table app.%I drop constraint %I', t, c);
+    execute format('alter table app.%I add constraint %I check (component in (''exploit_researcher'', ''penetration_tester'', '
+      '''quality_assurance'', ''solution_architect'', ''classifier'', ''second_look'', ''third_look'', ''cso'', ''audit_copy''))', t, c);
+  end loop;
+end
+$widen$;
+reset role;
+grant create on schema app to dog_work;
+set local role dog_work;
+-- 105's isolation, with the copy's branch added (everything else as 105 wrote it).
+create or replace function app.route_fn_isolate(p_component text, p_digest text) returns boolean
+language plpgsql security definer set search_path = pg_catalog as $$
+begin
+  if app.actor_kind() <> all (array['anon', 'system']) then
+    raise exception 'only the site''s timer isolates a component' using errcode = '42501';
+  end if;
+  if p_digest is null or p_digest !~ '^[0-9a-f]{64}$' then raise exception 'bad digest' using errcode = '22023'; end if;
+  perform pg_advisory_xact_lock(hashtext('app.route_fn_isolate'));
+  if not exists (select 1 from app.route_fn_expected e where e.component = p_component and e.digest = p_digest) then
+    raise exception 'not the digest this migration pinned for %', p_component using errcode = '22023';
+  end if;
+  insert into app.route_fn_isolated (component, digest) values (p_component, p_digest) on conflict (component) do nothing;
+  if not found then return false; end if;
+  if p_component = 'classifier' then
+    revoke execute on function app.oversight_classify_claim(integer), app.oversight_classify_record(uuid, text, text, text) from dog_app;
+  elsif p_component = 'cso' then
+    revoke execute on function app.cso_claim(integer), app.cso_record(uuid, text, text, text) from dog_app;
+  elsif p_component = 'second_look' then
+    revoke execute on function app.sl_item_claim(integer), app.sl_item_decide(uuid, text, text, text) from dog_app;
+    perform app.route_fn_isolate_sl();
+  elsif p_component = 'third_look' then
+    revoke execute on function app.tl_claim(integer), app.tl_read(uuid, text, text), app.tl_release(uuid, text),
+      app.tl_decide(uuid, text, text, text, jsonb, text, boolean, boolean, integer) from dog_app;
+  elsif p_component = 'audit_copy' then
+    perform app.audit_copy_isolate();
+  end if;
+  -- The first reviewer isolated: the unscoped reviewer originals go from dog_app (105). The copy isn't a reviewer.
+  if p_component <> 'audit_copy' and (select count(*) from app.route_fn_isolated where component <> 'audit_copy') = 1 then
+    revoke execute on function app.oversight_claim(text, integer), app.oversight_item(text, uuid), app.oversight_record(text, uuid, text, text, text),
+      app.reviewer_second_claim(integer), app.reviewer_second_record(uuid, text, text, text, text),
+      app.reviewer_canary_claim(text), app.reviewer_bench_claim(integer), app.reviewer_canary_record(uuid, text, text, text, text),
+      app.oversight_note_retry(text), app.model_failover_note(text, uuid, text, jsonb), app.reviewer_served_note(text, text, uuid, text) from dog_app;
+  end if;
+  perform app.notify(null, 'alert', left('A component now runs only in its own function: ' || p_component, 120),
+    'Its function (dog-rt-' || replace(p_component, '_', '-') || ') answered with main''s source digest, so the site''s login can no longer do its step (105, H0b'
+    || case when p_component = 'audit_copy' then '; 108, RK178' else '' end || ').',
+    '/admin/review', null, null, 'route-fn-isolated:' || p_component);
+  return true;
+end $$;
+reset role;
+revoke create on schema app from dog_work;
+set local role dog_owner;
+-- pins:begin (written by scripts/function-digests.js from db/component-digests.json; do not edit)
+insert into app.route_fn_expected (component, digest) values
+  ('audit_copy', '4329e39a3a75938b05309f8e0e03e2cd0cf340c470829f67d5724436e7d95855'),
+  ('classifier', '2b6f4c21f0be32c5873b416fddc3da9a35591a4b14d73beaab57c4f9ae29922e'),
+  ('cso', 'bb13ff7f8c0d0c117c36a1161e5a821166c7815568aacdb6f656802bbc4d6305'),
+  ('exploit_researcher', '8d1381c23dac5288abf9e16149333a687ea0db202e4cbaee5c790e1a453c6dd4'),
+  ('penetration_tester', '27b67847e9402195f1f6bf656d4246cc0ba25b1069ae0d16a2694621a9af64ce'),
+  ('quality_assurance', '79744948ff103a03c5e7407eb6d31193ac6c1685bf05b7857efbac8b434298ba'),
+  ('second_look', '198eff6631e673cefaa4104830583e1b93dea31bf7da3f52fce69bbf62a8a6db'),
+  ('solution_architect', '983a1e9888a7ecb296c012ccfa46d833c7d18cb837348a56d26de82a0b8466b8'),
+  ('third_look', '97f8cea5e6a91193cd1f5bc12476a953ddc576559cd95b7ea5471e7fc0dc46fc')
+on conflict (component) do update set digest = excluded.digest, set_at = now();
+-- pins:end
 reset role;

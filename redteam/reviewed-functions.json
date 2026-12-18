@@ -26,11 +26,11 @@
   },
   "audit_copy_claim": {
     "kind": "timer",
-    "why": "108, an open risk (RISKS.md RK178): a timer step for the audit log's private copy. Whoever holds the site's role and its login (RK88) can call it as anyone: it returns the next audit records to copy, their request details (network addresses) included, and holds the copy for 5 minutes. The site calls it only from the timer route."
+    "why": "108 (RISKS.md RK178): a timer step of the audit log's private copy. It belongs to the copy's own role (dog_rt_audit_copy, in dog-rt-audit-copy); the site's login holds it only until that function answers with main's digest, when app.route_fn_isolate takes it away for good (tested). Until then, whoever holds the site's role and login (RK88) could call it as anyone: it returns the next audit records to copy, their request details (network addresses) included."
   },
   "audit_copy_result": {
     "kind": "timer",
-    "why": "108, an open risk (RISKS.md RK178): a timer step for the audit log's private copy. Whoever holds the site's role and its login (RK88) can call it as anyone: it could mark a range copied without copying it. The records stay in the database and on the chain either way (AL9, AL12), and the private copy's own files show what was written."
+    "why": "108 (RISKS.md RK178): a timer step of the audit log's private copy. It belongs to the copy's own role (dog_rt_audit_copy, in dog-rt-audit-copy); the site's login holds it only until that function answers with main's digest, when app.route_fn_isolate takes it away for good (tested). Until then, whoever holds the site's role and login (RK88) could call it as anyone: it could mark a range copied without copying it; the records stay in the database and on the chain either way (AL9, AL12)."
   },
   "audit_failure_note": {
     "kind": "counts only",
