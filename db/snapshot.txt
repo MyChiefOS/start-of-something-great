@@ -101,6 +101,7 @@ constraint app.audit_copy_state audit_copy_state_last_error_check CHECK ((char_l
 constraint app.audit_copy_state audit_copy_state_pkey PRIMARY KEY (id)
 constraint app.audit_copy_state audit_copy_state_singleton_check CHECK (singleton)
 constraint app.audit_copy_state audit_copy_state_singleton_key UNIQUE (singleton)
+constraint app.audit_copy_state audit_copy_state_store_id_check CHECK ((((char_length(store_id) >= 1) AND (char_length(store_id) <= 64)) AND (store_id ~ '^[A-Za-z0-9]+$'::text)))
 constraint app.audit_failures audit_failures_code_check CHECK (((char_length(code) = 5) AND (code ~ '^[0-9A-Z]{5}$'::text)))
 constraint app.audit_failures audit_failures_hour_code_place_key UNIQUE (hour, code, place)
 constraint app.audit_failures audit_failures_n_check CHECK ((n > 0))
@@ -990,18 +991,18 @@ constraint app.route_components route_components_name_key UNIQUE (name)
 constraint app.route_components route_components_pass_seconds_check CHECK (((pass_seconds >= 5) AND (pass_seconds <= 604800)))
 constraint app.route_components route_components_pkey PRIMARY KEY (id)
 constraint app.route_fn_calls route_fn_calls_calls_check CHECK ((calls >= 0))
-constraint app.route_fn_calls route_fn_calls_component_check CHECK ((component = ANY (ARRAY['exploit_researcher'::text, 'penetration_tester'::text, 'quality_assurance'::text, 'solution_architect'::text, 'classifier'::text, 'second_look'::text, 'third_look'::text, 'cso'::text])))
+constraint app.route_fn_calls route_fn_calls_component_check CHECK ((component = ANY (ARRAY['exploit_researcher'::text, 'penetration_tester'::text, 'quality_assurance'::text, 'solution_architect'::text, 'classifier'::text, 'second_look'::text, 'third_look'::text, 'cso'::text, 'audit_copy'::text])))
 constraint app.route_fn_calls route_fn_calls_component_day_key UNIQUE (component, day)
 constraint app.route_fn_calls route_fn_calls_failed_check CHECK ((failed >= 0))
 constraint app.route_fn_calls route_fn_calls_last_outcome_check CHECK ((last_outcome = ANY (ARRAY['ok'::text, 'refused'::text, 'missing'::text, 'failed'::text, 'timeout'::text, 'unreachable'::text])))
 constraint app.route_fn_calls route_fn_calls_last_status_check CHECK (((last_status >= 0) AND (last_status <= 999)))
 constraint app.route_fn_calls route_fn_calls_ok_check CHECK ((ok >= 0))
 constraint app.route_fn_calls route_fn_calls_pkey PRIMARY KEY (id)
-constraint app.route_fn_expected route_fn_expected_component_check CHECK ((component = ANY (ARRAY['exploit_researcher'::text, 'penetration_tester'::text, 'quality_assurance'::text, 'solution_architect'::text, 'classifier'::text, 'second_look'::text, 'third_look'::text, 'cso'::text])))
+constraint app.route_fn_expected route_fn_expected_component_check CHECK ((component = ANY (ARRAY['exploit_researcher'::text, 'penetration_tester'::text, 'quality_assurance'::text, 'solution_architect'::text, 'classifier'::text, 'second_look'::text, 'third_look'::text, 'cso'::text, 'audit_copy'::text])))
 constraint app.route_fn_expected route_fn_expected_component_key UNIQUE (component)
 constraint app.route_fn_expected route_fn_expected_digest_check CHECK (((char_length(digest) = 64) AND (digest ~ '^[0-9a-f]{64}$'::text)))
 constraint app.route_fn_expected route_fn_expected_pkey PRIMARY KEY (id)
-constraint app.route_fn_isolated route_fn_isolated_component_check CHECK ((component = ANY (ARRAY['exploit_researcher'::text, 'penetration_tester'::text, 'quality_assurance'::text, 'solution_architect'::text, 'classifier'::text, 'second_look'::text, 'third_look'::text, 'cso'::text])))
+constraint app.route_fn_isolated route_fn_isolated_component_check CHECK ((component = ANY (ARRAY['exploit_researcher'::text, 'penetration_tester'::text, 'quality_assurance'::text, 'solution_architect'::text, 'classifier'::text, 'second_look'::text, 'third_look'::text, 'cso'::text, 'audit_copy'::text])))
 constraint app.route_fn_isolated route_fn_isolated_component_key UNIQUE (component)
 constraint app.route_fn_isolated route_fn_isolated_digest_check CHECK (((char_length(digest) = 64) AND (digest ~ '^[0-9a-f]{64}$'::text)))
 constraint app.route_fn_isolated route_fn_isolated_pkey PRIMARY KEY (id)
@@ -2455,8 +2456,9 @@ function app.audit_chain_break(p_seq bigint, p_audit uuid, p_problem text) owner
 function app.audit_chain_breaks_guard() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=trigger body_md5=be72731cfb825e9eb7ba2acd8e97342a
 function app.audit_chain_resume(p_reason text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=231cfa5d9c76277337bcbf6c287522d9
 function app.audit_chain_run() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=b178ee8a35bf05c4305187b3fe2eb5d1
-function app.audit_copy_claim(p_limit integer) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=6e4dd2556337d48a3b15cde5e352938b
-function app.audit_copy_result(p_from bigint, p_to bigint, p_ok boolean, p_why text, p_files jsonb, p_deleted uuid[]) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=62fb6f0a5ef8f58ca3ac48e7b4bbe953
+function app.audit_copy_claim(p_limit integer) owner=dog_owner execute=dog_owner,dog_app,dog_rt_audit_copy language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=bc6bcc3b5c486b52128d1f1290170fa4
+function app.audit_copy_isolate() owner=dog_owner execute=dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=ae47760616ae8a79f3c691126f2539d8
+function app.audit_copy_result(p_from bigint, p_to bigint, p_ok boolean, p_why text, p_files jsonb, p_deleted uuid[]) owner=dog_owner execute=dog_owner,dog_app,dog_rt_audit_copy language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=f2df9943b1dfeaa645f3f5406ab5817b
 function app.audit_failure_note(p_code text, p_place text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=2c06a404fa83c29d2cca99101fa6c74b
 function app.audit_fill() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=50178c175a514cca9635fc51955dc4ba
 function app.audit_halt() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=c15769589d1343bfc6dcdf675f844ad0
@@ -2900,7 +2902,7 @@ function app.route_call(p_op text, p_args jsonb) owner=dog_owner execute=dog_own
 function app.route_chain_ok() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=364432b362157e9ce6893579d434d9bc
 function app.route_content_hash(p_kind text, p_ref uuid) owner=dog_owner execute=dog_owner,dog_rt_edge,dog_rt_wall,dog_rt_reviewer_classifier,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect,dog_rt_second_look,dog_rt_third_look,dog_rt_cso,dog_rt_human,dog_rt_egress,dog_heal,dog_rt_blue_team,dog_rt_jev_exploit,dog_rt_lead_agent,dog_rt_media_review,dog_rt_pen_tester,dog_rt_random_auditor language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=dfdcbef7e27bfbed96187163a504603f
 function app.route_core(p_me text, p_caller text, p_op text, p_args jsonb) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=jsonb body_md5=7f551e39dd79eeff18ebbc51c9bb9b0c
-function app.route_fn_isolate(p_component text, p_digest text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=0c0b1a03199be48e5bb8b44fb62e127b
+function app.route_fn_isolate(p_component text, p_digest text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=6f95582d5762c7cb20f134b2bb8e7b65
 function app.route_fn_isolate_sl() owner=dog_jevs execute=dog_jevs,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=b7eadb6d6f4575df2e2cce9df11f048c
 function app.route_fn_isolated_list() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=text[] body_md5=fd40a02a21940e32b0af5842ef598c32
 function app.route_fn_note(p_component text, p_outcome text, p_status integer, p_calls integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=cd3bad8f4eef6952e0d220a0b56a8beb

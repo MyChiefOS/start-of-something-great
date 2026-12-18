@@ -5,9 +5,12 @@
 //   * Two files per range: the records with their chain links ("records", kept), and their request details (network
 //     address and headers, "requests"), which are deleted here once a year old, as the database deletes them (AL2).
 //   * Private: every file is written with access "private", so no one reads it without the store's credentials.
-//   * Credentials: Vercel's OIDC token with BLOB_STORE_ID (set when a store is connected to the project; preferred,
-//     short-lived), or BLOB_READ_WRITE_TOKEN. Neither is ever logged or sent anywhere but Vercel's Blob API. Without
-//     either, every due copy is reported as failed ("not_configured"), which alerts.
+//   * Credentials: Vercel's short-lived identity token (OIDC), with the store's ID as the database records it (108,
+//     app.audit_copy_state.store_id, set by a migration once a store is connected), or BLOB_STORE_ID on the site before
+//     then. No long-lived token is read or stored. Without a store, every due copy is reported as failed
+//     ("not_configured"), which alerts.
+//   * Where it runs (RK178): in its own Edge Function, dog-rt-audit-copy, as its own database role, once that function
+//     answers with main's digest (db/components.js); until then on the site, as before.
 //   * The HTTP calls are the ones @vercel/blob 3.0.0 makes for put() and del() (API version 13), written out here so the
 //     site doesn't take on that package's six dependencies.
 // Never throws.
@@ -18,14 +21,12 @@ const API_VERSION = '13';
 const TIMEOUT_MS = 20000;
 const PREFIX = 'dayonegreat-audit/';
 
-function auth(env = process.env, oidc = null) {
-  const store = String(env.BLOB_STORE_ID || '').trim().replace(/^store_/, '');
-  if (oidc && store && /^[A-Za-z0-9]{1,64}$/.test(store)) return { token: oidc, store };
-  const rw = String(env.BLOB_READ_WRITE_TOKEN || '').trim();
-  if (rw && /^vercel_blob_rw_[A-Za-z0-9]+_[A-Za-z0-9_-]+$/.test(rw)) return { token: rw, store: rw.split('_')[3] };
+function auth(env = process.env, oidc = null, store = null) {
+  const id = String(store || env.BLOB_STORE_ID || '').trim().replace(/^store_/, '');
+  if (typeof oidc === 'string' && oidc.length >= 20 && /^[A-Za-z0-9]{1,64}$/.test(id)) return { token: oidc, store: id };
   return null;
 }
-const state = (env = process.env, oidc = null) => (auth(env, oidc) ? 'configured' : 'not_configured');
+const state = (env = process.env, oidc = null, store = null) => (auth(env, oidc, store) ? 'configured' : 'not_configured');
 
 const pad = (n) => String(n).padStart(12, '0');
 const ndjson = (rows) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
@@ -63,7 +64,7 @@ async function run(runTx, { env = process.env, oidc = null, fetchImpl = globalTh
   } catch { return { state: 'error' }; }
   const c = job && job.c;
   if (!c) return { state: 'idle' };
-  const a = auth(env, oidc);
+  const a = auth(env, oidc, c.store);
   const report = (ok, why, files, deleted) => runTx({ actor: 'anon' }, (t) => t`select app.audit_copy_result(${c.from}, ${c.to}, ${ok}, ${why},
     ${t.json(files || [])}, ${deleted || []}::uuid[])`).catch(() => {});
   if (!a || typeof fetchImpl !== 'function') { await report(false, 'not_configured', [], []); return { state: 'not_configured' }; }

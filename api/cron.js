@@ -81,8 +81,8 @@ async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } 
   try {
     await run({ actor: 'anon' }, async (t) => { await t`set local statement_timeout = '30s'`; await t`select app.audit_chain_run()`; });
   } catch { /* logs nothing (027) */ }
-  // 108 (AL13): the private copy on Vercel Blob, when due. A failed copy alerts Aaron once a day.
-  try { await require('../oversight/auditcopy').run(run, { oidc, fetchImpl }); } catch { /* logs nothing (027) */ }
+  // 108 (AL13): the private copy on Vercel Blob, when due, is a component (db/components.js, below): its own Edge
+  // Function once deployed (RK178), the site until then. A failed copy alerts Aaron once a day.
   // 108 (AL15): the weekly review summary, once each ISO week.
   try { await run({ actor: 'anon' }, (t) => t`select app.audit_weekly_run()`); } catch { /* logs nothing (027) */ }
   // The points against the points ledger, row by row (052): an alert to Aaron at most once a day if they differ. Its
