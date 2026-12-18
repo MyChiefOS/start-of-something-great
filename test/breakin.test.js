@@ -351,6 +351,8 @@ test.before(async () => {
   await q(`insert into app.route_log (kind, detail, chain_pos, prev_hash, hash) values ('announce', '{}', 1000000, '${'5'.repeat(64)}', '${'4'.repeat(64)}')`);
   // 105: a component function's daily counts (component names, no member).
   await q(`insert into app.route_fn_calls (component, day, last_outcome) values ('cso', current_date, 'ok')`);
+  // 105: an isolated component (a row only: the fixture's rights are not changed).
+  await q(`insert into app.route_fn_isolated (component, digest) values ('cso', repeat('ab', 32))`);
   await q(`insert into app.cso_items (kind, ref, from_component, decision) values ('submission', gen_random_uuid(), 'exploit_researcher', 'security finding')`);
   await q(`insert into app.route_parked (item_kind, item_ref, content_hash, sender, receiver, decision, why) values ('submission', gen_random_uuid(), '${'7'.repeat(64)}', 'wall', 'third_look', 'read link', 'receiver_off')`);
   // 100: the failover record, the feed counts, the fail-open count and the re-check queue.

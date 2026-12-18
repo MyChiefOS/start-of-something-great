@@ -275,3 +275,19 @@ test('ER11: a lone seed\'s one hire can\'t reach amplified in one step: the damp
   const p = await asMember(y, (t) => posts.create(t, { body: 'Still posting' }));
   assert.strictEqual((await q(`select status from app.posts where id = '${p.id}'`))[0].status, 'live');
 });
+
+test('ER12: a source counts only if it passed trust: a dead end at the hop limit is not the second source', async () => {
+  // Made-up nodes in their own run: seed S hires T and A; A, B and C chain on to C, which received trust only at the last
+  // hop and passes nothing, and C also vouches for T. T has one real source (S), not two.
+  const run = crypto.randomUUID();
+  const [S, T, A, B, C] = [0, 1, 2, 3, 4].map(() => crypto.randomUUID());
+  await q(`insert into app.reach_nodes (run_id, node, joined_at, is_seed, synthetic) values
+    ('${run}', '${S}', now() - interval '400 days', true, true), ('${run}', '${T}', now(), false, true), ('${run}', '${A}', now(), false, true),
+    ('${run}', '${B}', now(), false, true), ('${run}', '${C}', now(), false, true)`);
+  await q(`insert into app.reach_edges (run_id, src, dst, w, last_at) values ('${run}', '${S}', '${T}', 1, now()), ('${run}', '${S}', '${A}', 1, now() - interval '1 hour'),
+    ('${run}', '${A}', '${B}', 1, now()), ('${run}', '${B}', '${C}', 1, now()), ('${run}', '${C}', '${T}', 1, now())`);
+  await q(`select app.reach_propagate('${run}')`);
+  const [r] = await q(`select (select score from app.reach_out where run_id = '${run}' and node = '${C}') > 0 as c_scored, app.reach_sources('${run}', '${T}') as n`);
+  await q(`select app.reach_clear('${run}')`);
+  assert.deepStrictEqual({ ...r }, { c_scored: true, n: 1 }, 'C has trust but passed none to T');
+});
