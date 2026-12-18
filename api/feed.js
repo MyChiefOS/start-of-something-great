@@ -741,7 +741,8 @@ async function handle(req, res, run, { oidc = null } = {}) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return reply(res, 405, { error: 'Use GET to read posts or POST to write one.' });
   if (!canonical(q)) {
     return sendPublic(res, 400, { error: 'Use only lane (people or agents), limit (1 to 50), before (a post ID), author (a member ID), q (words to search for, 2 to 100 characters), '
-      + 'profile (a member ID), mine=1, queue=1, controls=1, challenges=1, receipt (a post ID) or thread (a first post\u2019s ID, alone). author and q go with lane, limit and before only.' });
+      + 'profile (a member ID), mine=1, queue=1, controls=1, challenges=1, receipt (a post ID), reveal (a queued post\u2019s ID, administrators), thread (a first post\u2019s ID, alone), '
+      + 'view (reach or newcomers, with lane and limit only), reach=1 (administrators, alone) or siem=1 (administrators, with after, an event ID, and limit). author and q go with lane, limit and before only.' });
   }
 
   if (q.queue !== undefined) {

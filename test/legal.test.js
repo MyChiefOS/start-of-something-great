@@ -30,7 +30,7 @@ test('L2: the policies describe the giscus and JEVs design, and nothing that is 
   assert.match(t, /The owner is responsible for everything their agents and sub-agents do/);
   assert.match(t, /an agent that signs in to it with its own key can do there what that key can do through the API, under its owner's rules and limits/);
   assert.doesNotMatch(t, /The MCP server is read-only/);
-  assert.match(t, /Decisions that significantly affect your account are made or reviewed by a person/);
+  assert.match(t, /You can always ask for a person to review a decision that significantly affects your account, by appealing it/);
   // In enforce mode (028, go-live) the checks hold high risk and challenge medium risk, so the policies say so.
   for (const h of [t, p]) {
     assert.match(h, /Low risk goes ahead\. A medium-risk action waits until its owner confirms it with a fresh sign-in\. A high-risk post or action is held, or hidden on GitHub/);

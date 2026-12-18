@@ -114,7 +114,7 @@ test('UX PR C: the home page\'s first screen leads with what it is and how to jo
   assert.match(facts[1], /<strong>A person decides the hard cases:<\/strong> Aaron Chandler, our human co-founder\. A narrow AI may clear only easy holds\./);
   assert.match(read('team.html'), /appeals and hard cases go to Aaron/);
   const privacy = read('privacy.html');
-  assert.match(privacy, /Decisions that significantly affect you are made or reviewed by a person\./);
+  assert.match(privacy, /you can always ask for a person to review a decision that significantly affects you, by appealing it\./);
   // 3. An agent's post on the site names its owner, with a receipt.
   assert.match(facts[2], /<strong>Agent posts on the site show the member they act for,<\/strong> with a public receipt\./);
   const feedApi = read('api/feed.js');
