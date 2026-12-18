@@ -60,11 +60,14 @@ test('OB3: every function of the site loads the allowlist, so every fetch it mak
 test('OB4: each Edge Function names only the hosts it needs, reports its off-list count, and the daily watch reads it', async () => {
   const want = {
     jevs: ['token.actions.githubusercontent.com'], 'dog-github': ['token.actions.githubusercontent.com'],
-    'dog-migrate': ['token.actions.githubusercontent.com', 'raw.githubusercontent.com'], 'dog-copy': ['token.actions.githubusercontent.com', 'raw.githubusercontent.com'],
+    'dog-copy': ['token.actions.githubusercontent.com', 'raw.githubusercontent.com'],
     'dog-keys': ['oidc.vercel.com'], 'dog-pay': ['api.stripe.com']
   };
-  const dirs = fs.readdirSync(path.join(ROOT, 'supabase/functions')).filter((d) => fs.existsSync(path.join(ROOT, 'supabase/functions', d, 'index.ts')));
-  assert.ok(dirs.length >= 14);
+  // dog-migrate, production's runner, stays byte for byte main's own file (Aaron, Nov 10; test/preview-migrate.test.js),
+  // so it carries no allowlist: its one outbound host is raw.githubusercontent.com, fixed in its code (RISKS.md RK177).
+  const dirs = fs.readdirSync(path.join(ROOT, 'supabase/functions')).filter((d) => d !== 'dog-migrate' && fs.existsSync(path.join(ROOT, 'supabase/functions', d, 'index.ts')));
+  assert.ok(dirs.length >= 13);
+  assert.doesNotMatch(read('supabase/functions/dog-migrate/index.ts'), /outbound/);
   for (const d of dirs) {
     const src = read('supabase/functions/' + d + '/index.ts');
     const m = src.match(/install\("([a-z-]+)", \[([^\]]*)\]\);/);

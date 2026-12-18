@@ -89,25 +89,24 @@ alter table app.code_signins
   add column login_hash_2 text check (char_length(login_hash_2) = 64 and login_hash_2 ~ '^[0-9a-f]+$'),
   add column file_key_2 text check (char_length(file_key_2) = 64 and file_key_2 ~ '^[0-9a-f]+$'),
   add column key_version_2 smallint check (key_version_2 between 1 and 5),
-  -- The claimant's fingerprints under every key the gate holds, newest first, and the newest key's number.
-  add column fingerprints text[] check (cardinality(fingerprints) between 1 and 5
-    and array_to_string(fingerprints, ',', '*') ~ '^[0-9a-f]{64}(,[0-9a-f]{64}){0,4}$'),
+  -- The claimant's fingerprints under every key the gate holds, newest first and comma-separated (at most five, so
+  -- the text has a fixed size limit), and the newest key's number.
+  add column fingerprints text check (char_length(fingerprints) <= 324 and fingerprints ~ '^[0-9a-f]{64}(,[0-9a-f]{64}){0,4}$'),
   add column fp_version smallint check (fp_version between 1 and 5),
   add constraint code_signins_second check ((login_hash_2 is null) = (file_key_2 is null) and (login_hash_2 is null) = (key_version_2 is null)
     and (key_version_2 is null or key_version_2 < key_version)),
-  add constraint code_signins_fps check ((fingerprints is null) = (fp_version is null) and (fingerprints is null or fingerprint = fingerprints[1]));
+  add constraint code_signins_fps check ((fingerprints is null) = (fp_version is null) and (fingerprints is null or fingerprint = split_part(fingerprints, ',', 1)));
 
 alter table app.file_keys
   add column key_version smallint not null default 1 check (key_version between 1 and 5),
   add column login_hash_2 text unique check (char_length(login_hash_2) = 64 and login_hash_2 ~ '^[0-9a-f]+$'),
   add column key_hash_2 text check (char_length(key_hash_2) = 64 and key_hash_2 ~ '^[0-9a-f]+$'),
   add column key_version_2 smallint check (key_version_2 between 1 and 5),
-  add column fingerprints text[] check (cardinality(fingerprints) between 1 and 5
-    and array_to_string(fingerprints, ',', '*') ~ '^[0-9a-f]{64}(,[0-9a-f]{64}){0,4}$'),
+  add column fingerprints text check (char_length(fingerprints) <= 324 and fingerprints ~ '^[0-9a-f]{64}(,[0-9a-f]{64}){0,4}$'),
   add column fp_version smallint check (fp_version between 1 and 5),
   add constraint file_keys_second check ((login_hash_2 is null) = (key_hash_2 is null) and (login_hash_2 is null) = (key_version_2 is null)
     and (key_version_2 is null or key_version_2 < key_version)),
-  add constraint file_keys_fps check ((fingerprints is null) = (fp_version is null) and (fingerprints is null or fingerprint = fingerprints[1]));
+  add constraint file_keys_fps check ((fingerprints is null) = (fp_version is null) and (fingerprints is null or fingerprint = split_part(fingerprints, ',', 1)));
 
 grant update (key_version, login_hash_2, file_key_2, key_version_2, fingerprints, fp_version) on app.code_signins to dog_signin;
 grant insert (key_version, login_hash_2, key_hash_2, key_version_2, fingerprints, fp_version) on app.file_keys to dog_signin;
@@ -153,7 +152,7 @@ begin
   if not app.code_claim(p_code_hash, p_fingerprints[1], p_login_hash, p_founder) then
     return false;
   end if;
-  update app.code_signins c set fingerprints = p_fingerprints, fp_version = p_key_version
+  update app.code_signins c set fingerprints = array_to_string(p_fingerprints, ','), fp_version = p_key_version
     where c.code_hash = p_code_hash and c.login_hash = p_login_hash and c.fingerprint = p_fingerprints[1] and c.status = 'claimed';
   return true;
 end
@@ -190,7 +189,7 @@ begin
   update app.code_signins x set status = 'used', used_at = now() where x.id = c.id;
   -- 109: the claimant's fingerprints under every key the gate holds, newest first, so the account is found under
   -- whichever key it was made with and moves to the newest; a claim from before 109 has the one fingerprint, key 1.
-  fps := coalesce(c.fingerprints, array[c.fingerprint]);
+  fps := coalesce(string_to_array(c.fingerprints, ','), array[c.fingerprint]);
   fpv := coalesce(c.fp_version, 1::smallint);
   begin
     select * into s from app.sign_in_core('github', fps, fpv, 1::smallint, p_display_name,
@@ -207,10 +206,10 @@ begin
   -- A fresh row, so the wrong-file count starts at 0: any earlier key file for this member, this GitHub account or this
   -- username goes (a username another account used before a rename keeps no key file).
   -- 109: under every key the claim and the code carry, and the key file's hashes under both keys of a rotation.
-  delete from app.file_keys f where f.member_id = s.member_id or f.fingerprint = any (fps) or f.fingerprints && fps
+  delete from app.file_keys f where f.member_id = s.member_id or f.fingerprint = any (fps) or string_to_array(f.fingerprints, ',') && fps
     or f.login_hash = c.login_hash or f.login_hash = c.login_hash_2 or f.login_hash_2 = c.login_hash or f.login_hash_2 = c.login_hash_2;
   insert into app.file_keys (member_id, fingerprint, login_hash, key_hash, key_version, login_hash_2, key_hash_2, key_version_2, fingerprints, fp_version)
-    values (s.member_id, fps[1], c.login_hash, c.file_key, c.key_version, c.login_hash_2, c.file_key_2, c.key_version_2, fps, fpv);
+    values (s.member_id, fps[1], c.login_hash, c.file_key, c.key_version, c.login_hash_2, c.file_key_2, c.key_version_2, array_to_string(fps, ','), fpv);
   -- The founder's first code sign-in makes him administrator (fix 9), if nobody is yet. The promotion ends every
   -- session he had, the one just made too, so the browser is signed in again, now as administrator. If the promotion
   -- is refused (a second sign-in method, a race with another promotion), it is undone alone: the sign-in stands as a
@@ -261,7 +260,7 @@ begin
     -- 053: a refusal while locked is recorded, against the member the claimed code names (the second review of 053, 6).
     if why = 'locked' then
       perform app.audit_add('signin.refused', 'member', (select i.member_id from app.code_signins x
-          join app.identities i on i.provider = 'github' and i.fingerprint = any (coalesce(x.fingerprints, array[x.fingerprint]))
+          join app.identities i on i.provider = 'github' and i.fingerprint = any (coalesce(string_to_array(x.fingerprints, ','), array[x.fingerprint]))
           where x.browser_hash = p_browser_hash and x.status = 'claimed' order by x.claimed_at desc limit 1),
         jsonb_build_object('lane', 'code', 'reason', 'locked'), 'failure');
     end if;
@@ -391,7 +390,7 @@ begin
     return query select 'wrong_pin'::text, null::uuid, null::boolean, null::smallint, null::boolean, null::uuid, (10 - k.pin_failed)::smallint, null::integer; return;
   end if;
   begin
-    select * into s from app.sign_in_core('github', coalesce(k.fingerprints, array[k.fingerprint]), coalesce(k.fp_version, 1::smallint), 1::smallint, p_display_name,
+    select * into s from app.sign_in_core('github', coalesce(string_to_array(k.fingerprints, ','), array[k.fingerprint]), coalesce(k.fp_version, 1::smallint), 1::smallint, p_display_name,
                                      p_session_hash, p_session_days, null::timestamptz, null::uuid, p_region);
     if first_pin then
       perform app.pin_store(s.member_id, p_pin);

@@ -10,7 +10,7 @@
 //   api.github.com, github.com,        GitHub: the facts jobs, sign-in's token exchange, YARA Forge's releases
 //   raw.githubusercontent.com
 //   ai-gateway.vercel.sh               the model calls (Second and Third Look, the reviewers)
-//   oidc.vercel.com                    Vercel's identity token keys (db/sitekeys.js verifiedToken)
+//   oidc.vercel.com                    Vercel's identity token keys (db/sitekeys.js, the identity token check)
 //   nksagchwpyljvjiwolmp.supabase.co   our Supabase project: the key broker, the component functions, dog-pay
 //   api.osv.dev                        the dependency check (db/workjobs.js osvFlags)
 //   and the hosts of SIEM_URL and MODEL_BACKUP_URL, when Aaron sets them (https only).
