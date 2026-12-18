@@ -427,6 +427,14 @@
     {
       "version": "107_component_pins",
       "sha256": "8a8131c4bc4092d23fbc36c43c40cbfe27128f50d095f6a7febd7611ff22df0b"
+    },
+    {
+      "version": "109_fingerprint_key_rotation",
+      "sha256": "c33faaa0798234e7506c71138db9d736d32b25ec84ab07a083ae5e8847a05487"
+    },
+    {
+      "version": "110_signin_rate_spend_keys",
+      "sha256": "bef9033e63fe357b5016d6847996c10c2b897a1f33c027cff82e6c2c69d4a023"
     }
   ]
 }
