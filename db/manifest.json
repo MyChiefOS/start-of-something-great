@@ -427,6 +427,10 @@
     {
       "version": "107_component_pins",
       "sha256": "8a8131c4bc4092d23fbc36c43c40cbfe27128f50d095f6a7febd7611ff22df0b"
+    },
+    {
+      "version": "108_audit_logging_part2",
+      "sha256": "c4daac90213e29d3309c0eea52f475a25fdef2076916acc6d786518014adab32"
     }
   ]
 }

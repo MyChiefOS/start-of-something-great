@@ -168,7 +168,40 @@ const entry = (fn) => Object.assign(function (req, res) { return withRequest(req
 // app.act_as looks the session or agent key up itself, sets who is acting for this transaction only and stamps it, so
 // nothing the site sets by hand counts. Every setting is written every time, including empty ones, so a pooled
 // connection never keeps the last caller's.
+// 108 (AL11, V-222484, V-222485): a transaction that failed in the audit log's own code (a record that couldn't be
+// written, or the halt while the chain is broken) is reported to the administrators from a second, separate
+// transaction: an alert written inside the failed one would be undone with it. Only the error's code and a fixed name
+// for where it failed leave; never the request or its data. The report never changes what the caller sees.
+const AUDIT_TABLES = new Set(['audit_log', 'audit_net', 'audit_chain']);
+function auditFailure(e) {
+  if (!e || typeof e !== 'object' || typeof e.code !== 'string' || !/^[0-9A-Z]{5}$/.test(e.code)) return null;
+  if (e.code === 'AU001') return 'audit_halt';
+  if (AUDIT_TABLES.has(e.table_name)) return 'table.' + e.table_name;
+  const first = String(e.where || '').split('\n')[0];
+  const fn = first.match(/function app\.(audit_[a-z_]+|watch_audit)\(/);
+  if (fn) return 'fn.' + fn[1];
+  if (/insert into app\.audit_(log|net)\b/i.test(first)) return 'insert.audit';
+  return null;
+}
 async function tx(sql, ctx, fn) {
+  try {
+    return await txInner(sql, ctx, fn);
+  } catch (e) {
+    const place = auditFailure(e);
+    if (place) {
+      try {
+        await sql.begin(async (t) => {
+          await t`set local role dog_app`;
+          await t`select set_config('search_path', 'pg_catalog', true), set_config('statement_timeout', '5s', true)`;
+          await t`select app.act_as('anon', null, null, false, null, null, null)`;
+          await t`select app.audit_failure_note(${e.code}, ${place})`;
+        });
+      } catch { /* best effort: the failed change already didn't happen */ }
+    }
+    throw e;
+  }
+}
+async function txInner(sql, ctx, fn) {
   const c = context(ctx);
   const secret = c.actor === 'system' ? String(process.env.CRON_SECRET || '') : '';
   return sql.begin(async (t) => {
@@ -214,4 +247,4 @@ async function ping(url, { connectImpl = connect } = {}) {
   try { const [r] = await sql`select 1 as one`; return Boolean(r && r.one === 1); } finally { await sql.end({ timeout: 2 }).catch(() => {}); }
 }
 
-module.exports = { pooledUrl, connect, tls, tx, run, withRequest, requestOf, entry, configured, ACTORS, hasAddress, setAddress, replaceAddress, ping, retryRefused, passwordRefused };
+module.exports = { pooledUrl, connect, tls, tx, run, auditFailure, withRequest, requestOf, entry, configured, ACTORS, hasAddress, setAddress, replaceAddress, ping, retryRefused, passwordRefused };

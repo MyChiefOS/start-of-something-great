@@ -418,6 +418,45 @@ async function unlock(t, member, reason) {
   const [x] = await call(t, (s) => s`select app.signin_unlock(${m}::uuid, ${r}) as released`);
   return { result: x.released ? 'released' : 'not_locked' };
 }
+// 108 (AL14): an administrator's search of the audit records, or an export of up to 10,000, as they are and in their
+// order. Each is recorded by the database (admin.read). The filters are checked here and again there.
+const AUDIT_FILTERS = ['action', 'component', 'actor', 'actor_kind', 'subject', 'outcome', 'ip', 'from', 'to'];
+const TIME = /^20[0-9]{2}-[01][0-9]-[0-3][0-9](T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:?[0-9]{2})?)?$/;
+async function auditSearch(t, q) {
+  const f = {};
+  for (const k of AUDIT_FILTERS) {
+    const x = q[k];
+    if (x === undefined || x === null || x === '') continue;
+    if (k === 'action') f[k] = v.text(k, x, { max: 64, pattern: /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$/ });
+    else if (k === 'component') f[k] = v.text(k, x, { max: 31, pattern: /^[a-z][a-z0-9_]{0,30}$/ });
+    else if (k === 'actor' || k === 'subject') f[k] = v.uuid(k, x);
+    else if (k === 'actor_kind') f[k] = v.oneOf(k, x, ['anon', 'member', 'agent', 'admin', 'system']);
+    else if (k === 'outcome') f[k] = v.oneOf(k, x, ['success', 'failure']);
+    else if (k === 'ip') f[k] = v.text(k, x, { max: 49, pattern: /^(\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?|[0-9a-fA-F:]{2,45}(\/\d{1,3})?)$/ });
+    else f[k] = v.text(k, x, { max: 35, pattern: TIME });
+  }
+  const cu = q.cursor === undefined || q.cursor === null || q.cursor === '' ? null
+    : v.text('cursor', q.cursor, { max: 80, pattern: /^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-9:.]+Z~[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/ });
+  const exp = q.format === 'csv';
+  const [r] = await call(t, (s) => s`select app.audit_search(${s.json(f)}, ${cu}, ${exp ? 10000 : 50}, ${exp}) as d`);
+  const [st] = exp ? [{ s: null }] : await call(t, (s) => s`select app.audit_status() as s`);
+  return { ...r.d, status: st.s, filters: f };
+}
+// The export as CSV, each cell quoted; a cell that a spreadsheet would read as a formula starts with a quote mark.
+const CSV_COLS = ['seq', 'at', 'action', 'component', 'outcome', 'actor_kind', 'actor_id', 'subject_kind', 'subject_id', 'session_ref', 'ip',
+  'method', 'path', 'host', 'user_agent', 'referer', 'detail', 'hash'];
+function csvCell(x) {
+  let s = x === null || x === undefined ? '' : typeof x === 'object' ? JSON.stringify(x) : String(x);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+const auditCsv = (rows) => CSV_COLS.join(',') + '\r\n' + rows.map((r) => CSV_COLS.map((k) => csvCell(r[k])).join(',')).join('\r\n') + (rows.length ? '\r\n' : '');
+// 108 (AL12): an administrator resumes audited writes after a chain break, with a reason, on the chain.
+async function auditResume(t, { reason }) {
+  const r = v.text('reason', reason, { min: 3, max: 200 });
+  const [x] = await call(t, (s) => s`select app.audit_chain_resume(${r}) as resumed`);
+  return { result: x.resumed ? 'resumed' : 'not_halted' };
+}
 // A day as YYYY-MM-DD; the database checks the range (a year back to two years ahead).
 const DAY = /^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/;
 // A real day: one that reads back the same (2026-02-31 doesn't; Postgres would store it as March 3).
@@ -442,5 +481,5 @@ async function remove(t, kind, id) {
   return { result: r.d };
 }
 
-module.exports = { trust, trustBench, trustPin, crewSplit, portfolio, auditClose, wallReview, wallAppeal, healAppeal, healDecide, healControl, personInbox, personDecide, threats, score, wiki, wallEdge, linkCheck, wikiRollback, requestPut, requestDecide, requestUse, requestResult, requestsMine, requestStatus, agentDraft, posterRating, failAppeal, peerTake, peerDecide, peerRelease, caseTake, caseDecide, caseRelease, caseAppeal, market, bountyOf, summary, plan, milestoneAdd, milestoneMove, console: console_, unlock, tasks, task, taskOf, rooms, room, projects, project, projectTasks, board, citizen, network, disputes, disputeOne, evidence, DISPUTE_STATES, BOARD_KINDS, BOARD_SORTS, mine, projectCreate, taskCreate, claim, release, handoff, submit,
+module.exports = { auditSearch, auditCsv, auditResume, csvCell, trust, trustBench, trustPin, crewSplit, portfolio, auditClose, wallReview, wallAppeal, healAppeal, healDecide, healControl, personInbox, personDecide, threats, score, wiki, wallEdge, linkCheck, wikiRollback, requestPut, requestDecide, requestUse, requestResult, requestsMine, requestStatus, agentDraft, posterRating, failAppeal, peerTake, peerDecide, peerRelease, caseTake, caseDecide, caseRelease, caseAppeal, market, bountyOf, summary, plan, milestoneAdd, milestoneMove, console: console_, unlock, tasks, task, taskOf, rooms, room, projects, project, projectTasks, board, citizen, network, disputes, disputeOne, evidence, DISPUTE_STATES, BOARD_KINDS, BOARD_SORTS, mine, projectCreate, taskCreate, claim, release, handoff, submit,
   approve, cancel, posterCheck, dispute, admin, decide, settle, review, remove, clean, codesIn, newCode, refusal, call, WorkError, LIMIT, ROOM, CLASSES, SIZES, TASK_STATES, PROJECT_STATES, REPO_PR };

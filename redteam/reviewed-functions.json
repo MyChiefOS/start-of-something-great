@@ -20,9 +20,29 @@
     "kind": "proof-based",
     "why": "Acts only on the hash of a secret the caller holds (a session, key, recovery code, token, nonce or browser tag); someone holding the site's role and stolen hashes is RK88."
   },
+  "audit_chain_run": {
+    "kind": "timer",
+    "why": "Takes no caller input, holds its own slot or lock, and acts only on time-based state, so an early call does nothing a scheduled run wouldn't. (108: seals and re-checks the audit chain; a call can't choose what is sealed or skip a check.)"
+  },
+  "audit_copy_claim": {
+    "kind": "timer",
+    "why": "108, an open risk (RISKS.md RK178): a timer step for the audit log's private copy. Whoever holds the site's role and its login (RK88) can call it as anyone: it returns the next audit records to copy, their request details (network addresses) included, and holds the copy for 5 minutes. The site calls it only from the timer route."
+  },
+  "audit_copy_result": {
+    "kind": "timer",
+    "why": "108, an open risk (RISKS.md RK178): a timer step for the audit log's private copy. Whoever holds the site's role and its login (RK88) can call it as anyone: it could mark a range copied without copying it. The records stay in the database and on the chain either way (AL9, AL12), and the private copy's own files show what was written."
+  },
+  "audit_failure_note": {
+    "kind": "counts only",
+    "why": "108: records only an error code and a fixed place name, both checked by pattern, and alerts the administrators at most once an hour per kind; a caller can at worst add a count or an extra alert, never read or change a record."
+  },
   "audit_upkeep_run": {
     "kind": "timer",
     "why": "Takes no caller input, holds its own slot or lock, and acts only on time-based state, so an early call does nothing a scheduled run wouldn't."
+  },
+  "audit_weekly_run": {
+    "kind": "timer",
+    "why": "Takes no caller input, holds its own slot or lock, and acts only on time-based state, so an early call does nothing a scheduled run wouldn't. (108: once an ISO week; a second call that week does nothing.)"
   },
   "browser_key_public": {
     "kind": "before sign-in, by design",

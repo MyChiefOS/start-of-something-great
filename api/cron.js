@@ -76,6 +76,15 @@ async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } 
   try {
     await run({ actor: 'anon' }, (t) => t`select app.audit_upkeep_run()`);
   } catch { /* logs nothing (027) */ }
+  // 108 (AL12): the audit chain: seal new records, check the newest link, re-check older ones, and once a day put the
+  // chain's head in the public log. A broken link alerts Aaron and halts audited writes until he resumes them.
+  try {
+    await run({ actor: 'anon' }, async (t) => { await t`set local statement_timeout = '30s'`; await t`select app.audit_chain_run()`; });
+  } catch { /* logs nothing (027) */ }
+  // 108 (AL13): the private copy on Vercel Blob, when due. A failed copy alerts Aaron once a day.
+  try { await require('../oversight/auditcopy').run(run, { oidc, fetchImpl }); } catch { /* logs nothing (027) */ }
+  // 108 (AL15): the weekly review summary, once each ISO week.
+  try { await run({ actor: 'anon' }, (t) => t`select app.audit_weekly_run()`); } catch { /* logs nothing (027) */ }
   // The points against the points ledger, row by row (052): an alert to Aaron at most once a day if they differ. Its
   // own transaction; it changes nothing, and a failure changes nothing else.
   try {
