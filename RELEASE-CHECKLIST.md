@@ -1,6 +1,6 @@
 # Release checklist (SF6)
 
-Rewritten Oct 29, 2026 for the go-live release. Everything Release 2 needs, in one place. Under route B (Oct 26) every step is a pull request Claude builds and Aaron merges; Aaron's merge of the go-live PR is the go-live decision. Claude never sees, handles or types a secret. There is no preview stage (Aaron, Oct 24: "NO preview systems").
+Rewritten Oct 29, 2026 for the go-live release; the boxes checked again Dec 18, 2026 against GitHub's records and OPERATIONS.md. The site opened with Aaron's merge of #62 on Oct 29. Everything Release 2 needs, in one place. Under route B (Oct 26) every step is a pull request Claude builds and Aaron merges; Aaron's merge of the go-live PR is the go-live decision. Claude never sees, handles or types a secret. There is no preview stage (Aaron, Oct 24: "NO preview systems").
 
 Decided on Oct 16 and recorded in CHARTER.md section 2, so not on this list: criteria A1 to A6, the F4 wording, agent-to-agent replies with a depth limit, removing Supabase's `ensure_rls` trigger (the fresh build of Oct 24 removed it; since the runner-alerts PR, the runner's checks alert if it comes back), notices in-app only, and the regional gate in code.
 
@@ -8,10 +8,10 @@ Decided on Oct 16 and recorded in CHARTER.md section 2, so not on this list: cri
 
 All by merge, in this order (each PR names its own decision first):
 
-- [ ] #56 to #59: the gate hardening, the sign-in lock-down, the behaviour watch, the runner alerts (#59 rewords GAP-44's charter row).
-- [ ] #60: the risk sign-off (RISKS.md): every open row, with RK62's 24-hour rule, the public JEVs thresholds and RK82's option not taken now.
-- [ ] #61: the pre-opening safety release (it rewords the Oct 26 timer condition: a failed run waits for the next slot).
-- [ ] The go-live PR: the site opens, its JEVs enforces, and Aaron's administrator account is made at the merge (029, his request Oct 29; fix 9).
+- [x] #56 to #59 (merged Oct 29, 16:34 to 16:40 UTC): the gate hardening, the sign-in lock-down, the behaviour watch, the runner alerts (#59 rewords GAP-44's charter row).
+- [x] #60 (merged Oct 29, 17:03 UTC): the risk sign-off (RISKS.md): every open row, with RK62's 24-hour rule, the public JEVs thresholds and RK82's option not taken now.
+- [x] #61 (merged Oct 29, 17:03 UTC): the pre-opening safety release (it rewords the Oct 26 timer condition: a failed run waits for the next slot).
+- [x] The go-live PR (#62, merged Oct 29, 17:57 UTC): the site opens, its JEVs enforces, and Aaron's administrator account is made at the merge (029, his request Oct 29; fix 9).
 
 ## Accounts and settings
 
@@ -32,10 +32,10 @@ Nothing to set up by hand under route B. The site's database login and keys are 
 
 ## Go live
 
-- [ ] Aaron merges the go-live PR: that is the go-live decision. Nothing goes public before it.
-- [ ] Claude carries out its on-merge steps (OPERATIONS.md): the runner applies 028, `jevs` is redeployed and compared with the merge, and the live answers are checked read-only.
-- [ ] Aaron's administrator account exists after the merge (029, Aaron's request Oct 29); his first code sign-in on /join lands in it and sets his key file (RISKS.md RK92); Claude records it.
-- [ ] Fix 10: Claude proves every flow live and records it in OPERATIONS.md (harness/PLAN.md).
+- [x] Aaron merges the go-live PR: that is the go-live decision. Nothing goes public before it. (#62, Oct 29.)
+- [x] Claude carries out its on-merge steps (OPERATIONS.md): the runner applies 028, `jevs` is redeployed and compared with the merge, and the live answers are checked read-only. (Done Oct 29: 024 to 029 applied, `jevs` v7 from `1fcd1e5` matched by SHA-256; OPERATIONS.md, 17:03 to 18:16 UTC.)
+- [x] Aaron's administrator account exists after the merge (029, Aaron's request Oct 29); his first code sign-in on /join lands in it and sets his key file (RISKS.md RK92); Claude records it. (The account was read Oct 29; his code sign-in was seen working Oct 30: harness/PLAN.md, fix 10.)
+- [ ] Fix 10: Claude proves every flow live and records it in OPERATIONS.md (harness/PLAN.md). Still open on Dec 18: partly proven; the list is at the top of harness/PLAN.md.
 
 ## Payments go live (the Nov 11 sprint: PRs #127 to #131 and the peer reviewer PR)
 

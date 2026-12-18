@@ -1,6 +1,6 @@
 # The preview copy: design (RK141)
 
-**Status (Nov 10, 2026):** design, plus the code it needs on the site, the key broker and the database runner, built in PR 2 and tested; **not live**. Nothing here is created or changed outside the repository until Aaron merges PR 2.
+**Status (Dec 18, 2026):** PR 2 merged as #126 on Nov 10 (`97acbf1`). **The copy still doesn't run:** `PREVIEW_REF` is `null` in `db/sitekeys.js` (line 27), so every preview stays closed, and the preview-copy workflow says on each merge "nothing to rebuild" (its latest run, Dec 18, on #184's merge). No preview branch reference is recorded in the repository, so whether the Supabase branch exists is unknown from here. The follow-up commit that fixes the reference (bad news item 1 below) is still to come. The rest of this note is the Nov 10 design.
 
 Aaron, Nov 10: "Okay you can bring preview back"; asked which, "The version that complies with NIST, HIPPA, and MITRE standards". Then "Yes" to its cost (about $10 a month for one Supabase preview branch on Micro compute, $0.01344 an hour, outside the spend cap), turning on Supabase's preview branches, and Vercel's Preview settings, all carried out only after he merges the PR that builds it (CHARTER section 2; harness/FACTS.md, Nov 10). The private preview stage of the live site stays dropped: `LAUNCH_STAGE=preview` still counts as closed.
 

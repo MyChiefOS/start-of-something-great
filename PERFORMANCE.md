@@ -1,6 +1,6 @@
 # Speed, load and review time
 
-Measured October 16, 2026 by Claude, on the code as of PR 10. Re-run before go-live on production (Supabase and Vercel), where real traffic and Vercel Speed Insights take over (SF1).
+Measured October 16, 2026 by Claude, on the code as of PR 10. **These are the Oct 16 numbers and nothing newer** (noted Dec 18, 2026): the site went live on Oct 29 and has had migrations 018 to 103 since (the Wall, the reviewers, H0's passes and more on each request), and the planned re-run on production (Supabase and Vercel), where real traffic and Vercel Speed Insights take over (SF1), has not been done. Until it is, read every figure below as the Oct 16 code's, not today's.
 
 ## Load (G6): passes
 
