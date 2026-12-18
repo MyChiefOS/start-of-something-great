@@ -54,7 +54,7 @@ Deno.serve(async (req) => {
     try { ev = JSON.parse(text); } catch { return reply(400, { ok: false, error: "body must be JSON" }); }
     // The ban list is sent only by the run a change to it on main starts, and that run sends nothing else (060).
     if ((ev && ev.event === "bans") !== (claims.event_name === "push")) return reply(400, { ok: false, error: "bad event: event" });
-    const hashKeys = await freshKeys(keyCache, () => sql`select name, decrypted_secret as k from vault.decrypted_secrets where name = any(${KEY_NAMES})`);
+    const hashKeys = await freshKeys(keyCache, () => sql`select name, decrypted_secret as k from vault.decrypted_secrets where name = any(${KEY_NAMES})`, Date.now());
     return reply(200, await handle(sql, ev, { keys: hashKeys }));
   } catch (e) {
     if (e instanceof BadEvent) return reply(400, { ok: false, error: "bad event: " + e.message });

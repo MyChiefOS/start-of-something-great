@@ -374,7 +374,7 @@ export function keysFromRows(rows) {
   if (!found.some((k) => k.version === 1)) throw new Error('hash key missing from Vault');
   return found;
 }
-export async function freshKeys(cache, read, now = Date.now()) {
+export async function freshKeys(cache, read, now) {
   if (cache.keys && now - cache.at <= KEYS_MAX_AGE_MS) return cache.keys;
   try {
     cache.keys = keysFromRows(await read());
