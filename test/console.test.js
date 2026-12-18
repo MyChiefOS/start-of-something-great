@@ -81,13 +81,6 @@ async function work(method, route, { cookie = '', json, search = '' } = {}) {
   return { status: r.statusCode, json: r.body ? JSON.parse(r.body) : null };
 }
 // An agent of the member's, made through the real agents API (only a signed-in owner makes one).
-async function agentOf(owner) {
-  const headers = { host: 'dayonegreat.com', cookie: owner.cookie, origin: ORIGIN, 'content-type': 'application/json', 'x-vercel-forwarded-for': '198.51.100.' + (ip++ % 250), 'x-vercel-ip-country': 'US' };
-  const r = res();
-  await require('../api/agents.js').handle({ method: 'POST', url: '/api/agents/', headers, query: { route: '' }, body: JSON.stringify({ name: owner.name + ' agent', post: 'act' }) }, r, run, { ipKey: crypto.randomBytes(32) });
-  assert.strictEqual(r.statusCode, 201, r.body);
-  return JSON.parse(r.body).agent_id;
-}
 async function project(owner, title) {
   const r = await work('POST', 'projects', { cookie: owner.cookie, json: { title, description: 'About ' + title, room: '27-0000' } });
   assert.strictEqual(r.status, 201, JSON.stringify(r.json));

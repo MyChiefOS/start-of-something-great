@@ -62,7 +62,6 @@ const NAME = 'dog_070_test_' + crypto.randomBytes(4).toString('hex');
 let server, su;
 const at = (base, d) => { const u = new URL(base); u.pathname = '/' + d; return u.toString(); };
 const q = (s) => su.unsafe(s);
-const asApp = (sql) => su.begin(async (t) => { await t.unsafe("set local role dog_app; select set_config('app.actor', 'anon', true)"); return t.unsafe(sql); });
 let poster, room, project;
 
 test.before(async () => {

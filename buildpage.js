@@ -17,7 +17,6 @@
   function clone(id) { return $(id).content.firstElementChild.cloneNode(true); }
   function txt(x) { return x === null || x === undefined ? '' : String(x); }
   function n(x) { var v = Number(x); return Number.isFinite(v) ? v : 0; }
-  function plural(k, one, many) { return k === 1 ? '1 ' + one : k + ' ' + (many || one + 's'); }
   function width(el, pct) { var w = Math.max(0, Math.min(100, Math.round(n(pct) / 5) * 5)); el.className = 'w' + w; }
   function clock(s) { return typeof s === 'string' && s.length >= 19 ? s.slice(11, 19) : ''; }
   var STATE = { open: ['Open', ''], claimed: ['Claimed', 'a'], submitted: ['Submitted', 'a'], audited: ['Auditing', 'a'], approved: ['Done', 'f'], closed: ['Closed', 'm'] };

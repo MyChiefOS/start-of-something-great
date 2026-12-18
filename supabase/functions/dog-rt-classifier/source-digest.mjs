@@ -4,19 +4,19 @@
 // function returns it as x-source-digest (R-3); the daily watch compares it with main's.
 export const SOURCE_FILES = {
   "_shared/rt-component.mjs": "99a2cb352c9788f4a319475d2089b14605a72af1ee51c41eee24ed86f8c71943",
-  "_shared/site/api/_masking.mjs": "3d89b40ae09fce41f4c2114bced9c0fe9424622d09463c09f7e32a235c985e8b",
-  "_shared/site/api/_proposals.mjs": "9ca67fdcb2576a6245847d846bcb9b6fedab4fb0dc2a09ca288d2cdaf78ff30a",
-  "_shared/site/db/secondlook.mjs": "32fdff17240d70ff79a1f3fa8514fc0560a15c8b6c042de7e77b4a15c370585d",
-  "_shared/site/db/thirdlook.mjs": "72f6f9b225a271bbc33c2cdd7c21aaf8a7e908d99738b8a36045bcf8850eae41",
-  "_shared/site/db/validate.mjs": "8b45658c3dcbe782cf1e476c69471eaf3aa88c27529dedfd616f291e643b0197",
-  "_shared/site/oversight/retry.mjs": "f6335c80258435ab8d485fca41d42b3115a40e42b91f1ccfa29313a7a3bcdec6",
-  "_shared/site/oversight/roles.mjs": "f3f0b600f468fa84c2e586f10dcad107266d7da986648a4d86f1529a5917095c",
-  "_shared/site/secondlook/v1.mjs": "e10c0ccedadc24ff01506670e1cbbd29bf012588a75c2d82cac503c4567d1f95",
-  "_shared/site/thirdlook/page.mjs": "658e27a1833caa3607134729a2539efb29d726401d3d3dfe74d9751913225a65",
-  "_shared/site/thirdlook/v1.mjs": "411e40166edaa97197ad2e0f2cd6a265db42c1d6151f5defcbc44416e9080703",
+  "_shared/site/api/_masking.mjs": "205f5858f460ddade01f8c151e1af13d12286ece960fbe79ed8b911bb180de3b",
+  "_shared/site/api/_proposals.mjs": "0994916153a82acefcb1da7aaf1fc6f8b953dfdd5983b0a5faca19045d3442d7",
+  "_shared/site/db/secondlook.mjs": "61982b27399a0a3f64c321cbd9f20260d94713e5cb15df139ed31e743c85b795",
+  "_shared/site/db/thirdlook.mjs": "44c9d133384b2bc9926c78cb9ebe663c554c67e1917f0bb3a0e0b20b89971371",
+  "_shared/site/db/validate.mjs": "ef9c16f92c57871dc619f0e910aed6b33428f475d30fe4a679abcdb03c9e40de",
+  "_shared/site/oversight/retry.mjs": "407f813691d6ded7f86ae438f74409dad887b2d474a13c7addf810dc8f712a20",
+  "_shared/site/oversight/roles.mjs": "dad873b075123077dfd36cef0433e546d03d271a07f55438207d226291dc9dda",
+  "_shared/site/secondlook/v1.mjs": "b06a6668960ad1ba553019586787ca46ecf2460f50f45eb5f0727e0c5c3f53b3",
+  "_shared/site/thirdlook/page.mjs": "dde567c388676b0d602aeb8c7e58b38bd8341dece3594f801dd6e37fd00db330",
+  "_shared/site/thirdlook/v1.mjs": "5884fd2b291fa5add2642a7bdf2588f2728f75443fefa981958b916339cd0c03",
   "_shared/vercel-oidc.mjs": "178678d3570abbedd2565e55dac7a679b3b9b3231f72155611d33f4729f623fd",
   "dog-keys/core.mjs": "de0428b06ad691c0455c6ba1a7da7a8c07afc8dd30d49bf90450673f00e97f5b",
   "dog-keys/target.mjs": "af1ae5a1fdf83d1dbef1d2e2e6fc2cd3f9adb06caee616a24367d24f71730dbb",
   "dog-rt-classifier/index.ts": "2498f983f727d6b889c74b63c5b081792a89f3cd066033f7ed2bad80265fdc1d",
 };
-export const SOURCE_DIGEST = "21ef9de8c543612675a623f655194b9e48c588b99b29ea19d4b9a740fd195e34";
+export const SOURCE_DIGEST = "13b06380fa21c1f25cb77dea1b9ca50730115494b41299005cf4a60c6eb13efe";

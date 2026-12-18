@@ -214,7 +214,6 @@ const NAME = 'dog_holes_' + crypto.randomBytes(4).toString('hex');
 const WEB = NAME + '_web';
 const PW = crypto.randomBytes(18).toString('base64url');
 let server, su, web;
-const db = require('../db');
 const at = (d, user, password) => { const u = new URL(SERVER); u.pathname = '/' + d; if (user) { u.username = user; u.password = password; } return u.toString(); };
 const q = (s) => su.unsafe(s);
 const as = (role, fn) => su.begin(async (t) => { await t.unsafe('set local role ' + role); return fn(t); });
@@ -223,7 +222,6 @@ const asSite = (fn) => web.begin(async (t) => { await t`set local role dog_app`;
 const NO = /permission denied for function/;
 let gh;
 // The site's timer, as api/cron.js runs Second and Third Look (the site's login, as the anonymous actor).
-const run = (ctx, fn) => db.tx(web, ctx, fn);
 // 105 (H0b): Third Look's steps run as its own role (its function does); the site's login can't.
 const tlRun = (ctx, fn) => require('./helpers').asComponent(su, 'third_look')(ctx, fn);
 const lk = (fn) => tlRun({ actor: 'anon' }, fn);
