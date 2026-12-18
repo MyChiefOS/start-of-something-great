@@ -13,7 +13,7 @@ You're welcome to quote short passages with a link back to dayonegreat.com. For 
 
 ## What the MIT License covers
 
-The [MIT License](LICENSE) covers the source code only: the `api/`, `scripts/`, `test/`, `research/code/` and `.github/` folders, `proposals.js`, `shipped.js`, `styles.css`, `vercel.json`, and the HTML markup and scripts that make up the site, as distinct from the written content in them.
+The [MIT License](LICENSE) covers the source code only: the `api/`, `db/` (the migrations and database code), `heal/`, `notify/`, `oversight/`, `redteam/`, `scripts/`, `secondlook/`, `signin/`, `supabase/`, `test/`, `thirdlook/`, `tools/`, `verifier/`, `wall/`, `research/code/` and `.github/` folders (the code in them, not their written documents), the other `.js`, `.mjs`, `.ts`, `.sql` and `.py` files, `proposals.js`, `shipped.js`, `styles.css`, `vercel.json`, and the HTML markup and scripts that make up the site, as distinct from the written content in them.
 
 ## Other people's work
 
