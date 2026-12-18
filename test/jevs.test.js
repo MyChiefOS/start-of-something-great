@@ -568,7 +568,7 @@ test('automatic level 2, with no wait: JEVs promotes an account as soon as every
   await run(throwaway.ctx, (t) => jevs.mark(t, { kind: 'disposable', keyHash: c.sha256hex('jevs disposable') }));
   assert.strictEqual((await check(throwaway)).effect, 'none');
   const slowed = await member({ level: 1, name: 'Slowed', ageDays: 30 });
-  assert.strictEqual(await run(aaron.ctx, (t) => require('../db/members').lowerTrustLevel(t, slowed.id, 0)), true);
+  assert.strictEqual(await run(aaron.ctx, (t) => require('./helpers/members').lowerTrustLevel(t, slowed.id, 0)), true);
   assert.strictEqual((await check(slowed)).effect, 'none', 'Aaron\'s lower level holds');
   // A member travelling in a declined region: J13 scores 40 and stops promotion, unless they confirmed at sign-in that
   // they live outside it, which scores 0 for that session.
@@ -1178,6 +1178,41 @@ test('regional gate, members travelling: a confirmation page first; Cancel store
   const logout = res();
   await env.flow.logout(formReq('/auth/logout', {}, { cookie: session }), logout);
   assert.ok(setCookies(logout).some((x) => x.startsWith(jevs.RESIDENT + '=;')), 'signing out clears the tag');
+});
+
+test('Dec 18 confirming review, S2: a resident tag made with the previous IP key keeps its residency: /auth/me reissues it with the current key, and the old tag counts for a session\'s days past the end, not 2 hours', async () => {
+  const rotation = require('../signin/rotation');
+  rotation._reset();
+  const env = signinSetup([]);
+  const m = await member({ level: 2, name: 'Resident' });
+  const hash = c.sha256hex(m.cookie.split('=')[1]);
+  const prev = crypto.randomBytes(32).toString('base64');
+  const oldTag = jevs.residentTag(Buffer.from(prev, 'base64'), hash);
+  const ends = new Date(Date.now() - 86400000).toISOString().slice(0, 10); // ended yesterday: past the 2-hour grace
+  const saved = { k: process.env.IP_HASH_KEY, p: process.env.IP_HASH_KEY_PREVIOUS, e: process.env.KEY_ROTATION_ENDS };
+  Object.assign(process.env, { IP_HASH_KEY: env.cfg.ipKey.toString('base64'), IP_HASH_KEY_PREVIOUS: prev, KEY_ROTATION_ENDS: ends });
+  try {
+    const cookie = m.cookie + '; ' + jevs.RESIDENT + '=' + oldTag;
+    assert.strictEqual(jevs.facts({ headers: { cookie, 'x-vercel-ip-country': 'FR' } }, env.cfg.ipKey).confirmed, true, 'still resident a day past the end');
+    const r = res();
+    await env.flow.me({ method: 'GET', url: '/auth/me', headers: { host: 'dayonegreat.com', cookie } }, r);
+    const fresh = cookieOf(r, jevs.RESIDENT);
+    assert.strictEqual(fresh, jevs.RESIDENT + '=' + jevs.residentTag(env.cfg.ipKey, hash), 'reissued with the current key');
+    // The reissued tag counts with the current key alone, once the rotation is over.
+    delete process.env.IP_HASH_KEY_PREVIOUS; delete process.env.KEY_ROTATION_ENDS;
+    assert.strictEqual(jevs.facts({ headers: { cookie: m.cookie + '; ' + fresh, 'x-vercel-ip-country': 'FR' } }, env.cfg.ipKey).confirmed, true);
+    // A current-key tag is never reissued; and past a session's days after the end, the old tag is no longer taken.
+    Object.assign(process.env, { IP_HASH_KEY_PREVIOUS: prev, KEY_ROTATION_ENDS: ends });
+    const r2 = res();
+    await env.flow.me({ method: 'GET', url: '/auth/me', headers: { host: 'dayonegreat.com', cookie: m.cookie + '; ' + fresh } }, r2);
+    assert.strictEqual(cookieOf(r2, jevs.RESIDENT), null);
+    const late = Date.parse(ends + 'T00:00:00Z') + rotation.RESIDENT_GRACE_MS;
+    assert.strictEqual(jevs.residentRetag({ headers: { cookie } }, env.cfg.ipKey, process.env, late), null);
+    assert.strictEqual(rotation.RESIDENT_GRACE_MS, require('../signin/config').SESSION_DAYS * 86400000, 'a session\'s days');
+  } finally {
+    for (const [k, v] of [['IP_HASH_KEY', saved.k], ['IP_HASH_KEY_PREVIOUS', saved.p], ['KEY_ROTATION_ENDS', saved.e]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    rotation._reset();
+  }
 });
 
 test('sign-up bot checks: a hidden field, a sealed time stamp at least a second old, and rates per network and overall', async () => {

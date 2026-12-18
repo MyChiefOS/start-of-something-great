@@ -122,6 +122,8 @@ function netKey(ip) {
   if (!ip.includes(':')) return 'n4:' + ip.split('.').slice(0, 3).join('.');
   const n = ipv6(ip); return n === null ? 'n6:?' : 'n6:' + (n >> 80n).toString(16);
 }
+// Read-only, for the tests (Dec 18 audit, FWL5b): how many keys this minute's map holds, and its minute.
+const rateStats = () => ({ tracked: seen.size, minute: seenMinute });
 function bump(k) { const n = (seen.get(k) || 0) + 1; if (seen.has(k) || seen.size < MAX_TRACKED) seen.set(k, n); return n; }
 function overRate(ip, now) {
   const minute = Math.floor(now / 60000);
@@ -166,13 +168,17 @@ function rangesOf(list) {
   v4.sort((a, c) => a[0] - c[0]);
   v6.sort((a, c) => (a[0] < c[0] ? -1 : a[0] > c[0] ? 1 : 0));
   built = { from: list, v4, v6 };
+  lookups.builds++;
   return built;
 }
+// Read-only work counts, for the tests (Dec 18 audit): how often the ranges were built, and the entries a lookup read.
+const lookups = { builds: 0, steps: 0 };
+const lookupStats = () => ({ ...lookups });
 function inSorted(rs, a) {
   let lo = 0; let hi = rs.length - 1;
   // Ranges can nest (a /32 inside a /16), so walk back from the last start at or below the address.
-  while (lo <= hi) { const mid = (lo + hi) >> 1; if (rs[mid][0] <= a) lo = mid + 1; else hi = mid - 1; }
-  for (let i = hi; i >= 0 && i > hi - 64; i--) if (a <= rs[i][1]) return true;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; lookups.steps++; if (rs[mid][0] <= a) lo = mid + 1; else hi = mid - 1; }
+  for (let i = hi; i >= 0 && i > hi - 64; i--) { lookups.steps++; if (a <= rs[i][1]) return true; }
   return false;
 }
 function listed(ip, list) {
@@ -258,4 +264,4 @@ function decide(req, { badAddresses = [], now = Date.now(), since = null } = {})
   return { rule: null, kind: null, action: 'allow', status: 200, enforced: false };
 }
 
-module.exports = { decide, inRange, ipv4, ipv6, decode, mode, listed, rateKey, netKey, BLOCKED_COUNTRIES, RATE_PER_MINUTE, LOG_DAYS, MAX_TRACKED, MAX_TARGET, MAX_BODY, NETWORK_FACTOR, INSTANCE_ALERT };
+module.exports = { decide, rateStats, lookupStats, inRange, ipv4, ipv6, decode, mode, listed, rateKey, netKey, BLOCKED_COUNTRIES, RATE_PER_MINUTE, LOG_DAYS, MAX_TRACKED, MAX_TARGET, MAX_BODY, NETWORK_FACTOR, INSTANCE_ALERT };

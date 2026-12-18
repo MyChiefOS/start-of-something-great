@@ -87,7 +87,7 @@
 
   // ---- /tasks/<id> ----
   function task(id) {
-    var t = null, checkable = null, mine = null;
+    var checkable = null, mine = null;
     // The poster's check: shown when the signed-in person is this task's poster and work waits for their check.
     function showCheck() {
       $('check-form').hidden = !(checkable && mine && mine.indexOf(checkable) >= 0);
@@ -100,7 +100,6 @@
     }).catch(function () {});
     function draw(d) {
       checkable = null;
-      t = d;
       $('task').hidden = false;
       $('title').textContent = txt(d.title);
       document.title = txt(d.title).slice(0, 80) + ': Day One Great';

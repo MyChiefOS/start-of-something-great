@@ -122,7 +122,7 @@ if (!SERVER) {
 const NAME = 'dog_launch_test_' + crypto.randomBytes(4).toString('hex');
 const WEB = NAME + '_web';
 const PW = crypto.randomBytes(18).toString('base64url');
-let server, su, web, alice;
+let server, su, web;
 const at = (base, d, user, password) => { const u = new URL(base); u.pathname = '/' + d; if (user) { u.username = user; u.password = password; } return u.toString(); };
 const run = (ctx, fn) => db.tx(web, ctx, fn);
 
@@ -134,9 +134,9 @@ test.before(async () => {
   await su.unsafe(`create role ${WEB} login noinherit password '${PW}'; grant dog_app to ${WEB}`);
   web = db.connect(at(SERVER, NAME, WEB, PW), { ssl: false, max: 4 });
   const token = c.token(32);
-  const out = await asSignin(su)((t) => store.signIn(t, { provider: 'github', fingerprints: [c.sha256hex(crypto.randomUUID())],
+  // A member, signed in, so the database isn't empty (the tests below don't need her details).
+  await asSignin(su)((t) => store.signIn(t, { provider: 'github', fingerprints: [c.sha256hex(crypto.randomUUID())],
     keyVersion: 1, level: 1, displayName: 'Alice', sessionHash: c.sha256hex(token), sessionDays: 30 }));
-  alice = { id: out.memberId, cookie: '__Host-dog_session=' + token };
 });
 test.after(async () => {
   for (const x of [web, su]) if (x) await x.end({ timeout: 5 });

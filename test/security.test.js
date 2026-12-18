@@ -218,9 +218,8 @@ test('P4: commit summaries and author names in the changes feed are masked (API 
 });
 
 test('R1: if GitHub hangs, the call gives up quickly and serves the last good answer', async () => {
-  let hang = false, calls = 0;
+  let hang = false;
   global.fetch = (url, opts) => {
-    calls++;
     if (!hang) return Promise.resolve({ status: 200, ok: true, headers: { get: () => '5000' }, json: async () => [] });
     return new Promise((_, reject) => opts.signal.addEventListener('abort', () => reject(new Error('timed out'))));
   };

@@ -411,6 +411,22 @@
     {
       "version": "103_filters_memory",
       "sha256": "a0df438f8912d3d51068cf54927260c9be88d939c39ca13f3ffe76cf7fe53788"
+    },
+    {
+      "version": "104_earned_reach",
+      "sha256": "e6ba43772d3dded189f5d5ad8345dc18d4d0e78883d5a89fbfe046ce6e75daad"
+    },
+    {
+      "version": "105_component_functions",
+      "sha256": "0dbcb21f4bbfdd7fe44fb63a3cfa78a379221de92178b97120af626cb3b69231"
+    },
+    {
+      "version": "106_site_key_rotation",
+      "sha256": "7ab5715691a28ceb2c593c20ac78b5a17350903fada8f51b52072e76b7e6c414"
+    },
+    {
+      "version": "107_component_pins",
+      "sha256": "8a8131c4bc4092d23fbc36c43c40cbfe27128f50d095f6a7febd7611ff22df0b"
     }
   ]
 }

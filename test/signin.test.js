@@ -370,6 +370,53 @@ test('OAuth: a wrong, missing, swapped or expired state is refused, and so is a 
   assert.strictEqual((await q(`select count(*)::int as n from app.sessions`))[0].n >= 0, true);
 });
 
+test('Dec 18 audit, key rotation: a sign-in started under the old SESSION_SECRET finishes after the rotation while the old key is set as previous and inside its window; without it, or past the window, it is asked to start again; nothing is sealed with the old key', async () => {
+  const rotation = require('../signin/rotation');
+  rotation._reset();
+  const accounts = { 'github:2101': { accountId: '2101', name: 'R', level: 1, recheckAfter: null } };
+  // One stand-in provider for the whole sign-in, as GitHub is one: it remembers the challenge across the rotation.
+  const providers = fakeProviders(accounts);
+  const flowOf = (cfg) => make({ config: cfg, run: (ctx, fn) => db.tx(web, ctx, fn), runOff: (ctx, fn) => asSignin(su)(fn), providers });
+  const before = setup({ accounts });
+  before.flow = flowOf(before.cfg);
+  const oldKey = before.cfg.sessionKey;
+  const b = jar();
+  const r1 = res(); await before.flow.start(req('GET', '/auth/github/start'), r1, 'github'); b.take(r1);
+  const state = new URL(r1.getHeader('Location')).searchParams.get('state');
+  const url = '/auth/github/callback?code=' + encodeURIComponent(state + '|2101') + '&state=' + state;
+  const finish = async (cfgOver) => {
+    const env = setup({ accounts });
+    Object.assign(env.cfg, { fingerprintKeys: before.cfg.fingerprintKeys }, cfgOver);
+    const r = res(); await flowOf(env.cfg).callback(req('GET', url, { cookie: b.header() }), r, 'github');
+    return r;
+  };
+  // Absent: the old cookie no longer opens, so the visitor starts again (as before this change). Not a lockout.
+  assert.strictEqual((await finish({ sessionKey: key(), sessionKeyPrevious: null })).getHeader('Location'), '/join?error=expired');
+  // The window is read where the site reads its settings (process.env, from the key broker or Vercel).
+  const newKey = key();
+  const saved = { p: process.env.SESSION_SECRET_PREVIOUS, s: process.env.SESSION_SECRET, e: process.env.KEY_ROTATION_ENDS };
+  const setEnv = (ends) => Object.assign(process.env, { SESSION_SECRET_PREVIOUS: oldKey, SESSION_SECRET: newKey, KEY_ROTATION_ENDS: ends });
+  try {
+    // Past the window (Dec 18 review, finding 4): the old cookie is refused, so the visitor starts again; counted.
+    setEnv('2000-01-01');
+    assert.strictEqual((await finish({ sessionKey: newKey, sessionKeyPrevious: oldKey })).getHeader('Location'), '/join?error=expired');
+    assert.strictEqual(rotation.report(process.env).SESSION_SECRET.refused_uses, 1);
+    // Both keys, inside the window: the old cookie opens, the sign-in finishes, and the use is counted.
+    setEnv(new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10));
+    const r = await finish({ sessionKey: newKey, sessionKeyPrevious: oldKey });
+    assert.strictEqual(r.statusCode, 303, String(r.getHeader('Location')));
+    assert.strictEqual(r.getHeader('Location'), '/');
+    assert.strictEqual(rotation.report(process.env).SESSION_SECRET.overlap_uses, 1);
+  } finally {
+    for (const [k, v] of [['SESSION_SECRET_PREVIOUS', saved.p], ['SESSION_SECRET', saved.s], ['KEY_ROTATION_ENDS', saved.e]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+  // Previous only (no current SESSION_SECRET): sign-in stays off, as with no keys at all; the old key never seals.
+  const fp = crypto.randomBytes(32).toString('base64');
+  const prevOnly = config.load({ SESSION_SECRET_PREVIOUS: oldKey, IP_HASH_KEY: key(), FINGERPRINT_KEY_1: fp });
+  assert.deepStrictEqual([prevOnly.ready, prevOnly.sessionKey, prevOnly.sessionKeyPrevious], [false, null, oldKey]);
+  rotation._reset();
+});
+
 test('signing in again finds the same member and replaces the session; an X business account starts at level 1 (021), recorded', async () => {
   const env = setup({ accounts: { 'github:3001': { accountId: '3001', name: 'Same', level: 1, recheckAfter: null },
     'x:9001': { accountId: '9001', name: 'Acme Inc', level: 2, recheckAfter: new Date(Date.now() + 30 * 86400000).toISOString() } } });
@@ -574,7 +621,7 @@ test('the sign-in function can\'t attach a method to someone else, or sign in wh
 
 test('a level Aaron lowers by hand survives the member\'s next sign-in, and no level is raised by hand', async () => {
   const env = setup({ accounts: { 'github:9401': { accountId: '9401', level: 1, recheckAfter: null }, 'github:9402': { accountId: '9402', level: 1, recheckAfter: null } } });
-  const members = require('../db/members');
+  const members = require('./helpers/members');
   // Fix 3: Aaron is a real administrator with his own session (an invented member ID no longer acts as anyone).
   const adminAct = (fn) => withAdmin((boss) => db.tx(web, { actor: 'admin', ...boss }, fn));
   const slow = await oauth(env, 'github', '9401');

@@ -30,7 +30,6 @@ const PW = crypto.randomBytes(18).toString('base64url');
 const at = (d, user, password) => { const u = new URL(SERVER); u.pathname = '/' + d; if (user) { u.username = user; u.password = password; } return u.toString(); };
 let web, server, su, poster, worker, room, project;
 const q = (s) => su.unsafe(s);
-const flags = async (t) => (await q(`select app.wall_text_flags($$${t}$$) as f`))[0].f.map((x) => x.split(' ')[0]);
 
 let n = 0;
 async function member(name) {
@@ -51,10 +50,6 @@ async function submit(taskId, { kind = 'link', url = 'https://example.org/w', no
     values ('${taskId}', '${cl.id}', 'member', '${worker.id}', '${kind}', ${url ? `'${url}'` : 'null'}, ${pr || 'null'}, $$${note}$$, decode(repeat('ab', 32), 'hex'), '${crypto.randomBytes(32).toString('hex')}', 'waiting') returning id, status`);
   return s;
 }
-const decision = async (ref) => (await q(`select decision, flags, mode from app.wall_decisions where ref = '${ref}' order by created_at desc, id desc limit 1`))[0];
-// As the site calls it: the poster signed in, through the site's role.
-const scope = (taskId, s, who = poster) => db.tx(web, { actor: 'member', memberId: who.id, session: who.session, fresh: true },
-  (t) => t`select app.work_task_scope_put(${taskId}, ${JSON.stringify(s)}::text::jsonb)`);
 
 test.before(async () => {
   server = postgres(SERVER, { max: 1, ssl: false, onnotice: () => {} });

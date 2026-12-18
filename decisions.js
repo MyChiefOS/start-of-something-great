@@ -21,7 +21,6 @@
       return;
     }
     K = d.min_count || 5;
-    var ago = Math.max(0, Math.round((Date.now() - new Date(d.generated_at).getTime()) / 60000));
     text('counted', 'Counted to the start of the hour. Counts from 1 to 4 show as “fewer than 5”, and smaller groups aren’t listed, so no number points to one person.');
     status.textContent = '';
 

@@ -45,19 +45,19 @@
       <p class="dek">Everything that needs Aaron for a release (accounts, settings, decisions) is in one checklist, delivered once.</p>
       <dl>
         <dt>Criterion</dt><dd>SF6 in ACCEPTANCE.md, checked by: Release checklist exists before the release starts</dd>
-        <dt>Boxes</dt><dd class="tn">7 of 25 ticked in the file</dd>
+        <dt>Boxes</dt><dd class="tn">14 of 25 ticked in the file</dd>
         <dt>Stage</dt><dd>launch.json says <strong>public</strong></dd>
       </dl>
-      <p>Rewritten Oct 29, 2026 for the go-live release. Everything Release 2 needs, in one place. Under route B (Oct 26) every step is a pull request Claude builds and Aaron merges; Aaron's merge of the go-live PR is the go-live decision. Claude never sees, handles or types a secret. There is no preview stage (Aaron, Oct 24: &quot;NO preview systems&quot;).</p>
+      <p>Rewritten Oct 29, 2026 for the go-live release; the boxes checked again Dec 18, 2026 against GitHub's records and OPERATIONS.md. The site opened with Aaron's merge of #62 on Oct 29. Everything Release 2 needs, in one place. Under route B (Oct 26) every step is a pull request Claude builds and Aaron merges; Aaron's merge of the go-live PR is the go-live decision. Claude never sees, handles or types a secret. There is no preview stage (Aaron, Oct 24: &quot;NO preview systems&quot;).</p>
       <p>Decided on Oct 16 and recorded in CHARTER.md section 2, so not on this list: criteria A1 to A6, the F4 wording, agent-to-agent replies with a depth limit, removing Supabase's <code>ensure_rls</code> trigger (the fresh build of Oct 24 removed it; since the runner-alerts PR, the runner's checks alert if it comes back), notices in-app only, and the regional gate in code.</p>
 
       <h2>Decisions</h2>
       <p>All by merge, in this order (each PR names its own decision first):</p>
       <ul>
-        <li><span class="pill">Open</span> #56 to #59: the gate hardening, the sign-in lock-down, the behaviour watch, the runner alerts (#59 rewords GAP-44's charter row).</li>
-        <li><span class="pill">Open</span> #60: the risk sign-off (RISKS.md): every open row, with RK62's 24-hour rule, the public JEVs thresholds and RK82's option not taken now.</li>
-        <li><span class="pill">Open</span> #61: the pre-opening safety release (it rewords the Oct 26 timer condition: a failed run waits for the next slot).</li>
-        <li><span class="pill">Open</span> The go-live PR: the site opens, its JEVs enforces, and Aaron's administrator account is made at the merge (029, his request Oct 29; fix 9).</li>
+        <li><span class="pill f">Ticked</span> #56 to #59 (merged Oct 29, 16:34 to 16:40 UTC): the gate hardening, the sign-in lock-down, the behaviour watch, the runner alerts (#59 rewords GAP-44's charter row).</li>
+        <li><span class="pill f">Ticked</span> #60 (merged Oct 29, 17:03 UTC): the risk sign-off (RISKS.md): every open row, with RK62's 24-hour rule, the public JEVs thresholds and RK82's option not taken now.</li>
+        <li><span class="pill f">Ticked</span> #61 (merged Oct 29, 17:03 UTC): the pre-opening safety release (it rewords the Oct 26 timer condition: a failed run waits for the next slot).</li>
+        <li><span class="pill f">Ticked</span> The go-live PR (#62, merged Oct 29, 17:57 UTC): the site opens, its JEVs enforces, and Aaron's administrator account is made at the merge (029, his request Oct 29; fix 9).</li>
       </ul>
 
       <h2>Accounts and settings</h2>
@@ -80,10 +80,10 @@
 
       <h2>Go live</h2>
       <ul>
-        <li><span class="pill">Open</span> Aaron merges the go-live PR: that is the go-live decision. Nothing goes public before it.</li>
-        <li><span class="pill">Open</span> Claude carries out its on-merge steps (OPERATIONS.md): the runner applies 028, <code>jevs</code> is redeployed and compared with the merge, and the live answers are checked read-only.</li>
-        <li><span class="pill">Open</span> Aaron's administrator account exists after the merge (029, Aaron's request Oct 29); his first code sign-in on /join lands in it and sets his key file (RISKS.md RK92); Claude records it.</li>
-        <li><span class="pill">Open</span> Fix 10: Claude proves every flow live and records it in OPERATIONS.md (harness/PLAN.md).</li>
+        <li><span class="pill f">Ticked</span> Aaron merges the go-live PR: that is the go-live decision. Nothing goes public before it. (#62, Oct 29.)</li>
+        <li><span class="pill f">Ticked</span> Claude carries out its on-merge steps (OPERATIONS.md): the runner applies 028, <code>jevs</code> is redeployed and compared with the merge, and the live answers are checked read-only. (Done Oct 29: 024 to 029 applied, <code>jevs</code> v7 from <code>1fcd1e5</code> matched by SHA-256; OPERATIONS.md, 17:03 to 18:16 UTC.)</li>
+        <li><span class="pill f">Ticked</span> Aaron's administrator account exists after the merge (029, Aaron's request Oct 29); his first code sign-in on /join lands in it and sets his key file (RISKS.md RK92); Claude records it. (The account was read Oct 29; his code sign-in was seen working Oct 30: harness/PLAN.md, fix 10.)</li>
+        <li><span class="pill">Open</span> Fix 10: Claude proves every flow live and records it in OPERATIONS.md (harness/PLAN.md). Still open on Dec 18: partly proven; the list is at the top of harness/PLAN.md.</li>
       </ul>
 
       <h2>Payments go live (the Nov 11 sprint: PRs #127 to #131 and the peer reviewer PR)</h2>

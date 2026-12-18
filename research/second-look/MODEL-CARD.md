@@ -1,5 +1,7 @@
 # Second Look: model card
 
+> **History (noted Dec 18, 2026):** this is v0's card, from Oct 31. Second Look went live with migration 047 (#115, Nov 7; Aaron, Nov 6: no shadow modes) and decides within its limits (CHARTER.md section 2, Nov 5); its later plan is [V1.md](V1.md), and 070 (#139) widened what it reads. The status line below is v0's.
+
 **Version:** v0 (Oct 31, 2026). **Status:** in testing; it records suggestions, blind, and decides nothing. **Code:** `secondlook/` (scoring and
 training), `db/migrations/033_second_look.sql` (the record). **Principle:** research/second-look/README.md.
 

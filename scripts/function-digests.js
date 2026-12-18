@@ -85,8 +85,53 @@ function build(root = ROOT) {
   return Object.fromEntries(functions(root).map((n) => [path.join(path.relative(path.join(__dirname, '..'), root), n, DIGEST_FILE), render(n, root)]));
 }
 
+// 105 (H0b): main's digest of each layer-pass component's function (dog-rt-*), for the site's timer, which isolates a
+// component only once its deployed function answers with exactly this (db/components.js).
+const COMPONENT_DIGESTS = 'db/component-digests.json';
+function componentDigests(root = ROOT) {
+  const out = {};
+  for (const n of functions(root).filter((f) => f.startsWith('dog-rt-'))) out[n.slice(7).replace(/-/g, '_')] = digestOf(n, root).digest;
+  return JSON.stringify(out, null, 2) + '\n';
+}
+
+// The same digests pinned in the database (Dec 18 review, finding 5): the rows between "-- pins:begin" and "-- pins:end"
+// in the newest migration that holds such a block (105 today). The block is an upsert, so any later migration can carry
+// one. Applied migrations are never edited (the runner refuses a changed one): this script fills the block only when its
+// migration is the newest of all, the one still being built; otherwise it stops and asks for a new migration with a
+// block (db/README.md, "Pinning a component's digest"), which it then fills (the confirming review, minor b).
+const MIGRATIONS = path.join(__dirname, '..', 'db', 'migrations');
+const PIN_BEGIN = '-- pins:begin';
+const PIN_END = '-- pins:end\n';
+function pinBlock(root = ROOT) {
+  const d = JSON.parse(componentDigests(root));
+  return PIN_BEGIN + ' (written by scripts/function-digests.js from db/component-digests.json; do not edit)\n'
+    + 'insert into app.route_fn_expected (component, digest) values\n'
+    + Object.keys(d).sort().map((k) => "  ('" + k + "', '" + d[k] + "')").join(',\n')
+    + '\non conflict (component) do update set digest = excluded.digest, set_at = now();\n' + PIN_END;
+}
+function pinsTarget(dir = MIGRATIONS) {
+  const files = fs.readdirSync(dir).filter((f) => /^\d{3}_.+\.sql$/.test(f)).sort();
+  const marked = files.filter((f) => fs.readFileSync(path.join(dir, f), 'utf8').includes(PIN_BEGIN));
+  if (!marked.length) throw new Error('no migration has a pins block');
+  return { file: path.posix.join('db/migrations', marked[marked.length - 1]), newest: marked[marked.length - 1] === files[files.length - 1] };
+}
+function pinned(root = ROOT, dir = MIGRATIONS) {
+  const { file, newest } = pinsTarget(dir);
+  const text = fs.readFileSync(path.join(dir, path.basename(file)), 'utf8');
+  const at = text.indexOf(PIN_BEGIN);
+  const end = text.indexOf(PIN_END);
+  if (at < 0 || end < at) throw new Error(file + ' has a broken pins block');
+  const want = text.slice(0, at) + pinBlock(root) + text.slice(end + PIN_END.length);
+  if (want !== text && !newest) {
+    throw new Error('a component\'s digest changed, and ' + file + ' is not the newest migration, so it may already be applied: add a new '
+      + 'migration with a pins block (db/README.md, "Pinning a component\'s digest"), then run this again');
+  }
+  return { file, text: want };
+}
+
 if (require.main === module) {
-  const want = build();
+  const pins = pinned();
+  const want = { ...build(), [COMPONENT_DIGESTS]: componentDigests(), [pins.file]: pins.text };
   const repo = path.join(__dirname, '..');
   if (process.argv.includes('--check')) {
     const stale = Object.entries(want).filter(([f, text]) => !fs.existsSync(path.join(repo, f)) || fs.readFileSync(path.join(repo, f), 'utf8') !== text);
@@ -97,4 +142,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { build, functions, sources, digestOf, relativeImports, DIGEST_FILE, ROOT };
+module.exports = { componentDigests, COMPONENT_DIGESTS, pinned, pinsTarget, pinBlock, build, functions, sources, digestOf, relativeImports, DIGEST_FILE, ROOT };

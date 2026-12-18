@@ -92,18 +92,12 @@ async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } 
   try {
     await run({ actor: 'anon' }, (t) => t`select app.review_tick()`);
   } catch { /* logs nothing (027); before 041 is applied the function isn't there */ }
-  // Second Look v1 (034): the next eligible held posts put to the model, in their own transactions after the timers'
-  // and the rules', with the site's Vercel identity token for the AI Gateway (read before sitekeys removes it from the
-  // request, and passed only to the gateway). Off, paused, capped or failing, it changes nothing and this reply is the
-  // same; every failure leaves the posts held for Aaron.
+  // H0b (105): the layer-pass components that call a model (the four reviewers, the classifier, Second Look, Third Look
+  // and the CSO) each run in their own Edge Function as their own database role; the site only asks each to run, with
+  // its Vercel identity token, and can't claim or answer for them (db/components.js). A function that doesn't answer
+  // is an alert once a day; its work waits in the database.
   if (oidc) {
-    try { await require('../db/secondlook').run(run, oidc, fetchImpl ? { fetchImpl } : {}); } catch { /* logs nothing (027) */ }
-  }
-  // Third Look (044): the next work waiting for a person that is a merged pull request, with the changed files GitHub's
-  // own workflow recorded (057), put to its model with the same identity token, after Second Look. Off, capped or
-  // failing, it changes nothing; a failed model call gives the work back.
-  if (oidc) {
-    try { await require('../db/thirdlook').run(run, oidc, fetchImpl ? { fetchImpl } : {}); } catch { /* logs nothing (027) */ }
+    try { await require('../db/components').run(run, oidc, fetchImpl ? { fetchImpl } : {}); } catch { /* logs nothing (027) */ }
   }
   // The security wiki (074): twice a day, NVD's recent CVEs (with CISA KEV marked) and the pinned reference lists,
   // recorded as a new version the Agentic Wall reads for exact-match package versions (option a). Public feeds, no key,
@@ -114,6 +108,15 @@ async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } 
   try { await run({ actor: 'anon' }, (t) => t`select app.wiki_health_check()`); } catch { /* logs nothing (027) */ }
   // 100: the feed floor: an alert when a threat feed falls to 0 or by more than 80% from the version before. Alerts only.
   try { await run({ actor: 'anon' }, (t) => t`select app.wiki_feed_floor_check()`); } catch { /* logs nothing (027) */ }
+  // 104: Earned Reach's slow oracle (at most once a day: the trust graph, tiers one step a day, the Sybil detector's
+  // alerts) and its daily self-attack on made-up data. Alerts only; nobody is blocked.
+  // Its own time limit (the third review, fix 2): 45 seconds, so it can't push the steps after it past the route's 300;
+  // a run cut off is undone and marked as run for the day by the database, with one alert (app.reach_tick).
+  try {
+    await run({ actor: 'anon' }, async (t) => { await t`set local statement_timeout = '45s'`; await t`select app.reach_tick()`; });
+  } catch { /* logs nothing (027) */ }
+  // 104: security events to the SIEM, when SIEM_URL and SIEM_TOKEN are set.
+  try { await require('../oversight/siem').push(run, { fetchImpl }); } catch { /* logs nothing (027) */ }
   // 089: open appeals of the Wall's blocks, rechecked under today's rules and wiki.
   try { await run({ actor: 'anon' }, (t) => t`select app.wall_recheck_run()`); } catch { /* logs nothing (027) */ }
   // 100: what requests the firewall let through unchecked created, read again with the firewall's body check. Alerts only.

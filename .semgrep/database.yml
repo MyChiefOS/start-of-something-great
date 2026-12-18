@@ -1,6 +1,9 @@
 rules:
 # Our own rules for S8 (every database query uses parameters) and S1 (who is acting is set in one place).
 # Written for this repository; MIT like the code. test/db.test.js checks the same things without Semgrep.
+# redteam/copy.js and redteam/catalog.js are left out like test/ (Dec 18 audit, when CI's scan was widened to redteam/):
+# they build, read and drop a throwaway database made from the migrations, never production's, with values made in the
+# same process (random names and passwords) and fixed catalog queries. The rest of redteam/ is scanned.
 - id: dayonegreat.db.no-raw-sql
   message: Raw SQL (unsafe) can put values into a query as text instead of parameters. Use a tagged template
     (t`... ${value}`) through db/index.js. Only the two migration runners may run raw SQL, and only from migration files
@@ -9,7 +12,7 @@ rules:
   languages: [javascript]
   severity: ERROR
   paths:
-    exclude: [scripts/migrate.js, supabase/functions/dog-migrate/core.mjs, test/]
+    exclude: [scripts/migrate.js, supabase/functions/dog-migrate/core.mjs, test/, redteam/copy.js, redteam/catalog.js]
   pattern-either:
   - pattern: $X.unsafe(...)
   - pattern: $X['unsafe'](...)
@@ -20,7 +23,7 @@ rules:
   languages: [javascript]
   severity: ERROR
   paths:
-    exclude: [db/index.js, test/]
+    exclude: [db/index.js, test/, redteam/copy.js]
   pattern-either:
   - pattern: require('postgres')
   - pattern: import $X from 'postgres'
@@ -33,9 +36,16 @@ rules:
     request act as another on a pooled connection.
   languages: [generic]
   severity: ERROR
+  # *.mjs since the Dec 18 review (minor c): the site's generated modules and the Edge Functions too. The excluded
+  # Edge Functions each switch to their own fixed role with SET LOCAL ROLE (or set_config(..., true)) inside one
+  # transaction of their own connection, never the site's pooled one, as reviewed with each: the component functions
+  # (105), dog-github (055), dog-migrate (the runner), dog-pay, the JEVs gate, dog-copy and the preview seed (RK141).
   paths:
-    include: ['*.js']
-    exclude: [db/index.js, scripts/migrate.js, scripts/setup-production.js, test/]
+    include: ['*.js', '*.mjs']
+    exclude: [db/index.js, scripts/migrate.js, scripts/setup-production.js, test/, redteam/copy.js,
+      supabase/functions/_shared/rt-component.mjs, supabase/functions/dog-github/core.mjs, supabase/functions/dog-migrate/core.mjs,
+      supabase/functions/dog-pay/core.mjs, supabase/functions/jevs/gate.mjs, supabase/functions/dog-copy/copy.mjs,
+      supabase/functions/_shared/preview-seed.mjs]
   pattern-regex: (?i)(set_config|app\.(actor|member_id|agent_id|note|fresh|session)\b|\bset\s+(local\s+)?(session|role|app\.)|\breset\s+(role|session)\b|\bwith\s+hold\b|\bcreate\s+temp)
 - id: dayonegreat.routeb.identity-token-only-to-broker
   message: Vercel's identity token proves the site to the key broker (route B). Read it only in db/sitekeys.js, which

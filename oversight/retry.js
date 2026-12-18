@@ -17,7 +17,16 @@ let deadline = 0;
 // 300 s ago (Vercel's limit; a warm function reused for a later request) no longer applies.
 function startRun() { deadline = Date.now() + RUN_MS; }
 function clearRun() { deadline = 0; }
-const pastDeadline = (t) => deadline !== 0 && t > deadline && t < deadline - RUN_MS + STALE_MS;
+// A tighter limit for one part of the run (the confirming review, S3: the site's own component steps, db/components.js):
+// no call starts after it. Set and cleared around each step; a cap left from an earlier request (older than STALE_MS)
+// no longer applies.
+let cap = 0;
+let capSet = 0;
+function capUntil(t) { cap = t; capSet = Date.now(); }
+function clearCap() { cap = 0; capSet = 0; }
+const capAt = () => cap;
+const pastCap = (t) => cap !== 0 && t > cap && t - capSet < STALE_MS;
+const pastDeadline = (t) => (deadline !== 0 && t > deadline && t < deadline - RUN_MS + STALE_MS) || pastCap(t);
 
 async function gatewayCall(fetchImpl, url, init, timeoutMs, { waitMs = WAIT_MS, onRetry = null, now = Date.now } = {}) {
   let last = null;
@@ -88,6 +97,9 @@ const post = (bearer, payload) => ({ method: 'POST', redirect: 'error',
 async function modelCall(fetchImpl, { models, token, payload, timeoutMs, waitMs = WAIT_MS, env = process.env, onRetry = null }) {
   // The role's own model goes as the database named it (as before 100); a backup must look like a model ID.
   const given = Array.isArray(models) ? models : [];
+  // CWE-1333 false positive: MODEL_ID is anchored with two single character classes split by a literal "/", so it runs in
+  // linear time, and each input is at most 80 characters before it is tested.
+  // nosemgrep: ajinabraham.njsscan.dos.regex_dos.regex_dos
   const list = [...new Set(given.filter((m, i) => typeof m === 'string' && m.length >= 1 && m.length <= 80 && (i === 0 || MODEL_ID.test(m))))].slice(0, MAX_CHAIN);
   const tried = [];
   if (typeof token === 'string' && token.length >= 20) {
@@ -116,4 +128,4 @@ async function modelCall(fetchImpl, { models, token, payload, timeoutMs, waitMs 
   return { error: tried.length ? tried[tried.length - 1].why : 'no model', used: null, tried };
 }
 
-module.exports = { gatewayCall, modelCall, backupPath, backupState, privateHost, startRun, clearRun, WAIT_MS, RUN_MS, GATEWAY };
+module.exports = { gatewayCall, modelCall, backupPath, backupState, privateHost, startRun, clearRun, capUntil, clearCap, capAt, WAIT_MS, RUN_MS, GATEWAY };

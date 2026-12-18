@@ -1,5 +1,7 @@
 # Email setup (PR 13): what Aaron does in AWS and Vercel
 
+> **Not used in phase 1 (noted Dec 18, 2026).** Phase 1 is GitHub only (Aaron, Oct 23), and sign-in needs no email: the email code stays built and switched off for a later use (Aaron, Oct 30; CHARTER.md section 2). Nothing below is asked of Aaron now. Kept for when email is switched on.
+
 Notices are in-app only (your decision, Oct 16, 2026): every notice lands in the member's inbox on the site (/account), and no member's email address is stored. This page switches on the one email the site sends: **email sign-in links**, through Amazon SES. The address someone types to sign in is used to send the link and isn't kept. Claude never sees, handles or types any of these values. You create the accounts, accept the terms and paste the secrets into Vercel yourself.
 
 Until you finish, the site uses the "log" transport, which sends nothing, so email sign-in stays off and GitHub and X sign-in work as usual.

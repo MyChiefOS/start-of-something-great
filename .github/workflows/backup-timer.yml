@@ -1,7 +1,9 @@
 # 100 (Resilience): the backup scheduler (scripts/backup-timer.js). Every 10 minutes: if the site is open and Vercel's
 # timer hasn't finished for 5 minutes, call /api/cron (the address Vercel Cron calls; no secret, by design) and alert on
 # the "backup-timer" issue. Nothing from any event is read, nothing is checked out but main, and the only write is that
-# issue. GitHub runs schedules when it can, not to the minute.
+# issue. GitHub runs schedules when it can, not to the minute (1 to 5 runs a day in Dec 2026), so the uptime monitor's
+# workflow runs the same script too, in this same concurrency group. A database read error alerts on its own issue
+# (backup-timer-read) and never takes over.
 name: Backup timer
 
 on:
@@ -29,7 +31,7 @@ jobs:
       - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
         with:
           node-version: '22'
-      - name: Take over if Vercel's timer is stale
+      - name: Take over only if Vercel's timer is freshly read as stale
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/backup-timer.js

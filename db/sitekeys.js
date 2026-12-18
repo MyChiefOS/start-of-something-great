@@ -43,6 +43,8 @@ const TIMEOUT_MS = 3000;
 const TOKEN_KEEP_MS = 50 * 60_000;
 const REFETCH_COOL_MS = 30_000;
 
+// The settings of a key rotation's overlap (signin/rotation.js), which the broker sends only during one.
+const ROTATION_SETTINGS = ['SESSION_SECRET_PREVIOUS', 'IP_HASH_KEY_PREVIOUS', 'KEY_ROTATION_ENDS'];
 let last = null; // { at, body }
 let applied = null; // { url, keys: {name: value} } what this instance put in place from the broker
 const inflight = new Map(); // token -> promise, so one bad token can't fail another request (L1)
@@ -66,13 +68,32 @@ function apply(body, env = process.env) {
     if (db.hasAddress(env)) return; // Vercel's settings win
     db.setAddress(url, env);
     const keys = {};
-    for (const [k, v] of Object.entries(body.keys || {})) if (!env[k]) { env[k] = v; keys[k] = v; }
+    for (const [k, v] of Object.entries(body.keys || {})) if (!ROTATION_SETTINGS.includes(k) && !env[k]) { env[k] = v; keys[k] = v; }
     applied = { url, keys };
+    applyRotation(body.keys || {}, env);
     return;
   }
   if (applied.url !== url) { db.replaceAddress(url, env); applied.url = url; }
-  for (const [k, v] of Object.entries(body.keys || {})) {
+  const given = body.keys || {};
+  for (const [k, v] of Object.entries(given)) {
+    if (ROTATION_SETTINGS.includes(k)) continue;
     if (k in applied.keys && applied.keys[k] !== v) { env[k] = v; applied.keys[k] = v; }
+  }
+  applyRotation(given, env);
+}
+
+// A rotation's settings come and go (Dec 18 review, finding 1), and always from one source together (the confirming
+// review, minor c): if Vercel holds any of them, Vercel's are used and the broker's are ignored; otherwise the broker's
+// three replace whatever it gave before, and one it no longer gives is removed. Never a previous key from one source
+// with an end date from the other.
+function applyRotation(given, env) {
+  const fromVercel = ROTATION_SETTINGS.some((k) => env[k] !== undefined && !(k in applied.keys));
+  if (fromVercel) {
+    for (const k of ROTATION_SETTINGS) if (k in applied.keys) { delete env[k]; delete applied.keys[k]; }
+    return;
+  }
+  for (const k of ROTATION_SETTINGS) {
+    if (k in given) { env[k] = given[k]; applied.keys[k] = given[k]; } else if (k in applied.keys) { delete env[k]; delete applied.keys[k]; }
   }
 }
 
@@ -239,4 +260,11 @@ function candidates(body = last && last.body) {
 
 const _reset = () => { last = null; applied = null; inflight.clear(); kept = null; refetching = null; lastRefetch = null; keyCache.clear(); keyFetches.clear(); };
 
-module.exports = { ensure, refetch, candidates, peekToken, verifiedToken, tokenCheck, siteKeys, BROKER, PREVIEW_REF, brokerFor, _reset };
+// H0b (105): the layer-pass components' functions (db/components.js) live beside this deployment's broker, at the same
+// fixed project address, never one from a request; null when this deployment asks no broker.
+function functionsBase(env = process.env) {
+  const b = brokerFor(env);
+  return b ? b.replace(/\/dog-keys$/, '') : null;
+}
+
+module.exports = { functionsBase, ensure, refetch, candidates, peekToken, verifiedToken, tokenCheck, siteKeys, BROKER, PREVIEW_REF, brokerFor, _reset };

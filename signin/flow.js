@@ -50,6 +50,7 @@ const jevs = require('../db/jevs');
 const region = require('./region');
 
 const session = require('./session');
+const rotation = require('./rotation');
 const notices = require('../db/notify');
 const { SESSION, isToken } = session;
 const EMAIL_BROWSER = '__Host-dog_email';
@@ -103,6 +104,18 @@ function make(deps) {
   const stateKey = config.sessionKey ? c.subkey(config.sessionKey, 'oauth state') : null;
   const formKey = config.sessionKey ? c.subkey(config.sessionKey, 'form time') : null;
   const regionKey = config.sessionKey ? c.subkey(config.sessionKey, 'region confirmation') : null;
+  // Dec 18 audit: during a SESSION_SECRET rotation, a value sealed with the previous key still opens (sealing is always
+  // with the current key) until KEY_ROTATION_ENDS plus 2 hours, then not (signin/rotation.js); each use is counted.
+  const previousKey = (purpose) => (config.sessionKey && config.sessionKeyPrevious ? c.subkey(config.sessionKeyPrevious, purpose) : null);
+  const previousKeys = { 'oauth state': previousKey('oauth state'), 'form time': previousKey('form time'), 'region confirmation': previousKey('region confirmation') };
+  const openSealed = (purpose, key, sealed) => {
+    if (!key) return null;
+    const now = c.open(key, sealed);
+    if (now !== null || !previousKeys[purpose]) return now;
+    const old = c.open(previousKeys[purpose], sealed);
+    if (old === null) return null;
+    return rotation.used('SESSION_SECRET') ? old : null;
+  };
   const keys = config.fingerprintKeys;
 
   // The gate holds the first fingerprint key only (dog_fingerprint_key_1), so a code is hashed with that one. Without
@@ -396,7 +409,7 @@ function make(deps) {
       const p = providers[provider];
       const creds = config[provider];
       const url = new URL(req.url, ORIGIN);
-      const saved = stateKey ? c.open(stateKey, h.cookies(req)[stateCookie(provider)]) : null;
+      const saved = openSealed('oauth state', stateKey, h.cookies(req)[stateCookie(provider)]);
       // Single use: the state cookie is cleared whatever happens next.
       h.addCookie(res, h.clear(stateCookie(provider)));
       if (!p || !creds) return h.redirect(res, '/join?error=unavailable');
@@ -637,7 +650,7 @@ function make(deps) {
       // Bot checks (S6, PR 12). A field people never see must be empty: if a script filled it in, it is told the
       // link was sent and nothing is done or kept. And the form's sealed time stamp must be at least a second old.
       if (body && typeof body.website === 'string' && body.website !== '') return h.redirect(res, '/join?sent=1');
-      const stamp = formKey && body && typeof body.ft === 'string' ? c.open(formKey, body.ft) : null;
+      const stamp = formKey && body && typeof body.ft === 'string' ? openSealed('form time', formKey, body.ft) : null;
       const age = stamp && stamp.k === 'join' && Number.isFinite(stamp.t) ? Date.now() - stamp.t : NaN;
       if (!(age >= 0 && age <= FORM_TTL_MS)) return h.redirect(res, '/join?error=expired');
       if (age < MIN_FILL_MS) return h.redirect(res, '/join?error=fast');
@@ -720,7 +733,7 @@ function make(deps) {
     // member). If the account went away meanwhile, sign-in doesn't make a new one ('region').
     async regionContinue(req, res) {
       if (!h.sameSite(req)) return h.redirect(res, '/join?error=expired');
-      const p = regionKey ? c.open(regionKey, h.cookies(req)[REGION]) : null;
+      const p = openSealed('region confirmation', regionKey, h.cookies(req)[REGION]);
       h.addCookie(res, h.clear(REGION));
       if (!p || !(p.e > Date.now()) || !p.a || !region.countryName(p.c)) return h.redirect(res, '/join?error=expired');
       // Used once, in the database too (review F6): a replayed copy of the cookie signs nobody in.
@@ -878,6 +891,12 @@ function make(deps) {
 
     async me(req, res) {
       const who = await current(req);
+      // The confirming review, S2: a resident tag made with the previous IP key is reissued with the current one on use,
+      // so the member keeps their confirmation across a rotation (db/jevs.js residentRetag).
+      if (who && config.ipKey) {
+        const retag = jevs.residentRetag(req, config.ipKey);
+        if (retag) h.addCookie(res, h.cookie(RESIDENT, retag, { maxAge: SESSION_DAYS * 86400 }));
+      }
       // How many of your notices are unread, for the menu's "Account (n)" (nav.js), so the menu needs one request per
       // page and not two (the people-wayfinding review, finding 1). A count only; null if it can't be read.
       let unread = null;

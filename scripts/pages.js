@@ -43,7 +43,6 @@ function prose(s) {
 function inline(md) {
   return String(md).split(/(`[^`]+`)/).map((p) => (/^`[^`]+`$/.test(p) ? '<code>' + esc(p.slice(1, -1)) + '</code>' : prose(p))).join('');
 }
-const plain = (md) => String(md).replace(/`([^`]+)`/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
 
 // The rows of the markdown table whose header row starts with `first` (e.g. '| Milestone |'), as trimmed cells, with
 // escaped pipes (\|) kept as pipes. The header and the divider are left out.

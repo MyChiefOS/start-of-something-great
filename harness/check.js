@@ -63,11 +63,16 @@ function evaluate(state) {
   if (stale.length) out.push({ level: 'warn', rule: 3, text: `${stale.length} checked fact(s) are over a week old; re-check before relying on them.` });
   const open = table(md, 'Open for Aaron').filter((r) => !(r[2] || '').trim());
   if (open.length > 3) out.push({ level: 'warn', rule: 5, text: `${open.length} questions are waiting on Aaron. Ask fewer, sharper ones; don't add more.` });
-  const left = table(md, 'Launch path').filter((r) => !/^done$/i.test(r[2] || ''));
+  // A step is finished when its status starts with "done" or "replaced" ("done: #62, merged Oct 29"); "done in code" and
+  // anything else is still shown.
+  const left = table(md, 'Launch path').filter((r) => !/^(done|replaced)(:|$)/i.test((r[2] || '').trim()));
   if (left.length) out.push({ level: 'info', rule: 0, text: 'Launch path, left in order: ' + left.map((r, i) => `${i + 1}. ${r[0]} (${r[1]})`).join(' ') });
   const instructions = table(md, "Aaron's instructions");
-  const notDone = instructions.filter((r) => !/^(done|in force)\b/i.test(r[2] || ''));
+  // Settled: done, in force (standing), replaced, or parked (on hold by Aaron's choice). Everything else is shown.
+  const notDone = instructions.filter((r) => !/^(done|in force|replaced|parked)\b/i.test(r[2] || ''));
   if (notDone.length) out.push({ level: 'warn', rule: 0, text: `${notDone.length} of Aaron's instructions are not done yet: ` + notDone.map((r) => `${r[0]} [${r[2] || 'no status'}]`).join('; ') });
+  const parked = instructions.filter((r) => /^parked\b/i.test(r[2] || ''));
+  if (parked.length) out.push({ level: 'info', rule: 0, text: `${parked.length} of Aaron's instructions are parked (on hold): ` + parked.map((r) => `${r[0].slice(0, 80)} [${r[2]}]`).join('; ') });
   if (!md) out.push({ level: 'stop', rule: 4, text: 'harness/FACTS.md is missing. Every fact must live there.' });
   return out;
 }
@@ -104,7 +109,7 @@ function gather() {
 function report(state, findings) {
   const icon = { stop: 'STOP', warn: 'WARN', info: 'INFO' };
   const lines = ['Day One Great session check, ' + new Date(state.now).toISOString().slice(0, 16) + 'Z',
-    'Read: CHARTER.md (first, as it says), then harness/NORTH-STAR.md, harness/RULES.md and harness/FACTS.md.', ''];
+    'Read: INTEGRITY.md first (it supersedes the rest), then CHARTER.md, harness/NORTH-STAR.md, harness/RULES.md, harness/FACTS.md and harness/PLAN.md.', ''];
   for (const f of findings) lines.push(`${icon[f.level]}${f.rule ? ' (rule ' + f.rule + ')' : ''}: ${f.text}`);
   if (state.notChecked && state.notChecked.length) lines.push('', 'Not checked: ' + state.notChecked.join(', ') + '.');
   return lines.join('\n');

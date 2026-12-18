@@ -80,3 +80,25 @@ test("every instruction of Aaron's that isn't done is shown at the start of each
   const w = f.find((x) => /instructions are not done/.test(x.text));
   assert.ok(w && /remove pass key/.test(w.text) && !/use giscus/.test(w.text));
 });
+
+test('the launch path hides finished steps ("done: ..." or "replaced: ...") and keeps the rest, "done in code" included', () => {
+  const { evaluate } = require('../harness/check');
+  const md = '# Facts\n\n## Launch path (what is left, in order)\n\n| Step | Who | Status |\n|---|---|---|\n' +
+    '| Go-live | Aaron merges | done: #62, merged Oct 29 |\n| Old plan | Claude | replaced: by route B |\n' +
+    '| Fixes 2 to 4 | Claude | done in code: not proven live |\n| Earned Reach | Claude | open |\n';
+  const f = evaluate({ now: Date.parse('2026-12-18'), factsMd: md });
+  const w = f.find((x) => /^Launch path, left in order/.test(x.text));
+  assert.ok(w, 'the launch path is shown');
+  assert.match(w.text, /1\. Fixes 2 to 4 .* 2\. Earned Reach/);
+  assert.ok(!/Go-live|Old plan/.test(w.text), 'finished steps are not listed: ' + w.text);
+});
+
+test('replaced and parked instructions are settled; open and unknown ones are shown, parked ones counted', () => {
+  const { evaluate } = require('../harness/check');
+  const md = "# Facts\n\n## Aaron's instructions (status)\n\n| Instruction | Date | Status |\n|---|---|---|\n" +
+    '| "a" | 2026-11-01 | replaced: zero payment |\n| "b" | 2026-11-01 | parked: on hold |\n| "c" | 2026-11-01 | open: no DMARC |\n| "d" | 2026-11-01 | unknown: not checked |\n';
+  const f = evaluate({ now: Date.parse('2026-12-18'), factsMd: md });
+  const w = f.find((x) => /instructions are not done/.test(x.text));
+  assert.ok(w && /"c"/.test(w.text) && /"d"/.test(w.text) && !/"a"/.test(w.text) && !/"b"/.test(w.text), w && w.text);
+  assert.ok(f.some((x) => /1 of Aaron's instructions are parked/.test(x.text)));
+});

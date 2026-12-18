@@ -43,6 +43,10 @@ if (!BEFORE[target]) {
 }
 const was = BEFORE[target];
 for (const [tag, id, text] of was.ids) {
+  // CWE-1333 false positive: a tempered token ((?!</tag>)[\s\S]) matches each character once, one way, so it can't
+  // backtrack exponentially (at worst quadratic on an unclosed tag). Its input is this repository's own page markup in a
+  // local build tool, never a request; tag comes from before.json.
+  // nosemgrep: ajinabraham.njsscan.dos.regex_dos.regex_dos
   body = body.replace(new RegExp('<' + tag + '((?: class="[^"]*")?)>((?:(?!</' + tag + '>)[\\s\\S])*?)</' + tag + '>', 'g'), (all, c, inner) => (plain(inner) === text && !/ id="/.test(all) ? '<' + tag + c + ' id="' + id + '">' + inner + '</' + tag + '>' : all));
 }
 const hrefs = was.links;

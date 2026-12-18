@@ -25,9 +25,13 @@
 //                   which the uptime monitor reports while the site is open (control 3)
 //   model_backup_path  100: the second model path's settings (MODEL_BACKUP_URL, _KEY, _MODEL): "configured",
 //                   "invalid" or "not_configured". A state only, never a value
+//   siem_push      104: the SIEM push's settings (SIEM_URL, SIEM_TOKEN): "configured", "invalid" or "not_configured"
 //   code_signin_keys  whether code sign-in (023) hashes with the JEVs gate's own key: "same_as_gate" when the keys came
 //                   from the broker (route B: the same Vault value), "vercel_settings" when Vercel settings won and may
 //                   differ, so every code claim would fail (the CSO's review, finding 3), "none" without keys
+//   key_rotation    Dec 18 audit (signin/rotation.js): for SESSION_SECRET and IP_HASH_KEY, whether a previous key is
+//                   set ("none", "overlap", "overdue", "no_end_date", "too_long") and this instance's uses of it: in
+//                   the overlap, late and refused. States and counts, never a value or a date
 // It changes nothing, and reads one time from one table (the heartbeat), only while the site is open. One check runs at a time per function instance, and its answer, good or bad,
 // is kept for a minute, so calling it often costs the database almost nothing (the CSO's review, M2). The pooler
 // address that answered is remembered for the instance, so later checks log in once.
@@ -145,9 +149,11 @@ async function check(req, { env = process.env, connect, fetchImpl, timersAge = r
     vercel_env: env.VERCEL_ENV ? String(env.VERCEL_ENV).trim().toLowerCase().slice(0, 20) : null,
     launch_stage_set: Boolean(String(env.LAUNCH_STAGE || '').trim()),
     model_backup_path: require('../oversight/retry').backupState(env),
+    siem_push: require('../oversight/siem').state(env),
     timers: await heartbeat(env, timersAge),
     rules: await heartbeat(env, rulesAge),
-    healer: await healer(env, healerRead)
+    healer: await healer(env, healerRead),
+    key_rotation: require('../signin/rotation').report(env)
   };
 }
 

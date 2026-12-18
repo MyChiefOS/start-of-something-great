@@ -22,6 +22,7 @@ const v = require('./validate');
 const region = require('../signin/region');
 const { netKey, cookies } = require('../signin/http');
 const { sessionHash } = require('../signin/session');
+const rotation = require('../signin/rotation');
 const { maskContacts } = require('../api/_proposals');
 const { maskSecrets } = require('../api/_secrets');
 
@@ -249,11 +250,34 @@ function analyze(body) {
 // stored for it; it goes with the session.
 const RESIDENT = '__Host-dog_resident';
 const residentTag = (ipKey, hash) => crypto.createHmac('sha256', ipKey).update('resident ' + hash, 'utf8').digest('hex');
-function resident(req, ipKey) {
+// Dec 18 audit: during an IP_HASH_KEY rotation, a tag made with the previous key (IP_HASH_KEY_PREVIOUS) still counts,
+// until KEY_ROTATION_ENDS plus a session's days (the tag lasts that long; signin/rotation.js RESIDENT_GRACE_MS), and each
+// use is counted; new tags are always made with the current key, and residentRetag gives /auth/me one to reissue.
+function previousResidentTag(req, ipKey, env) {
   const hash = sessionHash(req);
   const tag = cookies(req)[RESIDENT];
-  if (!hash || typeof tag !== 'string' || tag.length !== 64) return false;
-  return crypto.timingSafeEqual(Buffer.from(tag), Buffer.from(residentTag(ipKey, hash)));
+  if (!hash || typeof tag !== 'string' || !/^[0-9a-f]{64}$/.test(tag)) return null;
+  const prev = rotation.previous(env, 'IP_HASH_KEY');
+  if (!prev || !Buffer.isBuffer(ipKey) || !Buffer.from(String(env.IP_HASH_KEY || ''), 'base64').equals(ipKey)) return null;
+  return crypto.timingSafeEqual(Buffer.from(tag), Buffer.from(residentTag(Buffer.from(prev, 'base64'), hash))) ? hash : null;
+}
+// The confirming review, S2: a resident tag made with the previous IP key, still inside its window, reissued with the
+// current key (the tag to set, or null). Each reissue is a use of the previous key, counted (and, past the end date,
+// alerted) as RK175 says; one past its window is refused and counted too (the third review, fix 1).
+function residentRetag(req, ipKey, env = process.env, now = Date.now()) {
+  const hash = previousResidentTag(req, ipKey, env);
+  if (!hash || !rotation.used('IP_HASH_KEY', env, { now, graceMs: rotation.RESIDENT_GRACE_MS })) return null;
+  return residentTag(ipKey, hash);
+}
+function resident(req, ipKey, env = process.env) {
+  const hash = sessionHash(req);
+  const tag = cookies(req)[RESIDENT];
+  // 64 hex characters, so both sides are 64 bytes (a multibyte cookie used to make timingSafeEqual throw).
+  if (!hash || typeof tag !== 'string' || !/^[0-9a-f]{64}$/.test(tag)) return false;
+  if (crypto.timingSafeEqual(Buffer.from(tag), Buffer.from(residentTag(ipKey, hash)))) return true;
+  // Only beside the current key it was rotated from: a key passed in from elsewhere (a test's own) never pairs with it.
+  if (!previousResidentTag(req, ipKey, env)) return false;
+  return rotation.used('IP_HASH_KEY', env, { graceMs: rotation.RESIDENT_GRACE_MS });
 }
 // The network's keyed daily hash (the one rate limits already use), the country Vercel reports, and whether the
 // session's member confirmed where they live. Nothing else.
@@ -465,5 +489,5 @@ async function summary(t) {
 // The public list: what each question looks at, without any threshold.
 const publicQuestions = () => QUESTIONS.map((q) => ({ id: q.id, title: q.title, description: q.description }));
 
-module.exports = { GROUPS, unknownOf, ASK_ONLY, RESIDENT, residentTag, logFailure, NEAR_BITS, QUESTIONS, ACCOUNT, ASKS, ACTIONS, score, analyze, links, maskHits, simhash, hamming, sweep, MIN_WORDS, MIN_CHARS, facts, agentFacts, emailDomain, emailMarks,
+module.exports = { GROUPS, unknownOf, ASK_ONLY, RESIDENT, residentTag, residentRetag, logFailure, NEAR_BITS, QUESTIONS, ACCOUNT, ASKS, ACTIONS, score, analyze, links, maskHits, simhash, hamming, sweep, MIN_WORDS, MIN_CHARS, facts, agentFacts, emailDomain, emailMarks,
   onList, DISPOSABLE, COMMON, mark, claimMarks, check, blocks, answer, pending, appeal, postReasons, regionDecline, summary, publicQuestions };
