@@ -1,4 +1,5 @@
-# Check U1 in ACCEPTANCE.md: the site, API and MCP server are checked every 15 minutes.
+# Check U1 in ACCEPTANCE.md: the site, API and MCP server are checked every 15 minutes (GitHub runs it when it can).
+# A second job runs the backup timer's check (scripts/backup-timer.js) on the same schedule.
 # A confirmed failure opens one "uptime" issue (GitHub notifies the owner); recovery closes it.
 name: Uptime monitor
 
@@ -34,3 +35,25 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/uptime.js
+
+  # Dec 18 audit: GitHub runs each schedule only a few times a day, so the backup timer (scripts/backup-timer.js) also
+  # runs here, a second chance at its check with no new secret or account. It shares the backup timer workflow's
+  # concurrency group, so the two never run at once; the script alerts and calls /api/cron only on a fresh stale reading.
+  backup-timer:
+    if: github.event_name != 'deployment_status' && github.repository_id == 1418125608 && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: backup-timer
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+      - name: Take over only if Vercel's timer is freshly read as stale
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/backup-timer.js
