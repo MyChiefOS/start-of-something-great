@@ -312,12 +312,16 @@ begin
 end $$;
 revoke execute on function app.reach_tier(double precision, smallint) from public;
 
--- How many different members carrying trust in this run vouch for p_node (owner clusters are already merged).
+-- How many different members passed trust to p_node in this run (owner clusters are already merged): an in-neighbor
+-- counts only if it received trust at a hop it can still pass on (before the last), so a dead end at the hop limit,
+-- which passes nothing, can't make up the second source.
 create function app.reach_sources(p_run uuid, p_node uuid) returns integer
 language sql stable security definer set search_path = pg_catalog as $$
   select count(distinct e.src)::integer
-    from app.reach_edges e join app.reach_out o on o.run_id = e.run_id and o.node = e.src
-   where e.run_id = p_run and e.dst = p_node and o.score > 0
+    from app.reach_edges e
+   where e.run_id = p_run and e.dst = p_node
+     and exists (select 1 from app.reach_mass m, app.reach_settings s
+                  where m.run_id = p_run and m.node = e.src and m.mass > 0 and m.hop <= s.max_hops)
 $$;
 revoke execute on function app.reach_sources(uuid, uuid) from public;
 

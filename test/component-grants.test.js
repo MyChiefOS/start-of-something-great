@@ -160,6 +160,12 @@ test('GR2: before any isolation: the site keeps every component\'s step (staged)
     for (const [k, fns] of Object.entries(OWN)) for (const f of fns) want[f] = k === comp;
     assert.deepStrictEqual(await rights(r, Object.keys(want)), want, comp);
   }
+  // Nobody but dog_owner can SET ROLE to a component: not the site's login, not another component.
+  for (const comp of COMPONENTS) {
+    for (const who of ['dog_app', 'dog_work', 'dog_public', ...Object.values(ROLE).filter((x) => x !== ROLE[comp])]) {
+      assert.strictEqual((await q(`select pg_has_role('${who}', '${ROLE[comp]}', 'member') as m`))[0].m, false, who + ' can act as ' + comp);
+    }
+  }
   // H2's agents call no model: the timer's own, and no component's.
   assert.strictEqual(await can('dog_app', 'app.sec_run()'), true);
   for (const comp of COMPONENTS) assert.strictEqual(await can(ROLE[comp], 'app.sec_run()'), false);
