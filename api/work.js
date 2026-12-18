@@ -74,6 +74,8 @@
 //     POST settle {dispute, decision, reason}        uphold (the pass is reversed) or dismiss a dispute
 //     POST remove {kind, id}                         remove a task or project that breaks the terms
 //     POST unlock {member, reason}                   release a sign-in lock (3 failed sign-ins in 15 minutes) early, with a reason
+//     GET  audit?action&component&actor&actor_kind&subject&outcome&ip&from&to&cursor&format   the audit records (108, AL14)
+//     POST audit/resume {reason}                     resume audited writes after the audit chain broke (108, AL12)
 'use strict';
 
 const db = require('../db');
@@ -248,6 +250,8 @@ const WRITES = {
   remove: { keys: ['kind', 'id'], fn: (t, b) => work.remove(t, b.kind, b.id), adminOnly: true },
   // 053: release a sign-in lock early, with a reason that goes into the audit log (STIG V-222433).
   unlock: { keys: ['member', 'reason'], fn: (t, b) => work.unlock(t, b.member, b.reason), adminOnly: true },
+  // 108 (AL12): resume audited writes after the audit chain broke, with a reason, on the chain.
+  'audit/resume': { keys: ['reason'], fn: (t, b) => work.auditResume(t, b), adminOnly: true, personOnly: true },
   // 074: one step back for the security wiki (a bad run got through): the version before becomes active again.
   'wiki/rollback': { keys: [], fn: (t) => work.wikiRollback(t), adminOnly: true },
   // 076: quality assurance on one of the Agentic Wall's flags (a verified false positive leaves lane A).
@@ -286,7 +290,9 @@ const WRITES = {
 
 // The GETs that need a sign-in (or, for bounty, take one if given), named once: a read missing here answers 404 to
 // everyone, as the threat view did until the Dec 18 audit (test/work-routes.test.js checks each one end to end).
-const SIGNED_READS = ['mine', 'admin', 'person', 'trust', 'threats', 'network', 'console', 'payment', 'bounty', 'requests', 'request'];
+const SIGNED_READS = ['mine', 'admin', 'person', 'trust', 'threats', 'network', 'console', 'payment', 'bounty', 'requests', 'request', 'audit'];
+// 108 (AL14): the audit view's filters, a page cursor and format=csv for an export.
+const AUDIT_KEYS = ['action', 'component', 'actor', 'actor_kind', 'subject', 'outcome', 'ip', 'from', 'to', 'cursor', 'format'];
 
 async function handle(req, res, run) {
   const route = String((req.query && req.query.route) || new URL(req.url || '/', ORIGIN).searchParams.get('route') || '').replace(/^\/+|\/+$/g, '');
@@ -353,6 +359,29 @@ async function handle(req, res, run) {
         if (!who) return;
         const out = await run(who.ctx, (t) => pay.request(t, pq.request));
         return out ? reply(res, 200, out) : reply(res, 404, { error: 'No request of yours has that ID.' });
+      }
+      // 108 (AL14): the audit records, filtered, a page at a time or as a CSV export; an administrator's, on our own
+      // pages, never an agent's. The database records each search (admin.read). Returned as stored: not masked.
+      if (route === 'audit') {
+        if (agentkey.fromRequest(req).present) return reply(res, 403, { error: 'Only an administrator, signed in on the site, reads the audit log.' });
+        if (!fromOwnPages(req)) return reply(res, 403, { error: OWN_PAGES });
+        const aq = query(req, AUDIT_KEYS);
+        if (!aq || (aq.format !== undefined && aq.format !== null && aq.format !== 'csv' && aq.format !== 'json')) {
+          return reply(res, 400, { error: 'Ask with ' + AUDIT_KEYS.join(', ') + ' only, each once; format is csv or json.' });
+        }
+        const who = await actor(req, res, run, { write: false });
+        if (!who) return;
+        if (!who.admin || who.agent) return reply(res, 403, { error: 'Only an administrator reads the audit log.' });
+        const out = await run(who.ctx, (t) => work.auditSearch(t, aq));
+        if (aq.format === 'csv') {
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+          res.setHeader('Content-Disposition', 'attachment; filename="audit-records.csv"');
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          return res.end(work.auditCsv(out.rows || []));
+        }
+        return reply(res, 200, out);
       }
       // 103: the threat view is an administrator's, on our own pages, like the person's inbox.
       if (route === 'threats' && !agentkey.fromRequest(req).present && !fromOwnPages(req)) return reply(res, 403, { error: OWN_PAGES });

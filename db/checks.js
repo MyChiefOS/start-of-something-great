@@ -81,6 +81,20 @@ const DEFINERS = {
   'app.signin_unlock(uuid, text)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.audit_admin_read(text)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.audit_upkeep_run()': { owner: 'dog_owner', callers: 'dog_app' },
+  // 108, audit logging's second part (AL11 to AL15): the halt and the alerts (triggers), a chain break, the timer's
+  // chain run, the copy's claim and report, the weekly review, the failure report, the status, and resuming after a
+  // break; the day's digest goes into the public log as the log's own role.
+  'app.audit_halt()': { owner: 'dog_owner', callers: '' },
+  'app.audit_alert()': { owner: 'dog_owner', callers: '' },
+  'app.audit_chain_break(bigint, uuid, text)': { owner: 'dog_owner', callers: '' },
+  'app.audit_chain_run()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.audit_chain_resume(text)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.audit_failure_note(text, text)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.audit_copy_claim(integer)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.audit_copy_result(bigint, bigint, boolean, text, jsonb, uuid[])': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.audit_status()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.audit_weekly_run()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.log_audit_digest(date, bigint, text)': { owner: 'dog_log', callers: 'dog_owner' },
   'app.rate_limit_hit(text, text, integer, integer)': 'dog_signin',
   'app.email_token_issue(text, text, text, smallint)': 'dog_signin',
   'app.email_token_redeem(text, text, boolean)': 'dog_signin',
@@ -847,13 +861,16 @@ const AUDIT_POLICIES = {
   audit_insert_heal: { cmd: 'a', using: '', check: "actor_kind=SELECTapp.actor_kind()ASactor_kindANDNOTactor_idISDISTINCTFROMSELECTapp.current_actor_id()AScurrent_actor_id" },
   audit_insert_owner: { cmd: 'a', using: '', check: "actor_kind=SELECTapp.actor_kind()ASactor_kindANDNOTactor_idISDISTINCTFROMSELECTapp.current_actor_id()AScurrent_actor_id" },
   // 030 (the CSO's review, S1): restrictive, so it only narrows the ones above. The site's roles can't record the two
-  // actions the behaviour watch turns into alerts on its own (a new administrator, a JEVs setting changed).
-  audit_insert_not_watched: { cmd: 'a', using: '', check: "action<>ALLARRAY['admin.set'::text,'jevs.setting'::text]", permissive: false,
+  // actions the behaviour watch turns into alerts on its own (a new administrator, a JEVs setting changed). 108: nor
+  // the audit chain's own records (a break and a resume), which only the owner role's functions write.
+  audit_insert_not_watched: { cmd: 'a', using: '', check: "action<>ALLARRAY['admin.set'::text,'jevs.setting'::text,'audit.chain_broken'::text,'audit.chain_resumed'::text]", permissive: false,
     roles: 'dog_app,dog_delegate,dog_erase,dog_signin' },
   // 032 (guardrails round 1): JEVs reads the promotion records only, for the never-break rule "every administrator was
   // made one through a recorded promotion" (app.invariants_check); the columns it may read are action, subject_kind
   // and subject_id, never who did it or the detail.
   audit_jevs_select: { cmd: 'r', using: "action='admin.set'::text", check: '', roles: 'dog_jevs' },
+  // 108 (AL12, AL13, AL15): the owner role reads the log to chain, copy and summarize it, through its own functions.
+  audit_owner_select: { cmd: 'r', using: 'true', check: '', roles: 'dog_owner' },
   // 051 (the administrator's console): the work module's role records each console read, as the one acting, and reads
   // only the rows the console's admins tab shows (administrators' actions, console reads, promotions, sign-ins). 088: it also records the AI classifier's flags (action review.flag), as the timer.
   audit_insert_console: { cmd: 'a', using: '', check: "((actor_kind = ( SELECT app.actor_kind() AS actor_kind)) AND (NOT (actor_id IS DISTINCT FROM ( SELECT app.current_actor_id() AS current_actor_id))) AND (((( SELECT app.actor_kind() AS actor_kind) = 'admin'::text) AND (action = 'console.read'::text)) OR (action = 'review.flag'::text)))", roles: 'dog_work' },
@@ -1076,6 +1093,11 @@ async function problems(sql, { snapshot } = {}) {
   for (const [tbl, name, type, fn, what] of [
     ['audit_log', 'audit_log_no_change', 26, 'audit_log_append_only', 'every update and delete statement'],
     ['audit_log', 'audit_log_no_truncate', 34, 'audit_log_append_only', 'every truncate statement'],
+    // 108 (AL12): the chain is append-only; a break is recorded once and resumed once; audited writes halt on a break.
+    ['audit_chain', 'audit_chain_no_change', 27, 'audit_chain_append_only', 'every updated or deleted chain link'],
+    ['audit_chain', 'audit_chain_no_truncate', 34, 'audit_chain_append_only', 'every truncate statement'],
+    ['audit_chain_breaks', 'audit_chain_breaks_guard', 27, 'audit_chain_breaks_guard', 'every updated or deleted break'],
+    ['audit_log', 'audit_log_halt', 7, 'audit_halt', 'every new audit record'],
     ['members', 'members_guard', 19, 'members_guard', 'every updated member row'],
     // PR 4: only a reviewer changes a post's status, along the allowed moves; flags close once, in the reviewer's name.
     ['posts', 'posts_review_guard', 19, 'posts_review_guard', 'every updated post row'],

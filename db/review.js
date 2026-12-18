@@ -140,10 +140,11 @@ async function decide(t, { post, decision, reason, note = null, sha256, seenMs =
     if (e.code === '42883') {
       try {
         const [r] = await t.savepoint((s) => s`select app.review_decide(${id}, ${d}) as status`);
-        // The fallback ran: say so in the log, the audit log and Aaron's notices (best effort; the decision stands).
+        // The fallback ran: say so in the log, the audit log and Aaron's notices. 108 (AL11): the audit record is in the
+        // decision's own transaction, so if it can't be written the decision doesn't stand; only the notice is best effort.
         console.error('review: decided without app.review_record (041 not applied yet)');
+        await t`insert into app.audit_log (action, subject_kind, subject_id, detail) values ('review.fallback', 'post', ${id}, ${t.json({ decision: d, reason: why })})`;
         await t.savepoint(async (s) => {
-          await s`insert into app.audit_log (action, subject_kind, subject_id, detail) values ('review.fallback', 'post', ${id}, ${s.json({ decision: d, reason: why })})`;
           await s`select app.notify(null, 'alert', 'A review decision was made the old way', ${'A decision on a post was made without its reason and hash being checked, because migration 041 isn\u2019t applied yet. Apply it; until then every decision does this.'}, '/admin/review', 'post', ${id}, ${'review:fallback:' + id + ':' + Date.now()})`;
         }).catch(() => {});
         return { status: r.status };
