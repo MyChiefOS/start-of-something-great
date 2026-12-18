@@ -192,7 +192,6 @@ export async function verifyBundle(bundle, opts = {}) {
   const net = typeof opts.fetch === 'function' ? opts.fetch : null;
   const push = (s) => { steps.push(s); if (opts.onStep) opts.onStep(s); return s; };
   const given = opts.memory && Number.isSafeInteger(opts.memory.size) ? opts.memory : null;
-  let memory = given;
   let note = null, pub = null, name = ORIGIN, seq = null, leaf = null, inCheckpoint = false, keyConfirmed = false, memoryOk = false;
   const soft = (msg) => Object.assign(new Error(msg), { soft: true });
   const getJson = async (url) => {

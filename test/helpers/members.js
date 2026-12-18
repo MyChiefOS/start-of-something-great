@@ -1,9 +1,10 @@
-// Members. Sign-in (PR 2) will call create(); everything here checks its inputs first (S8) and leaves the
-// decision about who may see or change a row to the database's policies (S1, S3).
+// Members, for the tests only (moved from db/members.js in the Dec 18 audit: no site code calls it; sign-in makes
+// members through app.sign_in). Everything here checks its inputs first (S8) and leaves the decision about who may see
+// or change a row to the database's policies (S1, S3), so the tests exercise those policies as the site's role.
 'use strict';
 
-const v = require('./validate');
-const audit = require('./audit');
+const v = require('../../db/validate');
+const audit = require('../../db/audit');
 
 const name = (s) => v.text('displayName', s, { max: 80 });
 
