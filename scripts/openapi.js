@@ -11,7 +11,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const OUT = path.join(ROOT, 'openapi.json');
 const ORIGIN = 'https://dayonegreat.com';
-const SKIP = new Set(['fund', 'payouts', 'payment', 'bounty', 'market', 'console', 'admin', 'decide', 'settle', 'review', 'remove', 'unlock']);
+const SKIP = new Set(['fund', 'payouts', 'payment', 'bounty', 'market', 'console', 'admin', 'decide', 'settle', 'review', 'remove', 'unlock', 'threats']);
 
 function described() {
   const src = fs.readFileSync(path.join(ROOT, 'api', 'work.js'), 'utf8');

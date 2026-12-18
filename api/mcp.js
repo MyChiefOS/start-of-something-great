@@ -29,6 +29,7 @@ const postsCache = new Map();
 function setReadPosts(fn) { readPosts = fn; postsCache.clear(); }
 const { shapeShipped, draftProposal } = require('./_proposals');
 const act = require('./_mcp-act');
+const egress = require('./_egress');
 const agentkey = require('../signin/agentkey');
 
 const MODERN = ['2026-07-28'];
@@ -271,6 +272,10 @@ async function runTool(msg, p, ctx) {
   }
   try {
     let data = await tool.run(p.arguments || {});
+    // 103: the output filter on the way out: keys in a published format, in text other people wrote, are hidden.
+    const f = egress.filterOut(data);
+    data = f.value;
+    if (f.hidden && data && typeof data === 'object' && !Array.isArray(data)) data = Object.assign({ output_filter: { keys_hidden: f.hidden } }, data);
     if (PUBLIC_FIELDS[tool.name] && data && typeof data === 'object' && !Array.isArray(data)) {
       data = Object.assign({ untrusted_fields: PUBLIC_FIELDS[tool.name] }, data);
     }

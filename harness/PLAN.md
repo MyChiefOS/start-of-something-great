@@ -385,3 +385,29 @@ Design: design/h0-layer-passes.md. Branch h0-layer-passes (steps 3a to 3d each p
 4d. **3j, before merge:** the CSO is ready only with its model on; otherwise findings and lateral alerts go to the person's inbox, now on /admin/review (GET /api/work/person, POST /api/work/person/decide).
 5. **Next:** Aaron's merge of PR #174; the PR; Aaron's merge; the migration through the protected workflow; proof live in OPERATIONS.md (a real submission's `route_trace` showing it in and back out); then H0b.
 6. **Open for Aaron:** routes for Third Look, healer appeals and posts (proposals in RK168); whether `unrouted_reads` goes off; turning the CSO's model on.
+
+### H1: reviewer trust (101; the H-series, relayed by the coordinator, Nov 29). Claude. Confidence medium.
+
+Branch h1-reviewer-trust, from resilience. Every feature on as merged (Aaron, Nov 28: launch code with features enabled); every check alerts, none switches a reviewer off or refuses work. Limits: RISKS.md RK171. Database guide: db/README.md, "Reviewer trust".
+
+1. **Built, tested locally:** migration 101 (canaries; two-vendor agreement on security findings with a timed hold; watch the watchers; the exhaustion guard; the threat wiki to the reviewers; the bench; learning from verdicts; signed verdicts under the H0 keys; pinning; the confirming audit), the timer's step in oversight/roles.js (`trust`), GET /api/work/trust and POST /api/work/trust/bench and /api/work/trust/pin (administrators), test/reviewer-trust.test.js (RT1 to RT15).
+2. **Fits H0 without a new hop:** a held security finding goes on by the reviewer's existing `security finding` route when released; a flood item past the share goes by the reviewer's existing `hold` route to Second Look; the second reading is written on the CSO's item, never a route of its own.
+3. **Choices made in building, for Aaron to confirm or change** (each a row in `app.reviewer_trust_settings`): a canary an hour per role; a 10-minute hold; the floor 80% over 7 days with at least 5 scored; silent after 6 hours; a 40-point mix shift; a share of 25 readings per account per role a day; 1 in 25 ok readings audited; 80 extra calls per role a day. The canary set (16 templates) is Claude's first. The H0 tests (test/layer-passes.test.js) turn the hold, the audit draws and canaries off so they test H0's hops alone.
+4. **Not built:** a section for reviewer trust on /admin/review (the summary is on GET /api/work/trust; alerts reach the administrators' notices as every other alert does).
+4b. **The review's fixes (Nov 29):** the blocking one (unrouted items past the share left unread) and four more, each with a test (RT16 to RT20).
+5. **Next:** the PR (the coordinator opens it); Aaron's merge; 101 through the protected workflow; proof live in OPERATIONS.md (a canary scored, a pin recorded, a seal verified on production).
+
+### H2: the security agents (102). Claude. Confidence medium.
+
+Design: design/h2-security-agents.md. Branch h2-security-agents (on h1-reviewer-trust; no PR yet, as the coordinator asked).
+
+1. **Built, tested locally:** migration 102 (six components with their own roles, keys and daily caps, all on; the sandbox schema; the keyed draw; the CSO's triage inside `cso_claim`), the timer step in api/cron.js, test/security-agents.test.js (SA1 to SA13; SA12 and SA13 from the review of 71bc98b: no agent announces to egress, and the auditor's cap counts only chosen items in keyed-draw order). Verified: those tests and test/layer-passes.test.js on local Postgres 16, over an uncommitted empty 101.
+2. **On H1:** rebased onto h1-reviewer-trust (101); H1's RT4 now expects the pen tester's first look, with the agreement kept on the item.
+3. **Next:** the PR (the coordinator opens it); an independent review (security); Aaron's merge; the migration through the protected workflow; proof live in OPERATIONS.md (`app.sec_status()` with runs today, and one routed finding's `route_trace`).
+4. **Open for Aaron:** the lead-agent reading (a cross-owner campaign correlator); the triage thresholds; the random auditor's rate (1 in 20).
+
+### H3: filters and memory (103; Aaron, Nov 28, relayed by the coordinator). Claude. Confidence medium. Stacked on H2 (102).
+
+1. **Built, tested locally (branch h3-filters-memory):** migration 103 (the injection classifier by example W60, intent drift W61, threat memory W62 in the Wall; the output filter on notices at egress and api/_egress.js on the MCP reading tools; the shared threat graph; the causal check on the CSO, which turns a "closed" into a person's exception when the chain escalates), GET /api/work/threats, test/filters-memory.test.js. All on at the merge; none calls a model. Limits: RISKS.md RK173.
+2. **Not built here:** a trained or embedding-based classifier (it would be a paid model call per text; the examples need none); the output filter on the site's own pages and non-MCP API routes (pages already mask keys); a page for the threat view (the API answers; /admin/review does not show it yet).
+3. **Next:** an independent review (security: it touches every text the Wall reads and every notice); Aaron's merge after 101 and 102; the migration through the protected workflow; live proof in OPERATIONS.md (a real W60 flag, a filter entry on the route chain, a CSO item with its causal chain).
