@@ -22,6 +22,7 @@ const v = require('./validate');
 const region = require('../signin/region');
 const { netKey, cookies } = require('../signin/http');
 const { sessionHash } = require('../signin/session');
+const rotation = require('../signin/rotation');
 const { maskContacts } = require('../api/_proposals');
 const { maskSecrets } = require('../api/_secrets');
 
@@ -249,11 +250,19 @@ function analyze(body) {
 // stored for it; it goes with the session.
 const RESIDENT = '__Host-dog_resident';
 const residentTag = (ipKey, hash) => crypto.createHmac('sha256', ipKey).update('resident ' + hash, 'utf8').digest('hex');
-function resident(req, ipKey) {
+// Dec 18 audit: during an IP_HASH_KEY rotation, a tag made with the previous key (IP_HASH_KEY_PREVIOUS) still counts,
+// and the use is counted and alerts past the overlap (signin/rotation.js); new tags are always made with the current key.
+function resident(req, ipKey, env = process.env) {
   const hash = sessionHash(req);
   const tag = cookies(req)[RESIDENT];
   if (!hash || typeof tag !== 'string' || tag.length !== 64) return false;
-  return crypto.timingSafeEqual(Buffer.from(tag), Buffer.from(residentTag(ipKey, hash)));
+  if (crypto.timingSafeEqual(Buffer.from(tag), Buffer.from(residentTag(ipKey, hash)))) return true;
+  const prev = rotation.previous(env, 'IP_HASH_KEY');
+  // Only beside the current key it was rotated from: a key passed in from elsewhere (a test's own) never pairs with it.
+  if (!prev || !Buffer.isBuffer(ipKey) || !Buffer.from(String(env.IP_HASH_KEY || ''), 'base64').equals(ipKey)) return false;
+  if (!crypto.timingSafeEqual(Buffer.from(tag), Buffer.from(residentTag(Buffer.from(prev, 'base64'), hash)))) return false;
+  rotation.used('IP_HASH_KEY', env);
+  return true;
 }
 // The network's keyed daily hash (the one rate limits already use), the country Vercel reports, and whether the
 // session's member confirmed where they live. Nothing else.
