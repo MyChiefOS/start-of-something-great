@@ -92,3 +92,13 @@ test('the launch path hides finished steps ("done: ..." or "replaced: ...") and 
   assert.match(w.text, /1\. Fixes 2 to 4 .* 2\. Earned Reach/);
   assert.ok(!/Go-live|Old plan/.test(w.text), 'finished steps are not listed: ' + w.text);
 });
+
+test('replaced and parked instructions are settled; open and unknown ones are shown, parked ones counted', () => {
+  const { evaluate } = require('../harness/check');
+  const md = "# Facts\n\n## Aaron's instructions (status)\n\n| Instruction | Date | Status |\n|---|---|---|\n" +
+    '| "a" | 2026-11-01 | replaced: zero payment |\n| "b" | 2026-11-01 | parked: on hold |\n| "c" | 2026-11-01 | open: no DMARC |\n| "d" | 2026-11-01 | unknown: not checked |\n';
+  const f = evaluate({ now: Date.parse('2026-12-18'), factsMd: md });
+  const w = f.find((x) => /instructions are not done/.test(x.text));
+  assert.ok(w && /"c"/.test(w.text) && /"d"/.test(w.text) && !/"a"/.test(w.text) && !/"b"/.test(w.text), w && w.text);
+  assert.ok(f.some((x) => /1 of Aaron's instructions are parked/.test(x.text)));
+});

@@ -1,5 +1,7 @@
 # The design handoff of Nov 5, 2026: what Aaron decided
 
+> **Status (noted Dec 18, 2026):** phases 1, 2 and 4 to 7 are built (#98 to #122); phase 3's key-file derivation was replaced for now by the PIN sign-in (#103, Aaron, Nov 5: "Use our auth system we currently have"); phase 8 stays on hold.
+
 Aaron attached this handoff on Nov 5, 2026 ("See work attached please code and incorporate the functionality. Don't break anything or half do things."). README.md, CODING_AGENT_SPEC.md and github.md in this folder are copied unchanged from it. The prototype, static pages and screenshots are not copied here: they hold sample figures, and served from this site they could be mistaken for real pages.
 
 Where Aaron's decisions below differ from the spec, his decisions win (harness/FACTS.md, CHARTER.md section 2).

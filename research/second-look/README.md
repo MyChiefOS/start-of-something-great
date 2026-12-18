@@ -1,5 +1,7 @@
 # Second Look
 
+> **Status (noted Dec 18, 2026):** built and live. v0 (#82) and v1 (#83) merged Oct 31; it went live with 047 (#115, Nov 7), deciding within its limits (CHARTER.md section 2), and reads tasks, submissions and dispute evidence since 070 (#139). The "Not built yet" below is the Oct 30 text.
+
 A very small, narrow model that takes a second look at what JEVs holds and may decide within limits: it may clear an
 easy held post, never hide, remove or ban anything (Aaron, Oct 30, 2026). Not built yet: the research, simulations and
 data pilot here come first, then a design for Aaron's approval.

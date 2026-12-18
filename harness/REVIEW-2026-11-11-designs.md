@@ -1,5 +1,7 @@
 # Security and intent review of two designs (Chief Security Officer role, Nov 11, 2026)
 
+> **Status (noted Dec 18, 2026):** history. Design 2 was built with these changes: MCP sign-in in #127 (no `register_agent` tool) and OAuth as its own PR, #138 (Nov 22). Design 1 is not built; the forwarding question is still open for Aaron (harness/PLAN.md).
+
 **Two of Aaron's instructions conflict in Design 1:** "Second and Third Look in the key broker" with no new project or key (harness/FACTS.md:366, 370), and route B's control 8, "Vercel's identity token never forwarded" (harness/REVIEW-2026-10-26.md:114; FACTS.md:350-351).
 
 Read-only; nothing was run or sent to production. Labels: **V** verified (file:line), **I** inferred, **U** unknown. "057" is db/migrations/057_access_holes.sql.
