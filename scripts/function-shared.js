@@ -111,7 +111,8 @@ function main() {
   const want = files();
   const stale = [];
   for (const f of want) {
-    const have = fs.existsSync(f.path) ? fs.readFileSync(f.path, 'utf8') : null;
+    let have = null;
+    try { have = fs.readFileSync(f.path, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     if (have === f.text) continue;
     stale.push(path.relative(REPO, f.path));
     if (!check) { fs.mkdirSync(path.dirname(f.path), { recursive: true }); fs.writeFileSync(f.path, f.text); }
