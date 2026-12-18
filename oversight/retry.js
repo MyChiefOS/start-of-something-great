@@ -88,6 +88,9 @@ const post = (bearer, payload) => ({ method: 'POST', redirect: 'error',
 async function modelCall(fetchImpl, { models, token, payload, timeoutMs, waitMs = WAIT_MS, env = process.env, onRetry = null }) {
   // The role's own model goes as the database named it (as before 100); a backup must look like a model ID.
   const given = Array.isArray(models) ? models : [];
+  // CWE-1333 false positive: MODEL_ID is anchored with two single character classes split by a literal "/", so it runs in
+  // linear time, and each input is at most 80 characters before it is tested.
+  // nosemgrep: ajinabraham.njsscan.dos.regex_dos.regex_dos
   const list = [...new Set(given.filter((m, i) => typeof m === 'string' && m.length >= 1 && m.length <= 80 && (i === 0 || MODEL_ID.test(m))))].slice(0, MAX_CHAIN);
   const tried = [];
   if (typeof token === 'string' && token.length >= 20) {
