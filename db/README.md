@@ -914,7 +914,7 @@ Then run `node scripts/function-digests.js`, which fills the block, and `node sc
 
 ## Rotating the fingerprint key (109) and the remaining-work measures (110)
 
-Built in the remaining-work PR (branch `remaining-b`) (Aaron, Dec 18: "I want a full inventory of what is remaining. I want a large PR that addresses it all."). Built and tested, not proven live.
+Built in the remaining-work PR (branch `remaining-dec18`) (Aaron, Dec 18: "I want a full inventory of what is remaining. I want a large PR that addresses it all."). Built and tested, not proven live.
 
 - **109, fingerprint key rotation.** `keyops.fingerprint_key_rotate(days)` and `keyops.fingerprint_key_rotation_end()`, as 106 does for the site keys. `app.code_signins` and `app.file_keys` keep the key number, a second username and key-file hash under the previous key, and the claimant's fingerprints under every key (newest first); empty means key 1, so 023's rows are unchanged. New: `app.code_issue` (8 arguments), `app.code_claim_keys` (the gate's), `app.file_sign_in_pin` (17 arguments; 037's 13-argument call stays and calls it with key 1), `app.fingerprint_key_counts()`. Replaced: `app.code_sign_in`, `app.code_sign_in_pin`, `app.browser_sign_in` (keeps the account's own key number), and 060's `app.gh_bans_apply` and `app.gh_site_banned` (fingerprints under every key). Tests: test/fingerprint-rotation.test.js FR1 to FR6.
 - **110, sign-in rate.** `app.signin_steps` (day, lane, step, count; nothing else), written by `app.signin_step` from each answer of signin/flow.js's three ways in, and by a trigger when the gate claims a code; `app.signin_rate(days)` for /admin/controls and /api/ready (each lane's tries, finished, rate and Wilson 95% lower bound). FR7.

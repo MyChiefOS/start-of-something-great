@@ -235,6 +235,7 @@ revoke create on schema app from dog_signin;
 -- ---- 4. The component functions' digests (107's way) ----
 -- pins:begin (written by scripts/function-digests.js from db/component-digests.json; do not edit)
 insert into app.route_fn_expected (component, digest) values
+  ('audit_copy', 'dc65acc7ebb55269abd150bc2d012a1688451b4b1d3bb67c741c1a5a97c34605'),
   ('classifier', '5daa52740683ace950d720e7afb50dc48b7bbcf020fb02be66b707f5e28e0082'),
   ('cso', 'a481ac37df7dadd89ff2d8e4529826d4bc71fdb9130301b6128169c86bc45ff4'),
   ('exploit_researcher', '345546ae91d4f33e7ae85db63d81f425c942a4c7cd50bb53f47420d3a8be61cd'),

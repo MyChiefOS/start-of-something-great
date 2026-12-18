@@ -13,6 +13,7 @@
 //   oidc.vercel.com                    Vercel's identity token keys (db/sitekeys.js, the identity token check)
 //   nksagchwpyljvjiwolmp.supabase.co   our Supabase project: the key broker, the component functions, dog-pay
 //   api.osv.dev                        the dependency check (db/workjobs.js osvFlags)
+//   vercel.com                         Vercel's Blob API: the audit log's private copy (oversight/auditcopy.js, 108 AL13)
 //   and the hosts of SIEM_URL and MODEL_BACKUP_URL, when Aaron sets them (https only).
 // Left off on purpose: Amazon's email and notification hosts (email is off, Aaron Oct 30: the outbound allowlist leaves
 // Amazon's email host off) and X's (X sign-in is off): used, they still work, and they alert.
@@ -23,7 +24,7 @@
 'use strict';
 
 const HOSTS = ['dayonegreat.com', 'api.github.com', 'github.com', 'raw.githubusercontent.com', 'ai-gateway.vercel.sh', 'oidc.vercel.com',
-  'nksagchwpyljvjiwolmp.supabase.co', 'api.osv.dev'];
+  'nksagchwpyljvjiwolmp.supabase.co', 'api.osv.dev', 'vercel.com'];
 const SETTINGS = ['SIEM_URL', 'MODEL_BACKUP_URL'];
 const WARN_EVERY_MS = 3600 * 1000;
 const MAX_NAMES = 20;

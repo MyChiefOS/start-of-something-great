@@ -430,7 +430,7 @@
     },
     {
       "version": "108_audit_logging_part2",
-      "sha256": "c40ee09ae4df9a9e99f7815a271df7bbdc989ef895fd741b035e6c4b96901869"
+      "sha256": "871fcddc0cc0eaaa740355202eb82979f11e6ebab6b1ac351ef503ce16d72686"
     },
     {
       "version": "109_fingerprint_key_rotation",
@@ -438,7 +438,7 @@
     },
     {
       "version": "110_signin_rate_spend_keys",
-      "sha256": "421288506e1efea7d7d03fd66133ed35f1963885adbc6b634d4ce0098416857f"
+      "sha256": "5df3406a73dbff537fed2aec274840ce6a1b1f59fa81793fecda0cc6267f1c6a"
     }
   ]
 }

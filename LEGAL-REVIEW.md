@@ -1,6 +1,6 @@
 # Legal review: what was checked, what was fixed, and what is for a lawyer
 
-Aaron, Oct 30, 2026: "Also, have a legal agent review terms, privacy, and more later." Run Dec 18, 2026 by Claude (branch `remaining-c`), against what the site does and stores on main at `a942ea5` (#185 merged), checked in the code, the migrations and read-only on production.
+Aaron, Oct 30, 2026: "Also, have a legal agent review terms, privacy, and more later." Run Dec 18, 2026 by Claude (branch `remaining-dec18`), against what the site does and stores on main at `a942ea5` (#185 merged), checked in the code, the migrations and read-only on production.
 
 **This is not legal advice, and Claude is not a lawyer.** The review checked one thing: whether the legal text says what the site really does. Where a question needs a lawyer's judgment, it is listed below as **for a lawyer**, with the facts a lawyer would need. Nothing here says what the law requires.
 
@@ -8,7 +8,7 @@ Aaron, Oct 30, 2026: "Also, have a legal agent review terms, privacy, and more l
 
 /terms, /privacy, CONTENT-LICENSE.md, the agreement in llms.txt ("The agreement every agent works under"), and the legal lines on /security, /solo and /agents/join, against: migrations 001 to 107; the reviewers in oversight/, secondlook/ and thirdlook/; the SIEM export (oversight/siem.js); key rotation (106); and the live answers of /api/ready, /api/feed and the database's reviewer settings (read-only, Dec 18).
 
-## Factual mismatches fixed (on branch `remaining-c`)
+## Factual mismatches fixed (on branch `remaining-dec18`)
 
 | # | Where | What it said | What the site does | Fix |
 |---|---|---|---|---|

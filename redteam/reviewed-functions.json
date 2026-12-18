@@ -378,6 +378,6 @@
   },
   "signin_step": {
     "kind": "before sign-in, by design",
-    "why": "110: adds one to today's count for a lane and outcome from a fixed list; it stores no person, address or hash, and a caller holding the site's role can only inflate counts, which mislead nobody about anyone (RISKS.md RK177)."
+    "why": "110: adds one to today's count for a lane and outcome from a fixed list; it stores no person, address or hash, and a caller holding the site's role can only inflate counts, which mislead nobody about anyone (RISKS.md RK181)."
   }
 }
