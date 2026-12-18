@@ -63,14 +63,37 @@ test('FWL5: over the rate, 429 with try again; never a lockout (the next minute 
   assert.strictEqual(fw.decide(req({ ip }), { now: LATER + 60000, since: SINCE }).action, 'allow');
 });
 
-test('FWL5b (083 review): the rate map is dropped each minute, bounded, and an IPv6 /64 counts as one', () => {
+// Dec 18 audit: FWL5b timed the loop against the wall clock, which a slow or busy CI runner can fail. It now counts what
+// the firewall does: the map's size against MAX_TRACKED, and the Map operations one request costs. A scan of the map,
+// an eviction loop or any per-request work that grows with the map shows as a count, the same on every machine.
+const MAP_OPS = ['get', 'set', 'has', 'delete', 'clear', 'forEach', 'keys', 'values', 'entries', Symbol.iterator];
+const ITERATE = new Set(['forEach', 'keys', 'values', 'entries', Symbol.iterator]);
+function mapOps(fn) {
+  const counts = { all: 0, iterate: 0 };
+  const saved = MAP_OPS.map((m) => [m, Map.prototype[m]]);
+  for (const [m, orig] of saved) {
+    Map.prototype[m] = function (...a) { counts.all++; if (ITERATE.has(m)) counts.iterate++; return orig.apply(this, a); };
+  }
+  try { fn(); } finally { for (const [m, orig] of saved) Map.prototype[m] = orig; }
+  return counts;
+}
+
+test('FWL5b (083 review): the rate map is dropped each minute, bounded, an IPv6 /64 counts as one, and a request costs the same however full the map is', () => {
   assert.strictEqual(fw.rateKey('2001:db8:1:2:aaaa::1'), fw.rateKey('2001:db8:1:2:bbbb::9'));
-  const t0 = process.hrtime.bigint();
-  for (let i = 0; i < 60000; i++) fw.decide(req({ ip: '2001:db8:' + i.toString(16) + '::1' }), { now: LATER + 120000, since: SINCE });
-  assert.ok(Number(process.hrtime.bigint() - t0) / 1e6 < 3000, '60,000 new addresses in one minute stay fast');
-  const t1 = process.hrtime.bigint();
-  for (let i = 0; i < 1000; i++) fw.decide(req({ ip: '198.51.100.' + (i & 255) }), { now: LATER + 120000, since: SINCE });
-  assert.ok(Number(process.hrtime.bigint() - t1) / 1e6 < 200, 'later requests aren\'t slowed');
+  const minute = LATER + 240000;
+  const first = mapOps(() => fw.decide(req({ ip: '2001:db8:ffff::1' }), { now: minute, since: SINCE }));
+  assert.ok(fw.rateStats().tracked <= 2, 'a new minute starts with an empty map');
+  for (let i = 0; i < 60000; i++) fw.decide(req({ ip: '2001:db8:' + i.toString(16) + '::1' }), { now: minute, since: SINCE });
+  assert.strictEqual(fw.rateStats().tracked, fw.MAX_TRACKED, '60,000 new addresses in one minute: the map stops at MAX_TRACKED');
+  const full = mapOps(() => fw.decide(req({ ip: '2001:db8:fffe::1' }), { now: minute, since: SINCE }));
+  const known = mapOps(() => fw.decide(req({ ip: '198.51.100.1' }), { now: minute, since: SINCE }));
+  assert.strictEqual(fw.rateStats().tracked, fw.MAX_TRACKED, 'still bounded');
+  assert.ok(full.all <= first.all && known.all <= first.all, 'no more work with a full map: ' + JSON.stringify({ first, full, known }));
+  assert.strictEqual(full.iterate, first.iterate, 'the map is never scanned');
+  assert.ok(first.all <= 12, 'a handful of lookups a request: ' + first.all);
+  fw.decide(req({ ip: '198.51.100.2' }), { now: minute + 60000, since: SINCE });
+  assert.ok(fw.rateStats().tracked <= 2, 'dropped whole when the minute turns');
+  assert.strictEqual(fw.rateStats().minute, Math.floor((minute + 60000) / 60000));
 });
 
 test('FWL6: every rule but the country logs only for its first week, then enforces by itself', () => {
