@@ -131,7 +131,11 @@ async function modelCall(fetchImpl, { models, token, payload, timeoutMs, waitMs 
   if (b) {
     const name = 'backup:' + b.model;
     if (tried.length && onRetry) { try { await onRetry(); } catch { /* best effort */ } }
-    const got = await gatewayCall(fetchImpl, b.url, post(b.key, payload(b.model)), timeoutMs, { waitMs, onRetry });
+    const body = payload(b.model);
+    // OpenRouter (Aaron, Dec 19): ask it to route only to providers that don't keep or train on what we send, so
+    // /privacy's promise holds whatever the account's own privacy settings say.
+    if (new URL(b.url).hostname === 'openrouter.ai') body.provider = { data_collection: 'deny' };
+    const got = await gatewayCall(fetchImpl, b.url, post(b.key, body), timeoutMs, { waitMs, onRetry });
     if (got.error === 'run deadline') return { error: got.error, used: null, tried };
     if (got.r && got.r.status === 200) return { r: got.r, used: name.slice(0, 80), path: 'backup', tried };
     tried.push({ model: name.slice(0, 80), why: got.error || 'backup ' + got.r.status });

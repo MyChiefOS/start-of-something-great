@@ -13,7 +13,8 @@ const ok = (content) => res(200, { choices: [{ message: { content } }] });
 function fake(seq) {
   const calls = [];
   const fn = async (url, init) => {
-    calls.push({ url, model: JSON.parse(init.body).model, auth: init.headers.authorization });
+    const b = JSON.parse(init.body);
+    calls.push({ url, model: b.model, auth: init.headers.authorization, provider: b.provider });
     const next = seq[Math.min(calls.length - 1, seq.length - 1)];
     if (next instanceof Error) throw next;
     return next;
@@ -65,6 +66,18 @@ test('RS4: the gateway unreachable (network, timeout) or the token refused (401)
     assert.ok(got.error);
     assert.ok(f.calls.every((c) => c.model === CHAIN[0]), 'no other gateway model was tried');
   }
+});
+
+test('RS5b: on OpenRouter the backup call asks for providers that neither keep nor train on the text; other hosts get no extra field', async () => {
+  const or = { ...BACKUP, MODEL_BACKUP_URL: 'https://openrouter.ai/api/v1/chat/completions', MODEL_BACKUP_MODEL: 'thinkingmachines/inkling-small' };
+  const f = fake([new Error('reset'), new Error('reset'), ok('{}')]);
+  const got = await modelCall(f, { models: CHAIN, token, payload, timeoutMs: 1000, waitMs: 0, env: or });
+  assert.strictEqual(got.path, 'backup');
+  assert.deepStrictEqual(f.calls[f.calls.length - 1].provider, { data_collection: 'deny' });
+  assert.ok(f.calls.slice(0, -1).every((c) => c.provider === undefined), 'the gateway calls are unchanged');
+  const g = fake([new Error('reset'), new Error('reset'), ok('{}')]);
+  await modelCall(g, { models: CHAIN, token, payload, timeoutMs: 1000, waitMs: 0, env: BACKUP });
+  assert.strictEqual(g.calls[g.calls.length - 1].provider, undefined);
 });
 
 test('RS5: the second path, when configured, answers after the gateway fails, with its own key and model', async () => {
