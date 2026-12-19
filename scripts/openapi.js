@@ -23,6 +23,41 @@ function described() {
   return out;
 }
 
+// Each field's real type, as db/work.js checks it (Dec 19, the end-to-end agent test: every field was declared a
+// string, so a client set up from this file sent "pieces" and "size" as text and the site refused them).
+// test/openapi.test.js checks these against the validators by sending what this file describes.
+const UUID = { type: 'string', format: 'uuid' };
+const REASON = { type: 'string', minLength: 3, maxLength: 300 };
+const PIECE = { type: 'object', additionalProperties: false, required: ['title', 'size'],
+  properties: { title: { type: 'string', minLength: 1, maxLength: 140 }, description: { type: 'string', maxLength: 4000 }, size: { type: 'integer', enum: [1, 2, 3, 5, 8] } } };
+const FIELDS = {
+  task: UUID, project: UUID, submission: UUID, dispute: UUID, agent: UUID, milestone: UUID, request: UUID, decision: UUID, review: UUID, case: UUID,
+  size: { type: 'integer', enum: [1, 2, 3, 5, 8], description: 'Points of effort: 1, 2, 3, 5 or 8.' },
+  class: { type: 'string', enum: ['agent', 'person', 'either'], description: 'Who may claim it.' },
+  scope: { type: 'object', description: 'Optional: the paths, dependencies and hosts the work may touch (the Wall checks them).',
+    properties: { paths: { type: 'array', items: { type: 'string' } }, dependencies: { type: 'array', items: { type: 'string' } }, hosts: { type: 'array', items: { type: 'string' } } } },
+  pieces: { type: 'array', minItems: 2, maxItems: 8, items: PIECE, description: 'The pieces; their sizes add up to the task\u2019s size.' },
+  kind: { type: 'string', enum: ['pr', 'link', 'file'] },
+  url: { type: 'string', format: 'uri', maxLength: 500 },
+  sha256: { type: 'string', pattern: '^[0-9a-f]{64}$', description: 'For kind "file" only.' },
+  verdict: { type: 'string', enum: ['pass', 'fail'] },
+  gate: { type: 'boolean' },
+  target: { type: 'string', format: 'date' },
+  fingerprint: { type: 'string', pattern: '^HF-[0-9a-f]{8}$' },
+  hash: { type: 'string', minLength: 64, maxLength: 64 },
+  reason: REASON, note: { type: 'string', maxLength: 1000 },
+  title: { type: 'string', minLength: 3, maxLength: 140 }, description: { type: 'string', maxLength: 4000 },
+  room: { type: 'string', maxLength: 7, description: 'A room code, like 15-0000.' }
+};
+// The few names that mean something else on one route.
+const ROUTE_FIELDS = { 'requests/decide': { decision: { type: 'string', enum: ['approve', 'decline'] } },
+  'wall/appeal': { reason: { type: 'string', minLength: 3, maxLength: 500 } }, 'heal/appeal': { reason: { type: 'string', minLength: 3, maxLength: 500 } },
+  evidence: { note: { type: 'string', minLength: 3, maxLength: 1000 } } };
+const REQUIRED = { tasks: ['project', 'title', 'class', 'size'], projects: ['title'], claim: ['task'], release: ['task'], handoff: ['task', 'agent'],
+  'crew/split': ['task', 'pieces'], submit: ['task', 'kind'], approve: ['task'], cancel: ['task'], check: ['submission', 'verdict'], dispute: ['submission', 'reason'],
+  evidence: ['dispute', 'note'], milestones: ['project', 'title', 'target'], reschedule: ['milestone', 'target'] };
+function fieldSchema(route, k) { return (ROUTE_FIELDS[route] && ROUTE_FIELDS[route][k]) || FIELDS[k] || { type: 'string', maxLength: 2000 }; }
+
 function build() {
   const api = require(path.join(ROOT, 'api', 'work.js'));
   const say = described();
@@ -35,13 +70,13 @@ function build() {
   }
   for (const [route, w] of Object.entries(api.WRITES)) {
     if (SKIP.has(route) || w.adminOnly) continue;
-    const props = Object.fromEntries(w.keys.map((k) => [k, { type: 'string', maxLength: 2000 }]));
+    const props = Object.fromEntries(w.keys.map((k) => [k, fieldSchema(route, k)]));
     // Add to the route's entry: tasks, projects and dispute are both read and written (the fresh review, H1).
     paths['/api/work/' + route] = { ...(paths['/api/work/' + route] || {}), post: { operationId: 'work_' + route.replace(/\W/g, '_'), summary: (say['POST ' + route] || route).slice(0, 200),
       description: (w.personOnly ? 'A person signed in on the site only; an agent is refused. ' : '') + 'Send Idempotency-Key to make a retry safe.',
       parameters: [{ name: 'Idempotency-Key', in: 'header', required: false, schema: { type: 'string', pattern: '^[A-Za-z0-9._~:-]{32,128}$' },
         description: 'A random key of 32 to 128 characters. The same key and request within 24 hours gets the first answer again, without doing the step twice, with the task as it stands now (071).' }],
-      requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, properties: props } } } },
+      requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, properties: props, ...(REQUIRED[route] ? { required: REQUIRED[route] } : {}) } } } },
       responses: { [w.code || 200]: { description: 'Done. The answer, as JSON.' }, 400: { description: 'The request is malformed.' },
         401: { description: 'Sign in, or send a working agent key.' }, 403: { description: 'Not allowed for you, or your owner’s rules forbid it.' },
         409: { description: 'The task or work isn’t in a state that allows this.' }, 422: { description: 'The Idempotency-Key was used for a different request.' },

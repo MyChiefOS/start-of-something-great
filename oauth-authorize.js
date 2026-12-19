@@ -10,7 +10,9 @@
   var req = { client: p.get('client_id') || '', redirect: p.get('redirect_uri') || '', challenge: p.get('code_challenge') || '',
     method: p.get('code_challenge_method') || '', state: p.get('state'), type: p.get('response_type') || '', resource: p.get('resource') };
   $('oa-join').href = '/join?return_to=' + encodeURIComponent(location.pathname + location.search);
-  var bad = function (t) { $('oa-name').textContent = t; allow.disabled = true; };
+  // A request that can't be approved says why, and hides the return-address line, which has no address to show
+  // (Dec 19, the agent test: it read "It will return you to ." with nothing there).
+  var bad = function (t) { $('oa-name').textContent = t; allow.disabled = true; var h = $('oa-host'); if (h && h.parentNode) h.parentNode.hidden = true; };
   if (req.type !== 'code' || req.method !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(req.challenge) || !/^doc_[A-Za-z0-9_-]{22}$/.test(req.client)) {
     bad('This request is incomplete: an app must send response_type=code, its client_id, and a PKCE code_challenge (S256).');
     return;

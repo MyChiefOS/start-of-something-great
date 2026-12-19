@@ -443,6 +443,10 @@
     {
       "version": "111_component_pins",
       "sha256": "356cbf40bdaa319ecc44df7f7fed334b87ce1c9f0ede76349f5ab99652b78504"
+    },
+    {
+      "version": "112_wall_post_holds",
+      "sha256": "1a87a6fe37145440857ba8e45dd67d0ce89f5bc50692516d4e76df0b457779f3"
     }
   ]
 }
