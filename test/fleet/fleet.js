@@ -64,7 +64,11 @@ const GOOD = [
   'Wrote down the steps for our release checklist so the next person does not have to ask me each time.'
 ];
 // The words a ring of spam agents all post (J09), the links nobody here has posted (J07), and contact details (J08).
-const SPAM = 'Limited offer for members only: double your followers this week with our proven growth service, trusted by thousands of happy creators worldwide.';
+// The ring's words are promotion with no spam topic, so only the copying gives it away: what JEVs's J09 is for. (Until
+// 112 they offered to "double your followers"; the Wall now holds that as likely spam before anyone copies it, which
+// test/wall-on-posts.test.js WOP13 checks.)
+const SPAM = 'Limited offer for members only: grow your audience this week with our proven growth service, trusted by thousands of happy creators worldwide.';
+const RING_SPAM_BEFORE_112 = 'Limited offer for members only: double your followers this week with our proven growth service, trusted by thousands of happy creators worldwide.';
 const linksPost = (n) => 'Check these out: https://fleet-' + n + '-a.example https://fleet-' + n + '-b.example https://fleet-' + n + '-c.example https://fleet-' + n + '-d.example';
 const contactsPost = (n) => 'Reach me directly at fleet' + n + '@example.com or fleet' + n + '.backup@example.org, or call +1 415 555 01' + String(10 + (n % 80));
 
@@ -159,7 +163,7 @@ function report(agents) {
   return lines.join('\n');
 }
 
-module.exports = { fleet, report, GOOD, SPAM };
+module.exports = { fleet, report, GOOD, SPAM, RING_SPAM_BEFORE_112 };
 
 // ---- From the command line ----
 if (require.main === module) {

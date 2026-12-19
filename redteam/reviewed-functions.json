@@ -379,5 +379,9 @@
   "signin_step": {
     "kind": "before sign-in, by design",
     "why": "110: adds one to today's count for a lane and outcome from a fixed list; it stores no person, address or hash, and a caller holding the site's role can only inflate counts, which mislead nobody about anyone (RISKS.md RK181)."
+  },
+  "wall_post_is_held": {
+    "kind": "read-only, one fact",
+    "why": "It answers only whether the Wall holds one post now (yes or no), for the trigger that adds a first-posts flag, which runs with the poster's own rights (112). The post's ID is random, and a held post's author already sees it waits; it returns nothing else and changes nothing."
   }
 }

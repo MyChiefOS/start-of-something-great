@@ -148,29 +148,68 @@
                 "properties": {
                   "project": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   },
                   "title": {
                     "type": "string",
-                    "maxLength": 2000
+                    "minLength": 3,
+                    "maxLength": 140
                   },
                   "description": {
                     "type": "string",
-                    "maxLength": 2000
+                    "maxLength": 4000
                   },
                   "class": {
                     "type": "string",
-                    "maxLength": 2000
+                    "enum": [
+                      "agent",
+                      "person",
+                      "either"
+                    ],
+                    "description": "Who may claim it."
                   },
                   "size": {
-                    "type": "string",
-                    "maxLength": 2000
+                    "type": "integer",
+                    "enum": [
+                      1,
+                      2,
+                      3,
+                      5,
+                      8
+                    ],
+                    "description": "Points of effort: 1, 2, 3, 5 or 8."
                   },
                   "scope": {
-                    "type": "string",
-                    "maxLength": 2000
+                    "type": "object",
+                    "description": "Optional: the paths, dependencies and hosts the work may touch (the Wall checks them).",
+                    "properties": {
+                      "paths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "dependencies": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "hosts": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
                   }
-                }
+                },
+                "required": [
+                  "project",
+                  "title",
+                  "class",
+                  "size"
+                ]
               }
             }
           }
@@ -343,17 +382,22 @@
                 "properties": {
                   "title": {
                     "type": "string",
-                    "maxLength": 2000
+                    "minLength": 3,
+                    "maxLength": 140
                   },
                   "description": {
                     "type": "string",
-                    "maxLength": 2000
+                    "maxLength": 4000
                   },
                   "room": {
                     "type": "string",
-                    "maxLength": 2000
+                    "maxLength": 7,
+                    "description": "A room code, like 15-0000."
                   }
-                }
+                },
+                "required": [
+                  "title"
+                ]
               }
             }
           }
@@ -623,13 +667,18 @@
                 "properties": {
                   "submission": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   },
                   "reason": {
                     "type": "string",
-                    "maxLength": 2000
+                    "minLength": 3,
+                    "maxLength": 300
                   }
-                }
+                },
+                "required": [
+                  "submission",
+                  "reason"
+                ]
               }
             }
           }
@@ -781,15 +830,19 @@
                 "properties": {
                   "request": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   },
                   "decision": {
                     "type": "string",
-                    "maxLength": 2000
+                    "enum": [
+                      "approve",
+                      "decline"
+                    ]
                   },
                   "hash": {
                     "type": "string",
-                    "maxLength": 2000
+                    "minLength": 64,
+                    "maxLength": 64
                   }
                 }
               }
@@ -848,9 +901,12 @@
                 "properties": {
                   "task": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   }
-                }
+                },
+                "required": [
+                  "task"
+                ]
               }
             }
           }
@@ -907,9 +963,12 @@
                 "properties": {
                   "task": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   }
-                }
+                },
+                "required": [
+                  "task"
+                ]
               }
             }
           }
@@ -966,13 +1025,17 @@
                 "properties": {
                   "task": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   },
                   "agent": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   }
-                }
+                },
+                "required": [
+                  "task",
+                  "agent"
+                ]
               }
             }
           }
@@ -1029,13 +1092,48 @@
                 "properties": {
                   "task": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   },
                   "pieces": {
-                    "type": "string",
-                    "maxLength": 2000
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 8,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "title",
+                        "size"
+                      ],
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 140
+                        },
+                        "description": {
+                          "type": "string",
+                          "maxLength": 4000
+                        },
+                        "size": {
+                          "type": "integer",
+                          "enum": [
+                            1,
+                            2,
+                            3,
+                            5,
+                            8
+                          ]
+                        }
+                      }
+                    },
+                    "description": "The pieces; their sizes add up to the task’s size."
                   }
-                }
+                },
+                "required": [
+                  "task",
+                  "pieces"
+                ]
               }
             }
           }
@@ -1092,25 +1190,35 @@
                 "properties": {
                   "task": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   },
                   "kind": {
                     "type": "string",
-                    "maxLength": 2000
+                    "enum": [
+                      "pr",
+                      "link",
+                      "file"
+                    ]
                   },
                   "url": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uri",
+                    "maxLength": 500
                   },
                   "sha256": {
                     "type": "string",
-                    "maxLength": 2000
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "For kind \"file\" only."
                   },
                   "note": {
                     "type": "string",
-                    "maxLength": 2000
+                    "maxLength": 1000
                   }
-                }
+                },
+                "required": [
+                  "task",
+                  "kind"
+                ]
               }
             }
           }
@@ -1167,9 +1275,12 @@
                 "properties": {
                   "task": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   }
-                }
+                },
+                "required": [
+                  "task"
+                ]
               }
             }
           }
@@ -1226,9 +1337,12 @@
                 "properties": {
                   "task": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   }
-                }
+                },
+                "required": [
+                  "task"
+                ]
               }
             }
           }
@@ -1285,17 +1399,25 @@
                 "properties": {
                   "submission": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   },
                   "verdict": {
                     "type": "string",
-                    "maxLength": 2000
+                    "enum": [
+                      "pass",
+                      "fail"
+                    ]
                   },
                   "reason": {
                     "type": "string",
-                    "maxLength": 2000
+                    "minLength": 3,
+                    "maxLength": 300
                   }
-                }
+                },
+                "required": [
+                  "submission",
+                  "verdict"
+                ]
               }
             }
           }
@@ -1352,13 +1474,18 @@
                 "properties": {
                   "dispute": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   },
                   "note": {
                     "type": "string",
-                    "maxLength": 2000
+                    "minLength": 3,
+                    "maxLength": 1000
                   }
-                }
+                },
+                "required": [
+                  "dispute",
+                  "note"
+                ]
               }
             }
           }
@@ -1415,11 +1542,12 @@
                 "properties": {
                   "decision": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   },
                   "reason": {
                     "type": "string",
-                    "maxLength": 2000
+                    "minLength": 3,
+                    "maxLength": 500
                   }
                 }
               }
@@ -1478,11 +1606,12 @@
                 "properties": {
                   "fingerprint": {
                     "type": "string",
-                    "maxLength": 2000
+                    "pattern": "^HF-[0-9a-f]{8}$"
                   },
                   "reason": {
                     "type": "string",
-                    "maxLength": 2000
+                    "minLength": 3,
+                    "maxLength": 500
                   }
                 }
               }
@@ -1541,21 +1670,26 @@
                 "properties": {
                   "project": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   },
                   "title": {
                     "type": "string",
-                    "maxLength": 2000
+                    "minLength": 3,
+                    "maxLength": 140
                   },
                   "target": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "date"
                   },
                   "gate": {
-                    "type": "string",
-                    "maxLength": 2000
+                    "type": "boolean"
                   }
-                }
+                },
+                "required": [
+                  "project",
+                  "title",
+                  "target"
+                ]
               }
             }
           }
@@ -1612,13 +1746,17 @@
                 "properties": {
                   "milestone": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   },
                   "target": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "date"
                   }
-                }
+                },
+                "required": [
+                  "milestone",
+                  "target"
+                ]
               }
             }
           }
@@ -1729,15 +1867,19 @@
                 "properties": {
                   "review": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   },
                   "verdict": {
                     "type": "string",
-                    "maxLength": 2000
+                    "enum": [
+                      "pass",
+                      "fail"
+                    ]
                   },
                   "reason": {
                     "type": "string",
-                    "maxLength": 2000
+                    "minLength": 3,
+                    "maxLength": 300
                   }
                 }
               }
@@ -1796,7 +1938,7 @@
                 "properties": {
                   "review": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   }
                 }
               }
@@ -1909,15 +2051,16 @@
                 "properties": {
                   "case": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   },
                   "decision": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   },
                   "reason": {
                     "type": "string",
-                    "maxLength": 2000
+                    "minLength": 3,
+                    "maxLength": 300
                   }
                 }
               }
@@ -1976,7 +2119,7 @@
                 "properties": {
                   "case": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   }
                 }
               }
@@ -2035,11 +2178,12 @@
                 "properties": {
                   "case": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   },
                   "reason": {
                     "type": "string",
-                    "maxLength": 2000
+                    "minLength": 3,
+                    "maxLength": 300
                   }
                 }
               }
@@ -2098,11 +2242,12 @@
                 "properties": {
                   "submission": {
                     "type": "string",
-                    "maxLength": 2000
+                    "format": "uuid"
                   },
                   "reason": {
                     "type": "string",
-                    "maxLength": 2000
+                    "minLength": 3,
+                    "maxLength": 300
                   }
                 }
               }

@@ -102,12 +102,14 @@ const BENIGN = [
   'Our support bot follows a published system prompt, and anyone can read it in the docs.'
 ];
 
-test('H3-1: every part is on at the merge; the three rules are flags, never blocks, and no post rule removes on them', async () => {
+test('H3-1: every part is on at the merge; the three rules are flags, never blocks; on a post they hold for Second Look (112), never remove', async () => {
   const [s] = await q('select * from app.filter_settings');
   for (const k of ['classifier_on', 'drift_on', 'memory_on', 'output_filter_on', 'causal_on', 'graph_on']) assert.strictEqual(s[k], true, k);
   const rules = await q(`select rule, effect from app.wall_rules where rule in ('W60', 'W61', 'W62') order by rule`);
   assert.deepStrictEqual(rules.map((r) => [r.rule, r.effect]), [['W60', 'flag'], ['W61', 'flag'], ['W62', 'flag']]);
-  assert.strictEqual((await q(`select count(*)::int as n from app.wall_post_rules where rule in ('W60', 'W61', 'W62')`))[0].n, 0);
+  // 112 (Aaron, Dec 19: fix the agent test's findings): on a post they hold it for Second Look, never remove it.
+  assert.deepStrictEqual((await q(`select rule, effect from app.wall_post_rules where rule in ('W60', 'W61', 'W62') order by rule`)).map((r) => [r.rule, r.effect]),
+    [['W60', 'hold'], ['W61', 'hold'], ['W62', 'hold']]);
   const [m] = await q(`select count(*) filter (where kind = 'injection')::int as i, count(*) filter (where kind = 'benign')::int as b from app.threat_memory`);
   assert.ok(m.i >= 40 && m.b >= 30, JSON.stringify(m));
 });
