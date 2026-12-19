@@ -447,6 +447,10 @@
     {
       "version": "112_wall_post_holds",
       "sha256": "1a87a6fe37145440857ba8e45dd67d0ce89f5bc50692516d4e76df0b457779f3"
+    },
+    {
+      "version": "113_wiki_holds_sources",
+      "sha256": "1ceb7db27a55d8137b2af5d7feaf7278c4423e968cad8b3c587b9515794e4859"
     }
   ]
 }

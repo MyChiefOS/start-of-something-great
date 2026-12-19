@@ -264,7 +264,7 @@ test('FW13 (082): the sync builds indicators from the feeds; keyed feeds run onl
     ['domain:evil.test', 'ip:198.51.100.7', 'ip:203.0.113.9', 'sha256:' + BADSHA, 'url:http://bad.test/a']);
 });
 
-test('FW14 (082): the record keeps indicators, drops never-block domains, refuses a run that changes too many, and the Wall follows a rollback', async () => {
+test('FW14 (082, 113): the record keeps indicators, drops never-block domains, holds a source that changes too many, and the Wall follows a rollback', async () => {
   await q(`delete from app.wiki_versions`);
   const ind = (n, from = 0) => Array.from({ length: n }, (_, i) => ({ kind: 'ip', value: '198.51.100.' + (from + i), source: 'feodo', ref: 'x' }));
   const record = async (indicators) => {
@@ -275,7 +275,10 @@ test('FW14 (082): the record keeps indicators, drops never-block domains, refuse
   };
   assert.strictEqual(await record([...ind(40), { kind: 'domain', value: 'github.com', source: 'threatfox' }, { kind: 'domain', value: 'sub.dayonegreat.com', source: 'threatfox' }]), 'active');
   assert.deepStrictEqual((await q(`select count(*)::int as n from app.wiki_indicators i join app.wiki_versions v on v.id = i.version_id and v.status = 'active' where i.kind = 'domain'`))[0].n, 0, 'never-block domains dropped');
-  assert.strictEqual(await record(ind(40, 100)), 'refused', 'all 40 changed: over the 50% cap');
+  // 113: a source whose rows would all change is held at its active rows; the run itself still goes active.
+  assert.strictEqual(await record(ind(40, 100)), 'active', 'all 40 changed: over the 50% cap, so feodo is held');
+  assert.deepStrictEqual((await q(`select sources -> 'held' as h from app.wiki_versions where status = 'active'`))[0].h, ['feodo: 80 of 40 would change, held']);
+  assert.deepStrictEqual(await (async () => (await q(`select app.wall_intel_flags($$call 198.51.100.120$$) as f`))[0].f)(), [], 'the swung-in addresses were not applied');
   assert.strictEqual(await record(ind(45)), 'active', '5 added: within the cap');
   const flagsOf = async (t) => (await q(`select app.wall_intel_flags($$${t}$$) as f`))[0].f.map((x) => x.split(' ')[0]);
   assert.deepStrictEqual(await flagsOf('call 198.51.100.44'), ['W28']);
@@ -397,7 +400,10 @@ test('FW22 (083 review): a new source\'s first run isn\'t refused by the change 
   assert.strictEqual(await rec(feodo), 'active');
   const spam = Array.from({ length: 200 }, (_, i) => ({ kind: 'cidr', value: '44.' + i + '.0.0/16', source: 'spamhaus' }));
   assert.strictEqual(await rec([...feodo, ...spam]), 'active', '200 new Spamhaus ranges beside 30 Feodo addresses');
-  assert.strictEqual(await rec([...feodo]), 'refused', 'but dropping every Spamhaus range at once is still too much change');
+  // 113: dropping every Spamhaus range at once is still too much change for that source, so Spamhaus is held at its
+  // ranges; Feodo's run goes through.
+  assert.strictEqual(await rec([...feodo]), 'active', 'the run goes through');
+  assert.strictEqual((await q(`select count(*)::int as n from app.wiki_indicators i join app.wiki_versions v on v.id = i.version_id and v.status = 'active' where i.source = 'spamhaus'`))[0].n, 200, 'but Spamhaus keeps its 200 ranges');
 });
 
 // ---- 084: the Wall scans file contents ----
