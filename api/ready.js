@@ -31,7 +31,17 @@
 //                   differ, so every code claim would fail (the CSO's review, finding 3), "none" without keys
 //   key_rotation    Dec 18 audit (signin/rotation.js): for SESSION_SECRET and IP_HASH_KEY, whether a previous key is
 //                   set ("none", "overlap", "overdue", "no_end_date", "too_long") and this instance's uses of it: in
-//                   the overlap, late and refused. States and counts, never a value or a date
+//                   the overlap, late and refused. States and counts, never a value or a date. 109: FINGERPRINT_KEY,
+//                   the same states for a fingerprint key rotation, the newest key's number and how many keys
+//   fingerprint_keys  109: one yes/no, { all_on_one_key }: whether every key file and GitHub sign-in method is stored
+//                   under one fingerprint key (a rotation has moved everyone over). The counts themselves are for the
+//                   administrator only (/admin/controls; the security review of 4dd89d7, minor b). "closed" or
+//                   "unreadable" as above
+//   signin_rate     110: code, key-file and browser sign-ins over the last 30 days, each step counted (counts only, no
+//                   person, no address): started, finished, and the outcomes in between, with each lane's rate and
+//                   its 95% lower bound. "closed" or "unreadable" as above
+//   outbound        the site's outbound allowlist (api/_outbound.js, guardrails round 2): this instance's requests to
+//                   a host on the list and off it, and the hosts off it (names only, never a path or query)
 // It changes nothing, and reads one time from one table (the heartbeat), only while the site is open. One check runs at a time per function instance, and its answer, good or bad,
 // is kept for a minute, so calling it often costs the database almost nothing (the CSO's review, M2). The pooler
 // address that answered is remembered for the instance, so later checks log in once.
@@ -70,12 +80,15 @@ async function probe(url, { connect }) {
 
 const KEY_NAMES = ['SESSION_SECRET', 'IP_HASH_KEY', 'FINGERPRINT_KEY_1'];
 
-// Whether the site's FINGERPRINT_KEY_1 is the broker's (the gate's own Vault value) or a Vercel setting that wins over
-// it (sitekeys: settings already present are never replaced). Values are compared here and never reported.
+// Whether the site's fingerprint keys are the broker's (the gate's own Vault values) or Vercel settings that win over
+// them (sitekeys: settings already present are never replaced). 109: every FINGERPRINT_KEY_<n>, since a code is now
+// hashed with the newest: a newest key the gate doesn't hold would make every claim fail. Values are compared here and
+// never reported.
 function codeKeys(got, env) {
-  const fromBroker = got.body && got.body.keys && got.body.keys.FINGERPRINT_KEY_1;
+  const given = (got.body && got.body.keys) || {};
+  const names = [...new Set([...Object.keys(env), ...Object.keys(given)].filter((k) => /^FINGERPRINT_KEY_\d{1,3}$/.test(k)))];
   if (got.source === 'vercel') return env.FINGERPRINT_KEY_1 ? 'vercel_settings' : 'none';
-  if (fromBroker) return !env.FINGERPRINT_KEY_1 || env.FINGERPRINT_KEY_1 === fromBroker ? 'same_as_gate' : 'vercel_settings';
+  if (given.FINGERPRINT_KEY_1) return names.every((k) => given[k] && (!env[k] || env[k] === given[k])) ? 'same_as_gate' : 'vercel_settings';
   return env.FINGERPRINT_KEY_1 ? 'vercel_settings' : 'none';
 }
 
@@ -116,7 +129,29 @@ async function healer(env, read) {
   }
 }
 
-async function check(req, { env = process.env, connect, fetchImpl, timersAge = readAge, rulesAge = readRulesAge, healerRead = readHealer, verify } = {}) {
+// 109 and 110: how far a fingerprint key rotation has got, and the sign-in rate, read the same way: counts only.
+const readCounts = (q) => () => {
+  const db = require('../db');
+  if (!db.configured()) throw new Error('no database');
+  return db.run({ actor: 'anon' }, async (t) => (await q(t))[0].s);
+};
+// Only whether everyone is on one key leaves this page, never the counts (the review of 4dd89d7, minor b).
+const oneKey = (s) => {
+  const versions = new Set();
+  for (const v of Object.values(s && typeof s === 'object' ? s : {})) {
+    if (v && typeof v === 'object') for (const [k, n] of Object.entries(v)) if (Number(n) > 0) versions.add(k);
+  }
+  return { all_on_one_key: versions.size <= 1 };
+};
+const readFingerprintKeys = readCounts((t) => t`select app.fingerprint_key_counts() as s`);
+const readSigninRate = readCounts((t) => t`select app.signin_rate(30) as s`);
+async function counts(env, read) {
+  if (launch.stage(env) !== 'public') return 'closed';
+  try { return await read(); } catch { return 'unreadable'; }
+}
+
+async function check(req, { env = process.env, connect, fetchImpl, timersAge = readAge, rulesAge = readRulesAge, healerRead = readHealer, verify,
+  fingerprintRead = readFingerprintKeys, signinRead = readSigninRate } = {}) {
   // Noted before ensure(), which removes the token from the request (M3).
   const identityToken = Boolean(req.headers && req.headers['x-vercel-oidc-token']);
   const identityTokenVerified = identityToken && Boolean(await sitekeys.verifiedToken(req, verify ? { verify } : {}));
@@ -153,7 +188,10 @@ async function check(req, { env = process.env, connect, fetchImpl, timersAge = r
     timers: await heartbeat(env, timersAge),
     rules: await heartbeat(env, rulesAge),
     healer: await healer(env, healerRead),
-    key_rotation: require('../signin/rotation').report(env)
+    key_rotation: require('../signin/rotation').report(env),
+    fingerprint_keys: await counts(env, async () => oneKey(await fingerprintRead())),
+    signin_rate: await counts(env, signinRead),
+    outbound: require('./_outbound').report()
   };
 }
 

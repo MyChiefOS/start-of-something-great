@@ -82,6 +82,7 @@ async function get(route, { cookie = '', search = '', site = 'same-origin' } = {
   const params = Object.fromEntries(new URLSearchParams(search.replace(/^\?/, '')));
   const r = res();
   await api.handle({ method: 'GET', url: '/api/work/' + route + search, headers, query: { route, ...params } }, r, run);
+  if (/^text\/csv/.test(String(r.headers['content-type']))) return { status: r.statusCode, headers: r.headers, csv: r.body, json: null };
   return { status: r.statusCode, json: r.body ? JSON.parse(r.body) : null };
 }
 
@@ -93,6 +94,8 @@ const CASES = {
   person: { anon: 401, member: 403, admin: 200 },
   trust: { anon: 401, member: 403, admin: 200 },
   console: { search: '?tab=summary', anon: 401, member: 403, admin: 200 },
+  // 108 (AL14): the audit records.
+  audit: { search: '?outcome=failure', anon: 401, member: 403, admin: 200 },
   mine: { anon: 401, member: 200, admin: 200 },
   network: { anon: 401, member: 200, admin: 200 },
   requests: { anon: 401, member: 200, admin: 200 },
@@ -131,4 +134,22 @@ test('H3: the threat view is refused (403) to a signed-out browser from another 
   const after = (await su.unsafe(`select count(*)::int as n from app.audit_log where action = 'admin.read' and detail ->> 'area' = 'threats'`))[0].n;
   assert.strictEqual(after, before + 1, 'the read is in the audit log');
   assert.strictEqual((await get('threats', { cookie: aaron.cookie, search: '?x=1' })).status, 400, 'takes no query');
+});
+
+test('AL14 (108): the audit records, from our own pages only, as a page or a CSV export, and each read recorded', async () => {
+  assert.strictEqual((await get('audit', { cookie: aaron.cookie, site: 'cross-site' })).status, 403, 'not from another site');
+  assert.strictEqual((await get('audit', { cookie: aaron.cookie, search: '?evil=1' })).status, 400);
+  assert.strictEqual((await get('audit', { cookie: aaron.cookie, search: '?format=xml' })).status, 400);
+  assert.strictEqual((await get('audit', { cookie: aaron.cookie, search: '?ip=nonsense' })).status, 400);
+  const page = await get('audit', { cookie: aaron.cookie, search: '?action=member.joined' });
+  assert.strictEqual(page.status, 200, JSON.stringify(page.json));
+  assert.ok(page.json.rows.length >= 1 && page.json.rows.every((r) => r.action === 'member.joined'));
+  assert.ok(page.json.status && page.json.status.chain, 'with the chain and the copy');
+  const exp = await get('audit', { cookie: aaron.cookie, search: '?action=member.joined&format=csv' });
+  assert.strictEqual(exp.status, 200);
+  assert.match(exp.headers['content-disposition'], /^attachment; filename="audit-records\.csv"$/);
+  assert.strictEqual(exp.headers['cache-control'], 'no-store');
+  assert.match(exp.csv, /^seq,at,action,/);
+  const [{ n }] = await su.unsafe(`select count(*)::int as n from app.audit_log where action = 'admin.read' and detail ->> 'area' = 'audit_log' and (detail ->> 'export')::boolean`);
+  assert.ok(n >= 1, 'the export is in the audit log');
 });

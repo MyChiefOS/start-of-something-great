@@ -1,6 +1,8 @@
 // Shared data and helpers for the Day One Great public API and MCP server.
 // Read-only. No secrets, no personal data beyond what is already public.
 // Files starting with "_" are not deployed as their own endpoints.
+// Guardrails round 2: every outbound request this function makes is checked against the site's allowlist (alerts only).
+require('./_outbound');
 
 const SITE = 'https://dayonegreat.com';
 const REPO = 'MyChiefOS/start-of-something-great';

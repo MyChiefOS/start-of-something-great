@@ -155,7 +155,12 @@ function componentFetch(su, modelFetch, { only, digest } = {}) {
     const rt = await import('../supabase/functions/_shared/rt-component.mjs');
     const { Refused } = await import('../supabase/functions/_shared/vercel-oidc.mjs');
     const token = String((init.headers && init.headers.authorization) || '').replace(/^Bearer /, '');
-    const out = await rt.handle(component, { method: init.method || 'GET', token }, { verify: async () => {}, Refused, db: () => su, fetchImpl: modelFetch });
+    // 108 (RK178): dog-rt-audit-copy's own handler (its index.ts), as its role, with a store that accepts every file.
+    const out = component === 'audit_copy'
+      ? { status: 200, body: { ok: true, component, calls: Number((await require('../oversight/auditcopy').run(
+        (_o, fn) => su.begin(async (t) => { await t.unsafe('set local role dog_rt_audit_copy'); return fn(t); }),
+        { env: {}, oidc: token, fetchImpl: async () => ({ status: 200, json: async () => ({ url: 'https://x.private.blob.vercel-storage.com/f' }) }) })).copied) || 0 } }
+      : await rt.handle(component, { method: init.method || 'GET', token }, { verify: async () => {}, Refused, db: () => su, fetchImpl: modelFetch });
     // The deployed function's own x-source-digest (its source-digest.mjs), unless the test says it runs other code.
     const sent = digest !== undefined ? digest : (await import('../supabase/functions/dog-rt-' + m[1] + '/source-digest.mjs')).SOURCE_DIGEST;
     return { status: out.status, headers: { get: (k) => (String(k).toLowerCase() === 'x-source-digest' ? sent : null) }, json: async () => out.body };

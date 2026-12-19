@@ -18,19 +18,19 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
 test('R-3: every function has a source digest file, and each is up to date (run node scripts/function-digests.js)', () => {
   const want = digests.build();
-  assert.deepStrictEqual(Object.keys(want).sort(), ['dog-copy', 'dog-github', 'dog-keys', 'dog-migrate', 'dog-pay', 'dog-rt-classifier', 'dog-rt-cso', 'dog-rt-exploit-researcher',
+  assert.deepStrictEqual(Object.keys(want).sort(), ['dog-copy', 'dog-github', 'dog-keys', 'dog-migrate', 'dog-pay', 'dog-rt-audit-copy', 'dog-rt-classifier', 'dog-rt-cso', 'dog-rt-exploit-researcher',
     'dog-rt-penetration-tester', 'dog-rt-quality-assurance', 'dog-rt-second-look', 'dog-rt-solution-architect', 'dog-rt-third-look', 'jevs'].map((n) => 'supabase/functions/' + n + '/source-digest.mjs'));
   for (const [f, text] of Object.entries(want)) assert.strictEqual(read(f), text, f + ' is stale: run node scripts/function-digests.js');
 });
 
 test('R-3: the digest covers exactly the files each function is deployed with (OPERATIONS.md lists the same)', () => {
-  assert.deepStrictEqual(digests.sources('jevs'), ['_shared/github-oidc.mjs', 'dog-migrate/core.mjs', 'jevs/core.mjs', 'jevs/gate.mjs', 'jevs/index.ts']);
+  assert.deepStrictEqual(digests.sources('jevs'), ['_shared/github-oidc.mjs', '_shared/outbound.mjs', 'dog-migrate/core.mjs', 'jevs/core.mjs', 'jevs/gate.mjs', 'jevs/index.ts']);
   assert.deepStrictEqual(digests.sources('dog-migrate'), ['_shared/github-oidc.mjs', 'dog-migrate/core.mjs', 'dog-migrate/index.ts']);
-  assert.deepStrictEqual(digests.sources('dog-copy'), ['_shared/github-oidc.mjs', '_shared/preview-seed.mjs', 'dog-copy/copy.mjs', 'dog-copy/index.ts',
+  assert.deepStrictEqual(digests.sources('dog-copy'), ['_shared/github-oidc.mjs', '_shared/outbound.mjs', '_shared/preview-seed.mjs', 'dog-copy/copy.mjs', 'dog-copy/index.ts',
     'dog-copy/target.mjs', 'dog-migrate/core.mjs']);
-  assert.deepStrictEqual(digests.sources('dog-keys'), ['_shared/vercel-oidc.mjs', 'dog-keys/core.mjs', 'dog-keys/index.ts', 'dog-keys/target.mjs']);
-  assert.deepStrictEqual(digests.sources('dog-pay'), ['dog-pay/core.mjs', 'dog-pay/index.ts']);
-  assert.deepStrictEqual(digests.sources('dog-github'), ['_shared/github-oidc.mjs', 'dog-github/core.mjs', 'dog-github/index.ts', 'dog-migrate/core.mjs']);
+  assert.deepStrictEqual(digests.sources('dog-keys'), ['_shared/outbound.mjs', '_shared/vercel-oidc.mjs', 'dog-keys/core.mjs', 'dog-keys/index.ts', 'dog-keys/target.mjs']);
+  assert.deepStrictEqual(digests.sources('dog-pay'), ['_shared/outbound.mjs', 'dog-pay/core.mjs', 'dog-pay/index.ts']);
+  assert.deepStrictEqual(digests.sources('dog-github'), ['_shared/github-oidc.mjs', '_shared/outbound.mjs', 'dog-github/core.mjs', 'dog-github/index.ts', 'dog-migrate/core.mjs']);
   // Every relative import of every source file is itself a source (nothing deployed is left out of the digest).
   for (const fn of digests.functions()) {
     const files = new Set(digests.sources(fn));
@@ -68,7 +68,7 @@ test('R-3: every answer from every function carries x-source-digest, its own SOU
   for (const fn of digests.functions()) {
     const src = read('supabase/functions/' + fn + '/index.ts');
     assert.match(src, /^import \{ SOURCE_DIGEST \} from "\.\/source-digest\.mjs";$/m, fn + ' imports its own digest');
-    assert.match(src, /const reply = \([^)]*\) =>\s*Response\.json\(body, \{ status, headers: \{[^}]*"x-source-digest": SOURCE_DIGEST \}/, fn + ': reply() sets the header');
+    assert.match(src, /const reply = \([^)]*\) =>\s*Response\.json\(body, \{ status, headers: \{[^}]*"x-source-digest": SOURCE_DIGEST[^}]*\}/, fn + ': reply() sets the header');
     assert.strictEqual((src.match(/Response\.json\(|new Response\(/g) || []).length, 1, fn + ': every answer goes through reply()');
     assert.match(src, /return reply\(405|status: 405|handle\(/, fn + ': a GET is refused through reply()');
   }

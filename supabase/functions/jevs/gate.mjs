@@ -219,8 +219,32 @@ const HIDDEN_BECAUSE = {
   agent_off: 'Hidden by JEVs: this agent is switched off by its owner (`/agent limit <name> act` turns it on).',
   agent_draft: 'Hidden by JEVs until the agent\'s owner approves it: the owner replies `/approve` under this post.',
   agent_cap: 'Hidden by JEVs: this agent is over its owner\'s daily limit. Its owner can raise it with `/agent limit <name> act daily <n>`.',
-  high_risk: 'Hidden by JEVs: this post scored high risk on its automated checks. Reply `/appeal` under this post and a person will look.'
+  high_risk: 'Hidden by JEVs: this post scored high risk on its automated checks. Reply `/appeal` under this post and a person will look.',
+  key_posted: 'Hidden by JEVs: this post holds a live Day One Great agent key, which anyone can read here. Post again without it; reply `/appeal` under this post to ask a person to look.'
 };
+// Guardrails round 2 (the GitHub gate's key check): our own agent keys, in the format the site hides (api/_masking.js,
+// "dayonegreat-agent-key"). GitHub's own secret scanning already tells the providers about theirs; ours only we can
+// check. Only the SHA-256 of each goes to the database, which says how many are live (app.gh_agent_keys_posted, 110):
+// a key that was never issued, or was revoked, changes nothing.
+const AGENT_KEY = /(?<![A-Za-z0-9_-])dogk_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g;
+async function sha256hex(text) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+export const agentKeysIn = (body) => [...new Set(String(body).match(AGENT_KEY) || [])].slice(0, 20);
+const KEY_POSTED = 'This post holds a live Day One Great agent key. Anyone can read GitHub discussions, so treat the key as public: its '
+  + 'owner has been told on dayonegreat.com to give the agent a new one. Nothing was revoked.';
+// How many of the keys are live; 0 before migration 110 is applied (the function isn't there yet).
+async function liveAgentKeys(t, hashes) {
+  if (!hashes.length) return 0;
+  try {
+    const [r] = await t.savepoint((x) => x`select app.gh_agent_keys_posted(${hashes}::text[]) as n`);
+    return Number(r.n) || 0;
+  } catch (e) {
+    if (e && e.code === '42883') return 0;
+    throw e;
+  }
+}
 
 // What the reply to a sign-in code says. Logins are in code quotes, so nobody is @-mentioned.
 // A comment that is only the code is hidden once seen; a hello around the code stays up with it (Aaron, Oct 30: hiding
@@ -310,22 +334,26 @@ export function checkBans(ev) {
   if (Object.keys(ev).some((k) => !['event', 'bans'].includes(k))) bad('event');
   return ev;
 }
-async function applyBans(sql, raw, key) {
+// 109: a GitHub account's fingerprint under every fingerprint key the gate holds, newest first, so a member is found
+// whichever key their account is stored under (a rotation moves each at their next sign-in).
+const hmacOf = (k, text) => J.keyed(k.key, text);
+const fingerprintsOf = (keys, id) => Promise.all(keys.map((k) => J.keyed(k.key, 'github:' + id)));
+async function applyBans(sql, raw, keys) {
   const ev = checkBans(raw);
-  const fps = await Promise.all([...new Set(ev.bans)].filter((id) => id !== FOUNDER_ID).map((id) => J.keyed(key, 'github:' + id)));
+  const fps = (await Promise.all([...new Set(ev.bans)].filter((id) => id !== FOUNDER_ID).map((id) => fingerprintsOf(keys, id)))).flat();
   return sql.begin(async (t) => {
     await t`set local role dog_jevs`;
     // One at a time, so two changes to the list never cross.
     await t`select pg_advisory_xact_lock(hashtext('jevs bans'))`;
     const [r] = await t`select app.gh_bans_apply(${fps}::text[]) as d`;
-    return { ok: true, bans: { listed: fps.length, banned: Number(r.d.banned), unbanned: Number(r.d.unbanned) } };
+    return { ok: true, bans: { listed: fps.length / keys.length, banned: Number(r.d.banned), unbanned: Number(r.d.unbanned) } };
   });
 }
 
 // Is the person behind this GitHub account banned on the site (060)? The poster's fingerprint and, for a machine
 // account, the account it is linked to. Before migration 060 is applied the function isn't there: not banned.
-async function siteBanned(t, key, ids) {
-  const fps = await Promise.all([...new Set(ids)].filter((id) => Number.isSafeInteger(id) && id > 0).map((id) => J.keyed(key, 'github:' + id)));
+async function siteBanned(t, keys, ids) {
+  const fps = (await Promise.all([...new Set(ids)].filter((id) => Number.isSafeInteger(id) && id > 0).map((id) => fingerprintsOf(keys, id)))).flat();
   try {
     const [r] = await t.savepoint((s) => s`select app.gh_site_banned(${fps}::text[]) as yes`);
     return r.yes === true;
@@ -335,10 +363,43 @@ async function siteBanned(t, key, ids) {
   }
 }
 
-// key: the secret for keyed hashes (from Supabase Vault in production).
-export async function handle(sql, raw, { key }) {
-  if (!key || key.length < 16) throw new Error('no hash key');
-  if (raw && typeof raw === 'object' && raw.event === 'bans') return applyBans(sql, raw, key);
+// The fingerprint keys read from Vault (index.ts), at most a minute old (109). The security review of 4dd89d7 (S4): a
+// refresh that fails (Vault unreachable, a key 1 missing, a bad row) keeps the last good keys and tries again in 10
+// seconds; requests never fail for it. Only the first read, with no good keys yet, can fail. rows: [{ name, k }].
+export const KEYS_MAX_AGE_MS = 60_000;
+export const KEYS_RETRY_MS = 10_000;
+export function keysFromRows(rows) {
+  const found = (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r.k === 'string' && r.k.length >= 32 && /^dog_fingerprint_key_[1-5]$/.test(String(r.name)))
+    .map((r) => ({ version: Number(String(r.name).slice(-1)), key: r.k })).sort((a, b) => b.version - a.version);
+  if (!found.some((k) => k.version === 1)) throw new Error('hash key missing from Vault');
+  return found;
+}
+export async function freshKeys(cache, read, now) {
+  if (cache.keys && now - cache.at <= KEYS_MAX_AGE_MS) return cache.keys;
+  try {
+    cache.keys = keysFromRows(await read());
+    cache.at = now;
+    cache.failures = 0;
+  } catch (e) {
+    if (!cache.keys) throw e;
+    cache.failures = (cache.failures || 0) + 1;
+    cache.at = now - KEYS_MAX_AGE_MS + KEYS_RETRY_MS;
+    if (cache.failures === 1) console.warn('jevs: the fingerprint keys could not be refreshed; the last good keys stay in use');
+  }
+  return cache.keys;
+}
+
+// keys: the fingerprint keys, [{ version, key }] (from Supabase Vault in production), newest first; { key } alone is key
+// 1 only (as before 109). Key 1 keys the gate's own records (a post's text, its domains, an erasure), so earlier posts
+// still compare with new ones; sign-in codes and fingerprints use every key (109).
+export async function handle(sql, raw, { key, keys }) {
+  const all = (keys || (key ? [{ version: 1, key }] : [])).filter((k) => k && typeof k.key === 'string' && k.key.length >= 16
+    && Number.isInteger(k.version) && k.version >= 1 && k.version <= 5).sort((a, b) => b.version - a.version);
+  const first = all.find((k) => k.version === 1);
+  if (!first) throw new Error('no hash key');
+  key = first.key;
+  keys = all;
+  if (raw && typeof raw === 'object' && raw.event === 'bans') return applyBans(sql, raw, keys);
   const ev = checkEvent(raw);
   if (/\[bot\]$/.test(ev.author.login) || ev.author.type === 'Bot') {
     return { ok: true, mode: ev.mode, skipped: 'bot', decisions: [], alert: false, hide: false, reply: null };
@@ -348,6 +409,8 @@ export async function handle(sql, raw, { key }) {
   const text = J.analyze(body);
   const bodyKey = await J.keyed(key, 'post:' + body);
   const domainKeys = await Promise.all(text.domains.map((d) => J.keyed(key, 'domain:' + d)));
+  // The post's title is scanned too, whatever the event (the security review of 4dd89d7, S3).
+  const agentKeyHashes = await Promise.all(agentKeysIn(String(ev.post.title || '') + '\n' + body).map(sha256hex));
 
   return sql.begin(async (t) => {
     await t`set local role dog_jevs`;
@@ -379,7 +442,7 @@ export async function handle(sql, raw, { key }) {
     // site covers the same person's posts here too (060): the site's member with this GitHub account, by fingerprint.
     const bans = new Set(ev.bans || []);
     const principalGithub = Number(principalAcct.github_id);
-    const banned = !founder && (bans.has(ev.author.id) || bans.has(principalGithub) || await siteBanned(t, key, [ev.author.id, principalGithub]));
+    const banned = !founder && (bans.has(ev.author.id) || bans.has(principalGithub) || await siteBanned(t, keys, [ev.author.id, principalGithub]));
 
     // Commands run once, when the post is made (not again on edits).
     if (ev.action === 'created') {
@@ -494,8 +557,10 @@ export async function handle(sql, raw, { key }) {
     const r = J.risk(scores, th);
 
     // What JEVs does. The ban list first, then the owner's own limits (off, draft, daily cap), then risk.
+    const liveKeys = await liveAgentKeys(t, agentKeyHashes);
     let reason = '';
     if (banned) reason = 'banned';
+    else if (liveKeys > 0) reason = 'key_posted';
     else if (agent && agent.mode === 'off') reason = 'agent_off';
     else if (agent && agent.mode === 'draft' && !approved) reason = 'agent_draft';
     else if (agent && action === 'post.create' && sig.agent_posts_24h >= agent.daily_cap) reason = 'agent_cap';
@@ -511,9 +576,11 @@ export async function handle(sql, raw, { key }) {
     // limits (off, draft, cap) on a discussion are the owner's business and alert no one.
     const ownLimit = reason === 'agent_off' || reason === 'agent_draft' || reason === 'agent_cap';
     const quietTree = reason === 'tree_cap' && tree.alerted; // already alerted for this tree in the last 24 hours
+    if (liveKeys > 0) out.alert = true;
     if (r.level === 'high' || scores.J16 > 0 || scores.J17 > 0 || ((reason && !hideable && !ownLimit || alertOnly) && ev.action === 'created' && !quietTree) || swapped) out.alert = true;
     out.hide = effect === 'hide' && mode === 'enforce';
     if (out.hide) out.replies.push(HIDDEN_BECAUSE[reason]);
+    else if (liveKeys > 0) out.replies.push(KEY_POSTED);
 
     const [post] = await t`insert into app.gh_posts (node_id, kind, discussion_number, thread_node_id, author_id, agent_id, tree_key, created_at, body_key, simhash, risk, hidden)
       values (${ev.post.node_id}, ${ev.event === 'discussion' ? 'discussion' : 'comment'}, ${ev.discussion}, ${ev.post.thread_node_id || null}, ${acct.id},
@@ -547,7 +614,7 @@ export async function handle(sql, raw, { key }) {
     // Signing in to the site with a code (023; Aaron, Oct 28). A new comment in the welcome thread that posts one sign-in
     // code on purpose, alone or as a paragraph of its own beside a plain hello (Aaron, Oct 30; core.mjs signinCodes), claims it for the
     // GitHub account that posted it, by that account's
-    // fingerprint: the same keyed hash GitHub sign-in uses, made with the same key (dog_fingerprint_key_1). The post was
+    // fingerprints: the same keyed hash GitHub sign-in uses, under every fingerprint key (109; the newest first). The post was
     // scored above like any other. A banned account claims nothing. The workflow then hides a comment that is only the
     // code, used or not, and replies to every code, which GitHub tells the poster about:
     // the alert if someone talked them into posting a code that wasn't theirs. A code claimed by the founder's account
@@ -568,9 +635,27 @@ export async function handle(sql, raw, { key }) {
       let claimed = false;
       if (!banned) {
         // The founder's claim says so (028, fix 9): his first code sign-in makes him administrator if nobody is yet.
-        const [c] = await t`select app.code_claim(${await J.keyed(key, 'signin-code:' + code)}, ${await J.keyed(key, 'github:' + ev.author.id)},
-          ${await J.keyed(key, 'signin-login:' + ev.author.login.toLowerCase())}, ${ev.author.id === FOUNDER_ID}) as ok`;
-        claimed = Boolean(c && c.ok);
+        // 109: the site hashes a code with its newest key, so each key is tried, newest first; the claim carries the
+        // account's fingerprint under every key, so the account is found whichever key it is stored under.
+        const fps = await fingerprintsOf(keys, ev.author.id);
+        const login = ev.author.login.toLowerCase();
+        for (const k of keys) {
+          let c;
+          const codeHash = await hmacOf(k, 'signin-code:' + code), loginHash = await hmacOf(k, 'signin-login:' + login);
+          try {
+            [c] = await t.savepoint((x) => x`select app.code_claim_keys(${codeHash}, ${loginHash},
+              ${ev.author.id === FOUNDER_ID}, ${fps}::text[], ${keys[0].version}::smallint) as ok`);
+          } catch (e) {
+            // Before migration 109 is applied: 028's claim, with key 1, as the gate did before.
+            if (!(e && e.code === '42883')) throw e;
+            [c] = await t`select app.code_claim(${await J.keyed(key, 'signin-code:' + code)}, ${await J.keyed(key, 'github:' + ev.author.id)},
+              ${await J.keyed(key, 'signin-login:' + login)}, ${ev.author.id === FOUNDER_ID}) as ok`;
+            claimed = Boolean(c && c.ok);
+            break;
+          }
+          claimed = Boolean(c && c.ok);
+          if (claimed) break;
+        }
       }
       const founderClaim = claimed && ev.author.id === FOUNDER_ID;
       // alone: the comment is only the code, so the workflow hides it; a code inside a message stays up (see AFTER).

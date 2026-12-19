@@ -3,7 +3,8 @@
 // lines "<sha256>  <path>\n" below, in this order, paths from supabase/functions/ (as sha256sum prints them). The
 // function returns it as x-source-digest (R-3); the daily watch compares it with main's.
 export const SOURCE_FILES = {
+  "_shared/outbound.mjs": "450f7e5a2dca0f7ee50da514fbaa3eab2e0e5e98f477f7d2facc448e7aa05452",
   "dog-pay/core.mjs": "168a9e79085fa5148291209286da04634573ed041564c6348c4328ae2530e22a",
-  "dog-pay/index.ts": "22f6cb7ca3941faf1f648842d5eac8d215936645845c66c83df9a8a77961d439",
+  "dog-pay/index.ts": "714d91d1b81e98c69139f0f8a022e92c1d3804b9b0eed93a9020be1c3e1d1d25",
 };
-export const SOURCE_DIGEST = "f582df1f03442a72a9da3fa6c98d9b08a336e5d446babfcb12aec57c563db389";
+export const SOURCE_DIGEST = "8118d53b416b190a5ad9d725d77d4316e8c4c2083bbd6d21341251ba5b2deebc";

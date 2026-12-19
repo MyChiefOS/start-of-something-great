@@ -34,6 +34,63 @@
   }
   function clear(id) { var n = document.getElementById(id); n.textContent = ''; return n; }
 
+  // 110: a table in a scroll box that takes focus on a narrow screen, as the repeated-text table.
+  function table(caption, heads, rows) {
+    var wrap = el('div', 'table-wrap');
+    wrap.tabIndex = 0;
+    var t = el('table', 'data');
+    t.appendChild(el('caption', '', caption));
+    var head = el('tr');
+    heads.forEach(function (h) { var th = el('th', '', h); th.setAttribute('scope', 'col'); head.appendChild(th); });
+    var thead = el('thead'); thead.appendChild(head); t.appendChild(thead);
+    var body = el('tbody');
+    rows.forEach(function (r) {
+      var tr = el('tr');
+      r.forEach(function (c, i) { tr.appendChild(el('td', i ? 'tn' : '', c)); });
+      body.appendChild(tr);
+    });
+    t.appendChild(body);
+    wrap.appendChild(t);
+    return wrap;
+  }
+  var pct = function (x) { return x === null || x === undefined ? '\u2013' : (100 * x).toFixed(1) + '%'; };
+  var LANES = { code: 'A code posted on GitHub', key_file: 'Key file and PIN', browser: 'This browser and PIN' };
+
+  // The sign-in rate (110): each lane's tries, those signed in, the rate and its 95% lower bound, and each outcome.
+  function signinRate(s) {
+    var box = clear('signin-rate');
+    if (!s) { box.appendChild(el('p', 'fine', 'Not counted yet: the database doesn\u2019t have migration 110.')); return; }
+    var rows = Object.keys(LANES).map(function (k) {
+      var l = s[k] || {};
+      return [LANES[k], String(l.started || 0), String(l.finished || 0), pct(l.rate), pct(l.lower_95)];
+    });
+    rows.push(['All', String(s.all.started), String(s.all.finished), pct(s.all.rate), pct(s.all.lower_95)]);
+    box.appendChild(table('Sign-ins since ' + s.since, ['Way in', 'Tries', 'Signed in', 'Rate', 'At least (95%)'], rows));
+    var c = s.code || {};
+    box.appendChild(el('p', 'fine', 'Codes that stopped before being posted: ' + (c.stopped_before_posting || 0) + '. Claimed on GitHub but not signed in: '
+      + (c.stopped_after_claim || 0) + '. To show 99.8% with 95% confidence takes about ' + s.attempts_needed_with_no_failure.toLocaleString('en-US')
+      + ' tries in a row with no failure.'));
+    var steps = [];
+    Object.keys(LANES).forEach(function (k) {
+      var st = (s[k] && s[k].steps) || {};
+      Object.keys(st).sort().forEach(function (n) { steps.push([LANES[k], n.replace(/_/g, ' '), String(st[n])]); });
+    });
+    if (steps.length) box.appendChild(table('What happened to each try', ['Way in', 'Outcome', 'Count'], steps));
+  }
+
+  // Model spend per role a month (110).
+  function modelSpend(m) {
+    var box = clear('model-spend');
+    if (!m) { box.appendChild(el('p', 'fine', 'Not counted yet: the database doesn\u2019t have migration 110.')); return; }
+    if (!m.months.length) box.appendChild(el('p', 'fine', 'No model calls recorded this month or last.'));
+    else {
+      box.appendChild(table('Calls and spend by role', ['Month', 'Role', 'Calls', 'Spend', 'How'],
+        m.months.map(function (r) { return [r.month, r.role.replace(/_/g, ' '), String(r.calls), '$' + (r.cents / 100).toFixed(2), r.source]; })));
+    }
+    (m.prices || []).forEach(function (p) { box.appendChild(el('p', 'fine', p.role.replace(/_/g, ' ') + ': ' + (p.centi_cents / 100) + '\u00a2 a call. ' + p.basis + '.')); });
+    if (m.reviewer_cap_cents !== null && m.reviewer_cap_cents !== undefined) box.appendChild(el('p', 'fine', 'The reviewers\u2019 monthly cap: $' + (m.reviewer_cap_cents / 100).toFixed(2) + '.'));
+  }
+
   function post(body) {
     return fetch('/api/feed', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); });
@@ -320,6 +377,8 @@
     }
 
     reviewPart(d.review);
+    signinRate(d.signin_rate);
+    modelSpend(d.model_spend);
 
     // Repeated text as the design's table, in a scroll box that takes focus on a narrow screen (5.6).
     var rep = clear('repeated');

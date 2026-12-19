@@ -30,7 +30,7 @@ const ROUTE_COMPONENTS = {
 const ROUTE_ROLES = Object.values(ROUTE_COMPONENTS).filter((r) => r !== 'dog_heal');
 // The roles that requests act as. dog_signin acts only inside the reviewed sign-in functions below.
 const ACTING = ['dog_app', 'dog_signin', 'dog_public', 'dog_limits', 'dog_erase', 'dog_delegate', 'dog_jevs', 'dog_timers', 'dog_log', 'dog_work', 'dog_ghsync', 'dog_heal',
-  'dog_witness', 'dog_pay'].concat(ROUTE_ROLES);
+  'dog_witness', 'dog_pay', 'dog_rt_audit_copy'].concat(ROUTE_ROLES);
 // 027: the timers' role. It belongs to dog_app only (so the timers run under the site's own policies), can't sign in,
 // no role can act as it (027 lets dog_owner do so only while it hands the role its function), and it owns exactly one
 // function, app.timers_run, the slot-gated wrapper.
@@ -81,6 +81,23 @@ const DEFINERS = {
   'app.signin_unlock(uuid, text)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.audit_admin_read(text)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.audit_upkeep_run()': { owner: 'dog_owner', callers: 'dog_app' },
+  // 108, audit logging's second part (AL11 to AL15): the halt and the alerts (triggers), a chain break, the timer's
+  // chain run, the copy's claim and report, the weekly review, the failure report, the status, and resuming after a
+  // break; the day's digest goes into the public log as the log's own role.
+  'app.audit_halt()': { owner: 'dog_owner', callers: '' },
+  'app.audit_alert()': { owner: 'dog_owner', callers: '' },
+  'app.audit_chain_break(bigint, uuid, text)': { owner: 'dog_owner', callers: '' },
+  'app.audit_chain_run()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.audit_chain_resume(text)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.audit_failure_note(text, text)': { owner: 'dog_owner', callers: 'dog_app' },
+  // RK178: the copy's two run as its own role (dog-rt-audit-copy); the site's login keeps them only until that function
+  // answers with main's digest (app.route_fn_isolate, then app.audit_copy_isolate).
+  'app.audit_copy_claim(integer)': { owner: 'dog_owner', callers: ['dog_app,dog_rt_audit_copy', 'dog_rt_audit_copy'] },
+  'app.audit_copy_result(bigint, bigint, boolean, text, jsonb, uuid[])': { owner: 'dog_owner', callers: ['dog_app,dog_rt_audit_copy', 'dog_rt_audit_copy'] },
+  'app.audit_copy_isolate()': { owner: 'dog_owner', callers: 'dog_work' },
+  'app.audit_status()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.audit_weekly_run()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.log_audit_digest(date, bigint, text)': { owner: 'dog_log', callers: 'dog_owner' },
   'app.rate_limit_hit(text, text, integer, integer)': 'dog_signin',
   'app.email_token_issue(text, text, text, smallint)': 'dog_signin',
   'app.email_token_redeem(text, text, boolean)': 'dog_signin',
@@ -252,6 +269,7 @@ const DEFINERS = {
   'app.heal_queue()': { owner: 'dog_heal', callers: '' },
   'app.heal_post_gate()': { owner: 'dog_heal', callers: '' },
   'app.heal_post_sample()': { owner: 'dog_heal', callers: '' },
+  'app.heal_corpus_forget()': { owner: 'dog_heal', callers: '' },
   'app.heal_points_window()': { owner: 'dog_heal', callers: '' },
   // 096: the wiki's half of the Wall's lookups, renamed; wall_intel_flags adds the healer's fingerprints to it.
   'app.wall_intel_flags_wiki(text, text)': { owner: 'dog_owner', callers: '' },
@@ -469,6 +487,21 @@ const DEFINERS = {
   'app.code_status(text)': 'dog_signin',
   'app.code_sign_in_pin(text, text, text, integer, text, text, bytea, text, text, text, bytea, boolean)': 'dog_signin',
   'app.file_sign_in_pin(text, text, text, text, integer, text, text, bytea, text, text, text, bytea, text)': 'dog_signin',
+  // 109 (INCIDENT-RESPONSE.md 4.2): rotating the fingerprint key with an overlap. The code with its key's number and the
+  // previous key's hashes; the gate's claim with the account's fingerprint under every key; lane 2 with both keys'
+  // hashes; how far a rotation has got (counts, for /api/ready).
+  'app.code_issue(text, text, text, text, smallint, text, text, smallint)': 'dog_signin',
+  'app.code_claim_keys(text, text, boolean, text[], smallint)': { owner: 'dog_signin', callers: 'dog_jevs' },
+  'app.file_sign_in_pin(text, text, smallint, text, text, smallint, text, text, integer, text, text, bytea, text, text, text, bytea, text)': 'dog_signin',
+  'app.fingerprint_key_counts()': 'dog_signin',
+  // 110: the sign-in steps (the site counts each answer; a claimed code is counted by a trigger) and their rate (public
+  // counts); the model spend per role a month (an administrator); the gate's check for our own agent keys on GitHub.
+  'app.signin_step(text, text[])': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.signin_steps_claimed()': { owner: 'dog_owner', callers: '' },
+  'app.signin_rate(integer)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.signin_wilson(bigint, bigint)': { owner: 'dog_owner', callers: '' },
+  'app.model_spend(integer)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.gh_agent_keys_posted(text[])': { owner: 'dog_signin', callers: 'dog_jevs' },
   // The review of 037 (M2): a browser key's public half, so the site checks lane 3's signature itself too.
   'app.browser_key_public(uuid)': 'dog_signin',
   'app.browser_sign_in(uuid, text, text, integer, text, text, text, text, bytea)': 'dog_signin',
@@ -847,13 +880,16 @@ const AUDIT_POLICIES = {
   audit_insert_heal: { cmd: 'a', using: '', check: "actor_kind=SELECTapp.actor_kind()ASactor_kindANDNOTactor_idISDISTINCTFROMSELECTapp.current_actor_id()AScurrent_actor_id" },
   audit_insert_owner: { cmd: 'a', using: '', check: "actor_kind=SELECTapp.actor_kind()ASactor_kindANDNOTactor_idISDISTINCTFROMSELECTapp.current_actor_id()AScurrent_actor_id" },
   // 030 (the CSO's review, S1): restrictive, so it only narrows the ones above. The site's roles can't record the two
-  // actions the behaviour watch turns into alerts on its own (a new administrator, a JEVs setting changed).
-  audit_insert_not_watched: { cmd: 'a', using: '', check: "action<>ALLARRAY['admin.set'::text,'jevs.setting'::text]", permissive: false,
+  // actions the behaviour watch turns into alerts on its own (a new administrator, a JEVs setting changed). 108: nor
+  // the audit chain's own records (a break and a resume), which only the owner role's functions write.
+  audit_insert_not_watched: { cmd: 'a', using: '', check: "action<>ALLARRAY['admin.set'::text,'jevs.setting'::text,'audit.chain_broken'::text,'audit.chain_resumed'::text]", permissive: false,
     roles: 'dog_app,dog_delegate,dog_erase,dog_signin' },
   // 032 (guardrails round 1): JEVs reads the promotion records only, for the never-break rule "every administrator was
   // made one through a recorded promotion" (app.invariants_check); the columns it may read are action, subject_kind
   // and subject_id, never who did it or the detail.
   audit_jevs_select: { cmd: 'r', using: "action='admin.set'::text", check: '', roles: 'dog_jevs' },
+  // 108 (AL12, AL13, AL15): the owner role reads the log to chain, copy and summarize it, through its own functions.
+  audit_owner_select: { cmd: 'r', using: 'true', check: '', roles: 'dog_owner' },
   // 051 (the administrator's console): the work module's role records each console read, as the one acting, and reads
   // only the rows the console's admins tab shows (administrators' actions, console reads, promotions, sign-ins). 088: it also records the AI classifier's flags (action review.flag), as the timer.
   audit_insert_console: { cmd: 'a', using: '', check: "((actor_kind = ( SELECT app.actor_kind() AS actor_kind)) AND (NOT (actor_id IS DISTINCT FROM ( SELECT app.current_actor_id() AS current_actor_id))) AND (((( SELECT app.actor_kind() AS actor_kind) = 'admin'::text) AND (action = 'console.read'::text)) OR (action = 'review.flag'::text)))", roles: 'dog_work' },
@@ -968,7 +1004,7 @@ async function problems(sql, { snapshot } = {}) {
     left join pg_roles r on r.oid = a.grantee
     where n.nspname = 'app' and coalesce(r.rolname, '') <> 'dog_owner'
       and not (coalesce(r.rolname, '') = any (${['dog_app', 'dog_signin', 'dog_public', 'dog_limits', 'dog_erase', 'dog_delegate', 'dog_jevs', 'dog_log', 'dog_work', 'dog_ghsync',
-                                         'dog_witness', 'dog_pay', 'dog_heal'].concat(ROUTE_ROLES)}) and a.privilege_type = 'USAGE')`;
+                                         'dog_witness', 'dog_pay', 'dog_heal', 'dog_rt_audit_copy'].concat(ROUTE_ROLES)}) and a.privilege_type = 'USAGE')`;
   for (const g of appSchema) add('schema app grants ' + g.privilege + ' to ' + g.grantee + '; the acting roles may only use it (S1)');
 
   // The audit log: read the table, write only the four content columns.
@@ -1076,6 +1112,11 @@ async function problems(sql, { snapshot } = {}) {
   for (const [tbl, name, type, fn, what] of [
     ['audit_log', 'audit_log_no_change', 26, 'audit_log_append_only', 'every update and delete statement'],
     ['audit_log', 'audit_log_no_truncate', 34, 'audit_log_append_only', 'every truncate statement'],
+    // 108 (AL12): the chain is append-only; a break is recorded once and resumed once; audited writes halt on a break.
+    ['audit_chain', 'audit_chain_no_change', 27, 'audit_chain_append_only', 'every updated or deleted chain link'],
+    ['audit_chain', 'audit_chain_no_truncate', 34, 'audit_chain_append_only', 'every truncate statement'],
+    ['audit_chain_breaks', 'audit_chain_breaks_guard', 27, 'audit_chain_breaks_guard', 'every updated or deleted break'],
+    ['audit_log', 'audit_log_halt', 7, 'audit_halt', 'every new audit record'],
     ['members', 'members_guard', 19, 'members_guard', 'every updated member row'],
     // PR 4: only a reviewer changes a post's status, along the allowed moves; flags close once, in the reviewer's name.
     ['posts', 'posts_review_guard', 19, 'posts_review_guard', 'every updated post row'],

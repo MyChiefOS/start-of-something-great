@@ -21,7 +21,7 @@ AL1 to AL16 above are 053's. Migrations 054 to 103 (all applied in production; O
 - **Signed readings:** every reviewer reading is sealed with HMAC-SHA256 under the reviewer's H0 key (`app.verdict_seals`, 101), and the timer alerts when a seal no longer verifies.
 - **Random audits:** sampled Wall allows and passed work for the auditors' lanes (`app.audit_samples`, 077; 089 and 101 read and extend it); H2's random auditor re-reads what left by egress (102).
 
-**Still not built (the second part):** AL11 to AL15: the audit log's own hash chain with a signed daily digest, the weekly private copy off the system, the Console's audit view with filters and reports, the weekly review summary, and real-time alerts on an audit write failure. The rows marked "Second part" below are still open. Earned Reach (104, not merged) adds an export to a SIEM, which would bear on V-222481 and V-222482 once a SIEM exists (harness/PLAN.md, open decision 6).
+**The second part, AL11 to AL15 (108; built and tested, not proven live):** every record chained by SHA-256 a minute behind its write, the whole chain re-checked continuously, and its head put in the public log once a day (signed by the log's checkpoint, kept by GitHub's witness); a broken link alerts Aaron and halts audited writes only (reading, signing in and out, the sweep and the administrator's reads go on) until an administrator resumes them with a reason; a failed audit write reported from outside its transaction; a private copy to Vercel Blob storage at least once a day, request details in separate files deleted after a year (switched on; no store connected yet, so it alerts daily; it runs in its own Edge Function, dog-rt-audit-copy, as its own database role, so the site's login can't read the records with their network addresses or mark them copied once that function is deployed: RISKS.md RK178); the Console's Audit tab (filters, pages, a CSV export, each search recorded); a weekly summary and immediate alerts on settings and Third Look's mode changes. Costs and choices: RISKS.md RK176 to RK179. Earned Reach's SIEM export (104) also carries every administrators' alert, these included.
 
 ## NIST SP 800-53 Rev 5
 
@@ -31,13 +31,13 @@ AL1 to AL16 above are 053's. Migrations 054 to 103 (all applied in production; O
 | AU-2 | Event logging | The events in AL3 to AL7, chosen because each supports an after-the-fact investigation; reviewed with each release. | Built (053) |
 | AU-3, AU-3(1) | Content of audit records | AL1, AL2. | Built (053) |
 | AU-4 | Audit log storage capacity | AL10; the plan's capacity is a setting changed by migration. | Built (053) |
-| AU-5, AU-5(1) | Response to audit logging failures | AL10 (storage), AL11, AL15. | Partly built; the rest in the second part |
-| AU-6, AU-6(1), AU-6(3) | Review, analysis and reporting | AL14, AL15; the behaviour watch already alerts. | Second part |
-| AU-7, AU-7(1) | Reduction and report generation | AL14. | Second part |
+| AU-5, AU-5(1) | Response to audit logging failures | AL10 (storage), AL11, AL15. | Built (053, 108) |
+| AU-6, AU-6(1), AU-6(3) | Review, analysis and reporting | AL14, AL15; the behaviour watch already alerts. | Built (108) |
+| AU-7, AU-7(1) | Reduction and report generation | AL14. | Built (108) |
 | AU-8 | Time stamps | AL1: the database clock, UTC, microseconds. | Met before 053 |
 | AU-9, AU-9(4) | Protection of audit information | AL8; only the administrator reads; only migrations change the audit functions. | Built (053) |
-| AU-9(2), AU-9(3) | Stored elsewhere; cryptographic protection | AL12, AL13. | Second part |
-| AU-10 | Non-repudiation | The actor is proven by the database (019); the chain and signed digest (AL12). | Partly; the rest in the second part |
+| AU-9(2), AU-9(3) | Stored elsewhere; cryptographic protection | AL12, AL13. | Built (108); the copy waits on a Blob store (RK178) |
+| AU-10 | Non-repudiation | The actor is proven by the database (019); the chain and signed digest (AL12). | Built (019, 108) |
 | AU-11 | Retention | AL9: at least a year. | Built (053) |
 | AU-12 | Audit record generation | Triggers in the database, always on, for every event in AL3 to AL7. | Built (053) |
 | AC-7 | Unsuccessful logon attempts | AL3. | Built (053) |
@@ -97,26 +97,26 @@ Every requirement whose title mentions audit, logs, logons, sessions or time sta
 | V-222472 | The application must log user actions involving changes to data. | Built (053) | AL6 | Changes to posts, agents, drafts, reports, work, settings. |
 | V-222473 | The application must produce audit records containing information to establish when (date and time) the events occurred. | Met before 053 | AL1 | As V-222446. |
 | V-222474 | The application must produce audit records containing enough information to establish which component, feature or function of the application triggered the audit event. | Built (053) | AL1 | The component, from the action. |
-| V-222475 | When using centralized logging; the application must include a unique identifier in order to distinguish itself from other application logs. | Second part (AL13) | AL13 | The private copy will name this application. |
+| V-222475 | When using centralized logging; the application must include a unique identifier in order to distinguish itself from other application logs. | Built (108) | AL13 | Every line of the private copy names this application ("app": "dayonegreat"). |
 | V-222476 | The application must produce audit records that contain information to establish the outcome of the events. | Built (053) | AL1 | Outcome: success or failure. |
 | V-222477 | The application must generate audit records containing information that establishes the identity of any individual or process associated with the event. | Met before 053 | AL1 | The actor, proven by the database. |
 | V-222478 | The application must generate audit records containing the full-text recording of privileged commands or the individual identities of group account users. | Met before 053 | AL6 | Privileged actions record their action, subject and from-to values; there are no group accounts. |
 | V-222479 | The application must implement transaction recovery logs when transaction based. | Not applicable |  | Transaction recovery: the database's own write-ahead log and backups. |
 | V-222480 | The application must provide centralized management and configuration of the content to be captured in audit records generated by all application components. | Met before 053 | AL1 | What each record holds is defined in one place, the database (migrations). |
-| V-222481 | The application must off-load audit records onto a different system or media than the system being audited. | Second part (AL11 to AL15) | AL13 | A private weekly copy on Vercel Blob storage (Aaron, Nov 8: "Also a private copy on Vercel"). |
-| V-222482 | The application must be configured to write application logs to a centralized log repository. | Second part (AL11 to AL15) | AL13 | As V-222481. |
+| V-222481 | The application must off-load audit records onto a different system or media than the system being audited. | Built (108) | AL13 | A private copy on Vercel Blob storage at least once a day (Aaron, Nov 8: "Also a private copy on Vercel"); switched on, waiting on a connected store (RISKS.md RK178). |
+| V-222482 | The application must be configured to write application logs to a centralized log repository. | Built (108) | AL13 | As V-222481 (RK178). |
 | V-222483 | The application must provide an immediate warning to the SA and ISSO (at a minimum) when allocated audit record storage volume reaches 75% of repository maximum audit record storage capacity. | Built (053) | AL10 | A warning at 75% of the plan's storage. |
-| V-222484 | Applications categorized as having a moderate or high impact must provide an immediate real-time alert to the SA and ISSO (at a minimum) for all audit failure events. | Second part (AL11 to AL15) | AL15 | Immediate alerts on audit failures. |
-| V-222485 | The application must alert the ISSO and SA (at a minimum) in the event of an audit processing failure. | Second part (AL11 to AL15) | AL15 | As V-222484. |
-| V-222486 | The application must shut down by default upon audit failure (unless availability is an overriding concern). | Second part (AL11 to AL15) | AL11, AL12 | Writes in the same transaction (an action without its record doesn't happen); writes stop on a broken chain. |
-| V-222487 | The application must provide the capability to centrally review and analyze audit records from multiple components within the system. | Second part (AL11 to AL15) | AL14 | The Console's audit view. |
-| V-222488 | The application must provide the capability to filter audit records for events of interest based upon organization-defined criteria. | Second part (AL11 to AL15) | AL14 | Filters. |
-| V-222489 | The application must provide an audit reduction capability that supports on-demand reporting requirements. | Second part (AL11 to AL15) | AL14 | Reports. |
-| V-222490 | The application must provide an audit reduction capability that supports on-demand audit review and analysis. | Second part (AL11 to AL15) | AL14 | As above. |
-| V-222491 | The application must provide an audit reduction capability that supports after-the-fact investigations of security incidents. | Second part (AL11 to AL15) | AL14 | As above. |
-| V-222492 | The application must provide a report generation capability that supports on-demand audit review and analysis. | Second part (AL11 to AL15) | AL14 | As above. |
-| V-222495 | The application must provide an audit reduction capability that does not alter original content or time ordering of audit records. | Second part (AL11 to AL15) | AL14 | Read-only views, ordered by time and ID. |
-| V-222496 | The application must provide a report generation capability that does not alter original content or time ordering of audit records. | Second part (AL11 to AL15) | AL14 | As above. |
+| V-222484 | Applications categorized as having a moderate or high impact must provide an immediate real-time alert to the SA and ISSO (at a minimum) for all audit failure events. | Built (108) | AL15 | Immediate alerts on audit failures. |
+| V-222485 | The application must alert the ISSO and SA (at a minimum) in the event of an audit processing failure. | Built (108) | AL15 | As V-222484. |
+| V-222486 | The application must shut down by default upon audit failure (unless availability is an overriding concern). | Built (108) | AL11, AL12 | Writes in the same transaction (an action without its record doesn't happen); writes stop on a broken chain. |
+| V-222487 | The application must provide the capability to centrally review and analyze audit records from multiple components within the system. | Built (108) | AL14 | The Console's audit view. |
+| V-222488 | The application must provide the capability to filter audit records for events of interest based upon organization-defined criteria. | Built (108) | AL14 | Filters. |
+| V-222489 | The application must provide an audit reduction capability that supports on-demand reporting requirements. | Built (108) | AL14 | Reports. |
+| V-222490 | The application must provide an audit reduction capability that supports on-demand audit review and analysis. | Built (108) | AL14 | As above. |
+| V-222491 | The application must provide an audit reduction capability that supports after-the-fact investigations of security incidents. | Built (108) | AL14 | As above. |
+| V-222492 | The application must provide a report generation capability that supports on-demand audit review and analysis. | Built (108) | AL14 | As above. |
+| V-222495 | The application must provide an audit reduction capability that does not alter original content or time ordering of audit records. | Built (108) | AL14 | Read-only views, ordered by time and ID. |
+| V-222496 | The application must provide a report generation capability that does not alter original content or time ordering of audit records. | Built (108) | AL14 | As above. |
 | V-222497 | The applications must use internal system clocks to generate time stamps for audit records. | Met before 053 | AL1 | The database clock. |
 | V-222498 | The application must record time stamps for audit records that can be mapped to Coordinated Universal Time (UTC) or Greenwich Mean Time (GMT). | Met before 053 | AL1 | UTC. |
 | V-222499 | The application must record time stamps for audit records that meet a granularity of one second for a minimum degree of precision. | Met before 053 | AL1 | Microseconds. |
@@ -126,8 +126,8 @@ Every requirement whose title mentions audit, logs, logons, sessions or time sta
 | V-222503 | The application must protect audit tools from unauthorized access. | Met before 053 | AL8 | The audit functions belong to the database owner; only reviewed migrations change them. |
 | V-222504 | The application must protect audit tools from unauthorized modification. | Met before 053 | AL8 | As above. |
 | V-222505 | The application must protect audit tools from unauthorized deletion. | Met before 053 | AL8 | As above. |
-| V-222506 | The application must back up audit records at least every seven days onto a different system or system component than the system or component being audited. | Second part (AL11 to AL15) | AL13 | At least every 7 days. |
-| V-222507 | The application must use cryptographic mechanisms to protect the integrity of audit information. | Second part (AL11 to AL15) | AL12 | A SHA-256 chain and a signed daily digest. |
+| V-222506 | The application must back up audit records at least every seven days onto a different system or system component than the system or component being audited. | Built (108) | AL13 | At least once a day; a failed copy alerts daily (RK178). |
+| V-222507 | The application must use cryptographic mechanisms to protect the integrity of audit information. | Built (108) | AL12 | A SHA-256 chain and a signed daily digest. |
 | V-222508 | Application audit tools must be cryptographically hashed. | Met before 053 |  | Migrations carry SHA-256 fingerprints (db/manifest.json, schema_migrations); function digests are checked daily. |
 | V-222509 | The integrity of the audit tools must be validated by checking the files for changes in the cryptographic hash value. | Met before 053 |  | As above: the daily drift check compares them. |
 | V-222512 | The application must audit who makes configuration changes to the application. | Built (053) | AL6 | As V-222455; migrations in change_log name who merged them. |
@@ -141,7 +141,7 @@ Every requirement whose title mentions audit, logs, logons, sessions or time sta
 | V-222581 | Applications must not use URL embedded session IDs. | Met before 053 |  | Never in URLs: a secure cookie. |
 | V-222582 | The application must not re-use or recycle session IDs. | Met before 053 |  | Never reused. |
 | V-222621 | The ISSO must ensure application audit trails are retained for at least 1 year for applications without SAMI data, and 5 years for applications including SAMI data. | Built (053) | AL9 | Kept at least a year; never deleted, also after an account is deleted. |
-| V-222622 | The ISSO must review audit trails periodically based on system documentation recommendations or immediately upon system security events. | Second part (AL11 to AL15) | AL15 | A weekly review summary to Aaron, and immediate alerts on security events. |
+| V-222622 | The ISSO must review audit trails periodically based on system documentation recommendations or immediately upon system security events. | Built (108) | AL15 | A weekly review summary to Aaron, and immediate alerts on security events. |
 | V-222672 | The application must generate audit records when concurrent logons from different workstations occur. | Met before 053 |  | The behaviour watch alerts Aaron to many sessions at once; each session is recorded (AL4). |
 
 Sources: NIST SP 800-53 Rev 5 (FedRAMP's control reference, fedramp.gov); DISA Application Security and Development STIG V6 (STIG Manager's list, github.com/NUWCDIVNPT/stig-manager; the rule text at stigviewer.com).

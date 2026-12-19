@@ -46,8 +46,8 @@ _Last updated: December 18, 2026 (the sign-in, Release 2 and zero-payment rows c
 | H0, layer passes (097, #174), and the CSO's model on (098, #175) | Not set (added Nov 28) | Nov 28 to 29 | Merged and applied; a real item's route not yet proven live | Claude builds; Aaron merges |
 | PR F, the Wall on posts (099, #176) | Not set (added Nov 29) | Sun, Nov 29 | Merged and applied; not yet proven live on a real post | Claude builds; Aaron merges |
 | Resilience: model failover, the backup timer, the feed floor (100, #177) | Not set (added Nov 29) | Tue, Dec 1 | Merged and applied; the backup timer took over once on its own (Dec 13, #183); the second model path not configured (RK170); not yet proven live in full | Claude builds; Aaron merges |
-| H1 reviewer trust, H2 security agents, H3 filters and memory (101 to 103, #184, one combined PR) | Not set (added Nov 29) | Fri, Dec 18 | Merged and applied; not yet proven live; the threat view's route answers 404 (harness/PLAN.md) | Claude builds; Aaron merges |
-| Earned Reach (104) and H0b, components as their own functions (105) | Not set (added Dec 18) | | In progress: both built Nov 29 on branches; each needs a rebase onto main, an independent review and its PR (harness/PLAN.md) | Claude builds; Aaron merges |
+| H1 reviewer trust, H2 security agents, H3 filters and memory (101 to 103, #184, one combined PR) | Not set (added Nov 29) | Fri, Dec 18 | Merged and applied; not yet proven live; the threat view's route was fixed in #185 and answers 403 to a request from outside the site, not 404 (checked Dec 18) | Claude builds; Aaron merges |
+| Earned Reach (104) and H0b, components as their own functions (105) | Not set (added Dec 18) | | Merged Dec 18 in #185 (with key rotation, 106, and the pins, 107), all applied; Earned Reach seen running live; H0b's eight functions not deployed yet, so no component is isolated (OPERATIONS.md, proof of #185) | Claude builds; Aaron merges |
 | Payments go live | Withdrawn (Aaron, Nov 21): Day One Great launches with no payments | | Withdrawn; the payment code stays dormant and locked | Aaron's decision |
 
 ## How we report

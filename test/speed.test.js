@@ -11,13 +11,10 @@ const { weigh, BUDGET } = require('../scripts/page-weight');
 const { simulate } = require('../scripts/review-time-sim');
 
 const root = path.join(__dirname, '..');
-// Pages over the SF2 budget today, each recorded in the risk register with a fix for Aaron to choose. They may not
-// grow, and a page not listed here may not go over at all.
-// 404 KB since the disputes pages went live (046): the shared navigation every page carries gained two links, 15 bytes
-// gzipped; the paper itself didn't change (RK14).
-// 401 KB for a project's page since the design alignment (Nov 10): the plan chart, its table and its changes, with the
-// italic face counted, which a browser fetches only when a task on the page is unclaimed (RK139).
-const KNOWN_OVER = { 'research/decision-loop.html': { risk: 'RK14', maxKB: 404 }, 'project.html': { risk: 'RK139', maxKB: 401 } };
+// No page is over the SF2 budget: the smaller font files (9b9a514, Nov 10; tools/fonts/build.py) brought the paper
+// (RK14) and a project's page with the italic face (RK139) to about 268 and 267 KB, so both exceptions are closed and
+// every page, those two included, is held to 400 KB.
+const KNOWN_OVER = {};
 
 test('SF2: every page\'s first visit is under 400 KB, apart from the recorded exceptions, which may not grow', () => {
   const risks = fs.readFileSync(path.join(root, 'RISKS.md'), 'utf8');

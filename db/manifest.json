@@ -427,6 +427,18 @@
     {
       "version": "107_component_pins",
       "sha256": "8a8131c4bc4092d23fbc36c43c40cbfe27128f50d095f6a7febd7611ff22df0b"
+    },
+    {
+      "version": "108_audit_logging_part2",
+      "sha256": "ee53ef0d1c94d005590a65ac34b0660b4f7f5fa869122bd0f017cbbd33be9fac"
+    },
+    {
+      "version": "109_fingerprint_key_rotation",
+      "sha256": "c5f4b27b6c194d8a54ff83d28b4d91d9715052cd6350303d2594fd36a8b8c6fc"
+    },
+    {
+      "version": "110_signin_rate_spend_keys",
+      "sha256": "6883da538fa30eb9d72847ca3d83f554f1e929d978c8808d26c95b6ff5a4dbc6"
     }
   ]
 }

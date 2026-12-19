@@ -319,6 +319,13 @@ test.before(async () => {
   await q(`insert into app.signin_failures (member_id) values ('${A.id}')`);
   await q(`insert into app.signin_locks (member_id, until) values ('${A.id}', now() - interval '1 hour')`);
   await q(`insert into app.audit_net (audit_id, ip, user_agent, method, path, host) values (gen_random_uuid(), '203.0.113.7', 'A browser', 'GET', '/feed', 'dayonegreat.com')`);
+  // 108, audit logging part 2: a chain link, a break, a copied file, a weekly review and a failure count (each the
+  // administrators' only; none is A's to read, nor B's).
+  await q(`insert into app.audit_chain (seq, audit_id, prev_hash, hash) values (900000, gen_random_uuid(), repeat('0', 64), repeat('f', 64))`);
+  await q(`insert into app.audit_chain_breaks (seq, problem) values (900000, 'changed')`);
+  await q(`insert into app.audit_copies (kind, from_seq, to_seq, pathname) values ('records', 0, 0, 'dayonegreat-audit/records/x.ndjson')`);
+  await q(`insert into app.audit_reviews (week, summary) values ('2026-W01', '{}')`);
+  await q(`insert into app.audit_failures (hour, code, place) values (date_trunc('hour', now()), '23514', 'table.audit_log')`);
   // 096, the healer: an incident about A, its fingerprint, a sweep, an appeal, an exemption, a refusal, a shadow hit, a
   // tightening on A's tree, a corpus row with its token, and a chain entry.
   await q(`with i as (insert into app.heal_incidents (source, source_key, ref_kind, member_id, owner_id, rule_area, spans)

@@ -52,6 +52,10 @@ verify_jwt = false
 [functions.dog-rt-cso]
 verify_jwt = false
 
+# 108 (RK178): the audit log's private copy, as its own role; it checks Vercel's identity token itself.
+[functions.dog-rt-audit-copy]
+verify_jwt = false
+
 # H0b (105): the second_look component as its own function; it checks its caller itself (Vercel identity token).
 [functions.dog-rt-second-look]
 verify_jwt = false

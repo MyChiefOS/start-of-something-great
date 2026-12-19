@@ -20,9 +20,29 @@
     "kind": "proof-based",
     "why": "Acts only on the hash of a secret the caller holds (a session, key, recovery code, token, nonce or browser tag); someone holding the site's role and stolen hashes is RK88."
   },
+  "audit_chain_run": {
+    "kind": "timer",
+    "why": "Takes no caller input, holds its own slot or lock, and acts only on time-based state, so an early call does nothing a scheduled run wouldn't. (108: seals and re-checks the audit chain; a call can't choose what is sealed or skip a check.)"
+  },
+  "audit_copy_claim": {
+    "kind": "timer",
+    "why": "108 (RISKS.md RK178): a timer step of the audit log's private copy. It belongs to the copy's own role (dog_rt_audit_copy, in dog-rt-audit-copy); the site's login holds it only until that function answers with main's digest, when app.route_fn_isolate takes it away for good (tested). Until then, whoever holds the site's role and login (RK88) could call it as anyone: it returns the next audit records to copy, their request details (network addresses) included."
+  },
+  "audit_copy_result": {
+    "kind": "timer",
+    "why": "108 (RISKS.md RK178): a timer step of the audit log's private copy. It belongs to the copy's own role (dog_rt_audit_copy, in dog-rt-audit-copy); the site's login holds it only until that function answers with main's digest, when app.route_fn_isolate takes it away for good (tested). Until then, whoever holds the site's role and login (RK88) could call it as anyone: it could mark a range copied without copying it; the records stay in the database and on the chain either way (AL9, AL12)."
+  },
+  "audit_failure_note": {
+    "kind": "counts only",
+    "why": "108: records only an error code and a fixed place name, both checked by pattern, and alerts the administrators at most once an hour per kind; a caller can at worst add a count or an extra alert, never read or change a record."
+  },
   "audit_upkeep_run": {
     "kind": "timer",
     "why": "Takes no caller input, holds its own slot or lock, and acts only on time-based state, so an early call does nothing a scheduled run wouldn't."
+  },
+  "audit_weekly_run": {
+    "kind": "timer",
+    "why": "Takes no caller input, holds its own slot or lock, and acts only on time-based state, so an early call does nothing a scheduled run wouldn't. (108: once an ISO week; a second call that week does nothing.)"
   },
   "browser_key_public": {
     "kind": "before sign-in, by design",
@@ -347,5 +367,17 @@
   "reach_tier_of": {
     "kind": "public read",
     "why": "104, Earned Reach: returns public data (live posts and published tiers, read as dog_public like app.feed) and writes nothing (its body has no insert, update or delete)."
+  },
+  "fingerprint_key_counts": {
+    "kind": "counts only",
+    "why": "109: how many key files and GitHub sign-in methods are on each fingerprint key's number: counts only, no row, no hash, no account. The same counts /api/ready shows."
+  },
+  "signin_rate": {
+    "kind": "counts only",
+    "why": "110: sign-in tries by day, lane and outcome, with each lane's rate: counts only, no person, no address, no hash. The same counts /api/ready shows."
+  },
+  "signin_step": {
+    "kind": "before sign-in, by design",
+    "why": "110: adds one to today's count for a lane and outcome from a fixed list; it stores no person, address or hash, and a caller holding the site's role can only inflate counts, which mislead nobody about anyone (RISKS.md RK181)."
   }
 }

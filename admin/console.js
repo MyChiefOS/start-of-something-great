@@ -188,6 +188,7 @@
     });
     Array.prototype.forEach.call(document.querySelectorAll('[data-panel]'), function (p) { p.hidden = p.getAttribute('data-panel') !== tab; });
     if (MORE[tab]) $(MORE[tab]).hidden = true;
+    if (tab === 'audit') { auLoad(false); return; }
     load(tab, tab === 'projects' && status ? '&status=' + status : '').then(function (d) { if (d && DRAW[tab]) { DRAW[tab](d, false); paged(tab, d); } });
   }
   var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"][data-tab]'));
@@ -212,5 +213,68 @@
   $('subs-q').addEventListener('input', drawSubs);
   $('recheck').addEventListener('click', function () { open('ledger'); });
   Object.keys(MORE).forEach(function (tab) { $(MORE[tab]).addEventListener('click', function () { more(tab); }); });
+
+  // 108 (AL14): the audit records, filtered (GET /api/work/audit), and an export as CSV with the same filters. The
+  // database records every search. AL12: the chain's state, and resuming audited writes after a break, with a reason.
+  var AU = ['action', 'component', 'actor', 'subject', 'ip', 'outcome', 'from', 'to'];
+  var auNext = null;
+  function auQuery() {
+    var p = [];
+    AU.forEach(function (k) { var v = $('au-' + k).value.trim(); if (v) p.push(k + '=' + encodeURIComponent(v)); });
+    return p.join('&');
+  }
+  function auStatus(st) {
+    if (!st) return;
+    var c = st.chain || {}, cp = st.copy || {}, w = st.weekly;
+    var broken = Boolean(c.halted_at);
+    var p = $('au-chain'); p.textContent = broken ? 'Broken: audited writes halted' : 'Whole'; p.className = 'pill ' + (broken ? 'a' : 'f');
+    $('au-chain-text').textContent = num(c.sealed) + ' records sealed; whole chain last re-checked ' + (c.full_verified_at ? ago(c.full_verified_at) : 'not yet')
+      + '; last daily digest in the public log: ' + (c.digest_day ? txt(c.digest_day) : 'none yet') + '.';
+    $('au-copy-text').textContent = 'Private copy: ' + num(cp.copied) + ' records copied; last good copy ' + (cp.last_ok_at ? ago(cp.last_ok_at) : 'never')
+      + (cp.last_error ? '; last try failed (' + txt(cp.last_error) + ')' : '') + '.';
+    $('au-weekly-text').textContent = w && w.summary ? 'Week ' + txt(w.week) + ': ' + num(w.summary.total) + ' records, ' + num(w.summary.failures) + ' failures, '
+      + num(w.summary.locks) + ' locks, ' + num(w.summary.privileged) + ' privileged changes.' : 'No weekly summary yet.';
+    $('au-resume-box').hidden = !broken;
+  }
+  function auLoad(more) {
+    var q = auQuery();
+    $('au-export').href = '/api/work/audit?format=csv' + (q ? '&' + q : '');
+    if (more && !auNext) return;
+    $('status').textContent = 'Loading…';
+    get('/api/work/audit' + (q || more ? '?' : '') + q + (more ? (q ? '&' : '') + 'cursor=' + encodeURIComponent(auNext) : '')).then(function (x) {
+      if (x.status === 401) { $('status').textContent = 'Sign in as the administrator to see the audit log.'; return; }
+      if (!x.ok) { $('status').textContent = x.d && typeof x.d.error === 'string' ? x.d.error : 'The audit log couldn’t be read.'; return; }
+      $('status').textContent = 'Read now, and recorded in the audit log.';
+      var tb = $('au-rows');
+      if (!more) tb.textContent = '';
+      (x.d.rows || []).forEach(function (r) {
+        var tr = row(tb, [r.seq === null || r.seq === undefined ? '–' : txt(r.seq), day(r.at) + ' ' + clock(r.at), txt(r.action),
+          pill(r.outcome === 'failure' ? 'Failure' : 'Success', r.outcome === 'failure' ? 'a' : ''), txt(r.actor_kind) + (r.actor_id ? ' ' + txt(r.actor_id) : ''),
+          (r.subject_kind ? txt(r.subject_kind) + ' ' : '') + txt(r.subject_id), txt(r.ip)]);
+        tr.title = JSON.stringify(r.detail || {});
+      });
+      auNext = typeof x.d.next === 'string' ? x.d.next : null;
+      $('au-more').hidden = !auNext;
+      $('au-empty').hidden = tb.children.length > 0;
+      if (!more) auStatus(x.d.status);
+    }, function () { $('status').textContent = 'The console couldn’t be reached. Please try again.'; });
+  }
+  $('au-form').addEventListener('submit', function (e) { e.preventDefault(); auLoad(false); });
+  $('au-more').addEventListener('click', function () { auLoad(true); });
+  $('au-export').addEventListener('click', function () { $('au-export').href = '/api/work/audit?format=csv' + (auQuery() ? '&' + auQuery() : ''); });
+  $('au-resume').addEventListener('click', function () {
+    var r = $('au-resume-why').value.trim();
+    if (r.length < 3) { $('au-resume-status').textContent = 'Give a reason of at least 3 characters.'; $('au-resume-why').focus(); return; }
+    $('au-resume').disabled = true;
+    fetch('/api/work/audit/resume', { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ reason: r }) })
+      .then(function (x) { return x.json().then(function (d) { return { ok: x.ok, d: d }; }, function () { return { ok: false, d: {} }; }); })
+      .then(function (x) {
+        $('au-resume').disabled = false;
+        $('au-resume-status').textContent = !x.ok ? (typeof x.d.error === 'string' ? x.d.error : 'Audited writes couldn’t be resumed.')
+          : x.d.result === 'resumed' ? 'Resumed: audited writes go on again. Your reason is on the chain.' : 'Audited writes weren’t halted.';
+        $('au-resume-status').focus();
+        auLoad(false);
+      }, function () { $('au-resume').disabled = false; $('au-resume-status').textContent = 'The console couldn’t be reached. Please try again.'; });
+  });
   open('summary');
 })();

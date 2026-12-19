@@ -49,6 +49,9 @@ function load(env = process.env) {
   // Dec 18 audit: during a SESSION_SECRET rotation, the old key opens what it sealed (it never seals) until it is removed
   // (signin/rotation.js). IP_HASH_KEY's previous key is read where its one long-lived tag is checked (db/jevs.js).
   const sessionKeyPrevious = rotation.previous(env, 'SESSION_SECRET');
+  // 109: during a fingerprint key rotation, when its overlap ends (YYYY-MM-DD); signin/rotation.js decides from it, at
+  // each request, whether the previous key's username and key-file hashes are still sent.
+  const fingerprintEnds = env.FINGERPRINT_ROTATION_ENDS ? String(env.FINGERPRINT_ROTATION_ENDS) : null;
   const ready = Boolean(sessionKey && fingerprintKeys && ipKey);
   const pair = (id, s) => (env[id] && env[s] ? { clientId: env[id], clientSecret: env[s] } : null);
   return {
@@ -56,6 +59,7 @@ function load(env = process.env) {
     sessionKey,
     sessionKeyPrevious,
     fingerprintKeys,
+    fingerprintEnds,
     ipKey,
     github: pair('GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'),
     x: pair('X_CLIENT_ID', 'X_CLIENT_SECRET'),

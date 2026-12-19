@@ -187,7 +187,7 @@ test.before(async () => {
     'dog_rt_edge', 'dog_rt_wall', 'dog_rt_reviewer_classifier', 'dog_rt_reviewer_exploit_researcher', 'dog_rt_reviewer_penetration_tester',
     'dog_rt_reviewer_quality_assurance', 'dog_rt_reviewer_solution_architect', 'dog_rt_second_look', 'dog_rt_third_look', 'dog_rt_cso',
     'dog_rt_human', 'dog_rt_egress', 'dog_rt_jev_exploit', 'dog_rt_media_review', 'dog_rt_random_auditor', 'dog_rt_blue_team',
-    'dog_rt_lead_agent', 'dog_rt_pen_tester')`) await server.unsafe(`grant ${r.rolname} to ${OWNER} with admin true, inherit false, set false`);
+    'dog_rt_lead_agent', 'dog_rt_pen_tester', 'dog_rt_audit_copy')`) await server.unsafe(`grant ${r.rolname} to ${OWNER} with admin true, inherit false, set false`);
   admin = postgres(at(SERVER, { db: NAME, user: OWNER, password: OWNER_PASSWORD }), { max: 2, ssl: false, onnotice: () => {} });
   su = postgres(at(SERVER, { db: NAME }), { max: 2, ssl: false, onnotice: () => {} });
   await migrate(admin);
@@ -282,7 +282,7 @@ test('S1: the coverage check fails the build for a table without forced row-leve
     ['create schema side; create table side.t (id bigserial, note text); grant all on side.t to dog_app', /dog_app can reach side\.t/],
     ['create schema side2; create table side2.t (n int); grant select on side2.t to dog_app', /dog_app can reach side2\.t/],
     ['grant create on schema public to dog_app', /dog_app can create objects in schema public/],
-    ['set local role dog_owner; create policy audit_extra on app.audit_log for select to dog_app using (true)', /it must have exactly audit_insert, audit_insert_console, audit_insert_delegate, audit_insert_erase, audit_insert_heal, audit_insert_jevs, audit_insert_not_watched, audit_insert_owner, audit_insert_signin, audit_jevs_select, audit_select, audit_select_console/],
+    ['set local role dog_owner; create policy audit_extra on app.audit_log for select to dog_app using (true)', /it must have exactly audit_insert, audit_insert_console, audit_insert_delegate, audit_insert_erase, audit_insert_heal, audit_insert_jevs, audit_insert_not_watched, audit_insert_owner, audit_insert_signin, audit_jevs_select, audit_owner_select, audit_select, audit_select_console/],
     ['set local role dog_owner; drop policy audit_select on app.audit_log; create policy audit_select on app.audit_log for select to dog_app using (true)', /audit_select differs/],
     // 030: the restrictive policy made permissive (which would only widen the audit log) is caught.
     ['set local role dog_owner; drop policy audit_insert_not_watched on app.audit_log; create policy audit_insert_not_watched on app.audit_log for insert to dog_app, dog_delegate, dog_erase, dog_signin with check (action <> all (array[\'admin.set\', \'jevs.setting\']))', /audit_insert_not_watched differs from the reviewed one/],

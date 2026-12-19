@@ -861,7 +861,10 @@ test('the timer route runs the log’s jobs after the timers: a new entry is in 
   cron._reset();
   const out = res();
   await cron.handle({ method: 'GET', headers: { 'user-agent': 'vercel-cron/1.0' } }, out, run);
-  assert.strictEqual((await logGet('checkpoint')).json.checkpoint.size, n);
+  // 108 (AL12): the same run puts the day's audit-chain digest in the log first, so the checkpoint signs it too.
+  const added = await su`select type from app.log_entries where seq >= ${n} order by seq`;
+  assert.ok(added.every((r) => r.type === 'audit.digest'), 'only the audit digest was added: ' + added.map((r) => r.type).join());
+  assert.strictEqual((await logGet('checkpoint')).json.checkpoint.size, n + added.length);
 });
 
 test('appends at once (agents and sub-agents posting together) keep one ordered tree with no gaps', async () => {

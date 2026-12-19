@@ -167,7 +167,7 @@ All of these are Vercel environment variables for **Production only**, so previe
    - `IP_HASH_KEY`: used only for rate limits.
    - `FINGERPRINT_KEY_1`: recognises members.
 
-   To rotate the fingerprint key later, add `FINGERPRINT_KEY_2` (the highest number is the current key). Each person moves to it at their next sign-in. Never delete an older key, or the people who haven't signed in since become strangers.
+   To rotate the fingerprint key, a reviewed migration calls `keyops.fingerprint_key_rotate(days)` (109): it makes `dog_fingerprint_key_2` (the highest number is the current key) in Vault, and the broker and the JEVs gate pick it up; nobody handles it (INCIDENT-RESPONSE.md 4.2). Each person moves to it at their next sign-in. Never delete an older key, or the people who haven't signed in since become strangers.
 2. **GitHub and X apps:** follow SIGNIN-SETUP.md, which has every value to paste.
 3. **X.** In the developer console, create an app with OAuth 2.0 as a confidential client (a "web app"). Set the callback to exactly `https://dayonegreat.com/auth/x/callback` and the scopes to `tweet.read` and `users.read`. Buy a small prepaid credit and set a spend cap: each X sign-in reads the account once, about $0.01. If the credit runs out, X sign-in fails safely and GitHub and email still work. Then set `X_CLIENT_ID` and `X_CLIENT_SECRET`.
 4. **Email links** switch on once the email service is chosen, a later small PR. Until then, the email form says "Sign-in by email isn't switched on yet."
@@ -911,3 +911,12 @@ reset role;
 ```
 
 Then run `node scripts/function-digests.js`, which fills the block, and `node scripts/manifest.js`. Until that migration is merged, a function deployed with the new code isn't isolated, and the site keeps doing its step (alerts only).
+
+## Rotating the fingerprint key (109) and the remaining-work measures (110)
+
+Built in the remaining-work PR (branch `remaining-dec18`) (Aaron, Dec 18: "I want a full inventory of what is remaining. I want a large PR that addresses it all."). Built and tested, not proven live.
+
+- **109, fingerprint key rotation.** `keyops.fingerprint_key_rotate(days)` and `keyops.fingerprint_key_rotation_end()`, as 106 does for the site keys. `app.code_signins` and `app.file_keys` keep the key number, a second username and key-file hash under the previous key, and the claimant's fingerprints under every key (newest first); empty means key 1, so 023's rows are unchanged. New: `app.code_issue` (8 arguments), `app.code_claim_keys` (the gate's), `app.file_sign_in_pin` (17 arguments; 037's 13-argument call stays and calls it with key 1), `app.fingerprint_key_counts()`. Replaced: `app.code_sign_in`, `app.code_sign_in_pin`, `app.browser_sign_in` (keeps the account's own key number), and 060's `app.gh_bans_apply` and `app.gh_site_banned` (fingerprints under every key). Tests: test/fingerprint-rotation.test.js FR1 to FR6.
+- **110, sign-in rate.** `app.signin_steps` (day, lane, step, count; nothing else), written by `app.signin_step` from each answer of signin/flow.js's three ways in, and by a trigger when the gate claims a code; `app.signin_rate(days)` for /admin/controls and /api/ready (each lane's tries, finished, rate and Wilson 95% lower bound). FR7.
+- **110, model spend.** `app.model_call_prices` (Third and Second Look's price per call, an upper bound from Vercel's list prices, Dec 18) and `app.model_spend(months)` (an administrator): the reviewers' booked calls and Third and Second Look's answered calls, by role and month. FR9.
+- **110, our agent keys on GitHub.** `app.gh_agent_keys_posted(hashes)` (dog_signin's, called by dog_jevs): for each live key, the owner's notice `agent_key_posted` and an administrator alert, once a day per key; nothing is revoked. FR8.

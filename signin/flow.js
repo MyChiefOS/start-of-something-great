@@ -118,9 +118,17 @@ function make(deps) {
   };
   const keys = config.fingerprintKeys;
 
-  // The gate holds the first fingerprint key only (dog_fingerprint_key_1), so a code is hashed with that one. Without
-  // it (a later rotation that dropped key 1) code sign-in is off and says so.
-  const codeKey = (keys || []).find((k) => k.version === 1) || null;
+  // 109: the JEVs gate reads every fingerprint key from Vault (dog_fingerprint_key_<n>, at most a minute old) and tries
+  // each, so a code is hashed with the newest key, as every other new hash is. During a rotation's overlap the username
+  // and key file are hashed with the previous key too (signin/rotation.js fingerprintPrevious), so a key file stored
+  // before the rotation still signs in and the member moves to the new key then. Key 1 is never dropped (db/README.md);
+  // without any key code sign-in is off and says so.
+  const codeKey = (keys && keys[0]) || null;
+  const previousCodeKey = () => {
+    const v = codeKey ? rotation.fingerprintPrevious({ ...Object.fromEntries(keys.map((k) => ['FINGERPRINT_KEY_' + k.version, k.key.toString('base64')])),
+      FINGERPRINT_ROTATION_ENDS: config.fingerprintEnds }) : null;
+    return v ? keys.find((k) => k.version === v) || null : null;
+  };
   const codeHash = (code) => c.hmacHex(codeKey.key, 'signin-code:' + code);
   const newCode = () => {
     const pick = () => Array.from({ length: 4 }, () => CODE_ALPHABET[nodeCrypto.randomInt(CODE_ALPHABET.length)]).join('');
@@ -167,13 +175,59 @@ function make(deps) {
   // people typed their name or email, and "letters, numbers and dashes" didn't tell them where to find it).
   const LOGIN_HELP = 'That isn\u2019t a GitHub username. Use the username in your GitHub address (github.com/your-username), '
     + 'not your name or email. To find it, open github.com signed in and click your picture: it\u2019s at the top of the menu.';
-  const loginHash = (login) => c.hmacHex(codeKey.key, 'signin-login:' + login.toLowerCase());
-  const fileKey = (login, file) => c.hmacHex(codeKey.key, 'signin-file:' + login.toLowerCase() + ':' + file);
+  const loginHash = (login, k = codeKey) => c.hmacHex(k.key, 'signin-login:' + login.toLowerCase());
+  const fileKey = (login, file, k = codeKey) => c.hmacHex(k.key, 'signin-file:' + login.toLowerCase() + ':' + file);
+  // The username and key file under the current key, and under the previous one during a rotation's overlap (109).
+  const fileHashes = (login, file) => {
+    const p = previousCodeKey();
+    return { loginHash: loginHash(login), fileKey: fileKey(login, file), keyVersion: codeKey.version,
+      loginHash2: p ? loginHash(login, p) : null, fileKey2: p ? fileKey(login, file, p) : null, keyVersion2: p ? p.version : null };
+  };
   const json = (res, status, body) => {
     res.statusCode = status;
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
     res.end(JSON.stringify(body));
+  };
+
+  // 110 (Aaron, Oct 30: "we need to know that 99.8% of people can login correctly"): every answer the three ways in
+  // give is counted by its outcome, by day, in app.signin_steps: counts only, no person, no address, no hash. A region
+  // question and a code still waiting aren't outcomes and aren't counted. Counting never fails or slows an answer
+  // beyond one short write; a failed write is dropped.
+  const outcomeOf = (status, b) => {
+    if (status === 429) return 'rate_limited';
+    if (status !== 200 || !b || b.region || b.waiting || b.claimed) return null;
+    if (b.signed_in) return 'finished';
+    if (b.code) return 'issued';
+    if (b.declined) return 'declined';
+    if (b.refused) return b.refused === 'locked' ? 'locked' : 'refused';
+    if (b.expired) return 'expired';
+    if (b.start_again) return 'start_again';
+    if (b.paused) return 'paused';
+    if (b.confirm_pin) return 'confirm_pin';
+    if (b.cancelled) return 'cancelled';
+    if (b.no_key) return 'no_key';
+    if (b.tries_left !== undefined) return 'wrong_pin';
+    if (b.retry) return 'bad_proof';
+    const e = String(b.error || '');
+    if (e === LOGIN_HELP) return 'bad_username';
+    if (e.startsWith('Choose your key file')) return 'no_file';
+    if (e === PIN_HELP) return 'pin_format';
+    if (e.includes(WEAK_PIN)) return 'weak_pin';
+    if (e.includes('don\u2019t match')) return 'no_match';
+    return b.error ? 'error' : null;
+  };
+  // lane: code, key_file or browser; first: whether this request starts an attempt (counted as "started" too).
+  // The security review of 4dd89d7 (minor a): only outcomes the server checked against its own records are counted. A
+  // request turned away for its form alone (a bad username, no key file, a PIN in the wrong format, a rate limit, a
+  // malformed request) is not, so nobody can move the measured rate by sending requests.
+  const UNVERIFIED = new Set(['bad_username', 'no_file', 'pin_format', 'rate_limited', 'error']);
+  const counted = (lane, first) => async (res, status, body) => {
+    const step = outcomeOf(status, body);
+    if (step && !UNVERIFIED.has(step)) {
+      try { await run(ANON, (t) => store.signinStep(t, lane, first ? ['started', step] : [step])); } catch { /* counts only */ }
+    }
+    return json(res, status, body);
   };
 
   const limited = async (bucket, keyHash) => !(await run(ANON, (t) => store.rateLimitHit(t, { bucket, keyHash, ...LIMITS[bucket] })));
@@ -448,72 +502,73 @@ function make(deps) {
     // 023: a sign-in code for this browser. Same-site POST only; within the usual sign-in rate limit. From a declined
     // region, { region } first, and nothing is made until the person says they live elsewhere (confirm=1).
     async codeStart(req, res) {
+      const say = counted('code', true);
       if (!h.sameSite(req)) return json(res, 403, { error: 'Please start again from the join page.' });
       if (!codeKey) return json(res, 503, { error: 'Sign-in with a code isn\u2019t switched on here yet.' });
       const form = (await h.form(req)) || {};
       const country = region.declined(req);
-      if (country && form.confirm !== '1') return json(res, 200, { region: region.countryName(country) || country });
-      if (await limited('signin_ip', h.ipKey(req, config.ipKey))) return json(res, 429, { error: 'Too many tries in a short time. Please wait a few minutes.' });
+      if (country && form.confirm !== '1') return say(res, 200, { region: region.countryName(country) || country });
+      if (await limited('signin_ip', h.ipKey(req, config.ipKey))) return say(res, 429, { error: 'Too many tries in a short time. Please wait a few minutes.' });
       // The GitHub username this code is for (Aaron, Oct 28: option 2): only a post by that account claims it.
       const login = loginOf(form);
-      if (!login) return json(res, 200, { error: LOGIN_HELP });
+      if (!login) return say(res, 200, { error: LOGIN_HELP });
       // The key file's SHA-256, made in the browser (the file never leaves the device), kept if this code signs in.
       const file = fileOf(form);
-      if (!file) return json(res, 200, { error: 'Choose your key file first.' });
+      if (!file) return say(res, 200, { error: 'Choose your key file first.' });
       const code = newCode();
       const tag = c.token(32);
-      await run(ANON, (t) => store.codeIssue(t, { codeHash: codeHash(code), browserHash: c.sha256hex(tag),
-        loginHash: loginHash(login), fileKey: fileKey(login, file) }));
+      await run(ANON, (t) => store.codeIssue(t, { codeHash: codeHash(code), browserHash: c.sha256hex(tag), ...fileHashes(login, file) }));
       h.addCookie(res, h.cookie(CODE_BROWSER, tag, { maxAge: CODE_MINUTES * 60 }));
-      return json(res, 200, { code, expires_in: CODE_MINUTES * 60 });
+      return say(res, 200, { code, expires_in: CODE_MINUTES * 60 });
     },
 
     // 023: asked every 2 seconds by /join.js. { waiting } until the code is posted and claimed; then (037) { claimed },
     // and the page asks for a new PIN, makes this browser's key and sends both with a signed challenge, which signs in.
     // From a declined region, { region } first: the page asks where the person lives, and asks again with confirm=1.
     async codeFinish(req, res) {
+      const say = counted('code', false);
       if (!h.sameSite(req)) return json(res, 403, { error: 'Please start again from the join page.' });
       const tag = h.cookies(req)[CODE_BROWSER];
-      if (!isToken(tag)) return json(res, 200, { expired: true });
+      if (!isToken(tag)) return say(res, 200, { expired: true });
       const body = (await h.form(req)) || {};
       const country = region.declined(req);
-      if (country && body.confirm !== '1') return json(res, 200, { region: region.countryName(country) || country });
+      if (country && body.confirm !== '1') return say(res, 200, { region: region.countryName(country) || country });
       if (body.pin === undefined) {
         const st = await run(ANON, (t) => store.codeStatus(t, c.sha256hex(tag)));
-        if (st.status === 'waiting') return json(res, 200, { waiting: true });
+        if (st.status === 'waiting') return say(res, 200, { waiting: true });
         // Claimed: the person's own account says whether it has a PIN already and how many browsers, so the page can
         // offer to remove the others when the PIN is replaced (the review of 037, L2).
-        if (st.status === 'claimed') return json(res, 200, { claimed: true, expires_in: st.secondsLeft, has_pin: st.hasPin, browsers: st.browsers });
+        if (st.status === 'claimed') return say(res, 200, { claimed: true, expires_in: st.secondsLeft, has_pin: st.hasPin, browsers: st.browsers });
         h.addCookie(res, h.clear(CODE_BROWSER));
-        return json(res, 200, { expired: true });
+        return say(res, 200, { expired: true });
       }
       const pin = pinOf(body);
-      if (!pin) return json(res, 200, { error: PIN_HELP, pin_error: true });
+      if (!pin) return say(res, 200, { error: PIN_HELP, pin_error: true });
       const pub = b64(body.pub, 65);
       const proof = pub && proofOf(body, pub);
       const label = labelOf(body);
-      if (!proof || !label) return json(res, 200, { error: PROOF_HELP, retry: true });
+      if (!proof || !label) return say(res, 200, { error: PROOF_HELP, retry: true });
       const token = c.token(32);
       const out = await run(ANON, (t) => store.codeSignInPin(t, { browserHash: c.sha256hex(tag), displayName: NEW_NAME,
         sessionHash: c.sha256hex(token), sessionDays: SESSION_DAYS, region: country || null, pin, publicKey: pub, label,
         removeOthers: body.remove_others === '1', ...proof }));
-      if (out.status === 'waiting') return json(res, 200, { waiting: true });
-      if (out.status === 'bad_key') return json(res, 200, { error: PROOF_HELP, retry: true });
-      if (out.status === 'weak_pin') return json(res, 200, { error: WEAK_PIN, pin_error: true });
-      if (out.status === 'bad_proof') return json(res, 200, { error: PROOF_HELP, retry: true });
+      if (out.status === 'waiting') return say(res, 200, { waiting: true });
+      if (out.status === 'bad_key') return say(res, 200, { error: PROOF_HELP, retry: true });
+      if (out.status === 'weak_pin') return say(res, 200, { error: WEAK_PIN, pin_error: true });
+      if (out.status === 'bad_proof') return say(res, 200, { error: PROOF_HELP, retry: true });
       h.addCookie(res, h.clear(CODE_BROWSER));
-      if (out.status === 'expired') return json(res, 200, { expired: true });
+      if (out.status === 'expired') return say(res, 200, { expired: true });
       if (out.status === 'region' || out.refused === 'region') {
         await countDecline(country);
-        return json(res, 200, { declined: true });
+        return say(res, 200, { declined: true });
       }
-      if (out.refused) return json(res, 200, { refused: out.refused });
+      if (out.refused) return say(res, 200, { refused: out.refused });
       h.addCookie(res, h.cookie(SESSION, token, { maxAge: SESSION_DAYS * 86400 }));
       if (country && config.ipKey) h.addCookie(res, h.cookie(RESIDENT, jevs.residentTag(config.ipKey, c.sha256hex(token)), { maxAge: SESSION_DAYS * 86400 }));
       await afterSignIn(req, { ...out, sessionHash: c.sha256hex(token) }, null, Boolean(country));
       const old = sessionHash(req);
       if (old) await run(ANON, (x) => store.sessionEnd(x, old));
-      return json(res, 200, { signed_in: true, go: goAfter(body), key_id: out.keyId });
+      return say(res, 200, { signed_in: true, go: goAfter(body), key_id: out.keyId });
     },
 
     // 037: a one-time challenge for this browser to sign, good for 2 minutes, made for this site's own address.
@@ -529,89 +584,93 @@ function make(deps) {
     // it (the database counts); either way the person starts again with a new code. This browser gets its key and the
     // member a notice, "New browser added". A member who has no PIN yet (an account from before 037) sets it here.
     async keyFileSignIn(req, res) {
+      const say = counted('key_file', true);
       if (!h.sameSite(req)) return json(res, 403, { error: 'Please start again from the join page.' });
       if (!codeKey) return json(res, 503, { error: 'Sign-in isn\u2019t switched on here yet.' });
       const form = (await h.form(req)) || {};
       const login = loginOf(form), file = fileOf(form);
-      if (!login) return json(res, 200, { error: LOGIN_HELP });
-      if (!file) return json(res, 200, { error: 'Choose your key file.' });
+      if (!login) return say(res, 200, { error: LOGIN_HELP });
+      if (!file) return say(res, 200, { error: 'Choose your key file.' });
       const pin = pinOf(form);
-      if (!pin) return json(res, 200, { error: PIN_HELP, pin_error: true });
+      if (!pin) return say(res, 200, { error: PIN_HELP, pin_error: true });
       const country = region.declined(req);
-      if (country && form.confirm !== '1') return json(res, 200, { region: region.countryName(country) || country });
+      if (country && form.confirm !== '1') return say(res, 200, { region: region.countryName(country) || country });
       if (await limited('signin_ip', h.ipKey(req, config.ipKey))) {
-        return json(res, 429, { error: 'Too many tries in a short time. Please wait a few minutes.' });
+        return say(res, 429, { error: 'Too many tries in a short time. Please wait a few minutes.' });
       }
       if (await limited('keyfile_ip', h.netKey(req, config.ipKey))) {
-        return json(res, 429, { error: 'Too many key-file sign-ins from your network this hour. Please try again within the hour; your PIN in a browser that already has a key, or a new code, still work, unless the account\u2019s sign-in is locked.' });
+        return say(res, 429, { error: 'Too many key-file sign-ins from your network this hour. Please try again within the hour; your PIN in a browser that already has a key, or a new code, still work, unless the account\u2019s sign-in is locked.' });
       }
       const pub = b64(form.pub, 65);
       const proof = pub && proofOf(form, pub);
       const label = labelOf(form);
-      if (!proof || !label) return json(res, 200, { error: PROOF_HELP, retry: true });
+      if (!proof || !label) return say(res, 200, { error: PROOF_HELP, retry: true });
       const token = c.token(32);
-      const out = await run(ANON, (t) => store.fileSignInPin(t, { loginHash: loginHash(login), keyHash: fileKey(login, file),
+      const fh = fileHashes(login, file);
+      const out = await run(ANON, (t) => store.fileSignInPin(t, { loginHash: fh.loginHash, keyHash: fh.fileKey, keyVersion: fh.keyVersion,
+        loginHash2: fh.loginHash2, keyHash2: fh.fileKey2, keyVersion2: fh.keyVersion2,
         displayName: NEW_NAME, sessionHash: c.sha256hex(token), sessionDays: SESSION_DAYS, region: country || null, pin,
         pinAgain: typeof form.pin_again === 'string' ? form.pin_again : null, publicKey: pub, label, ...proof }));
-      if (out.status === 'start_again') return json(res, 200, { start_again: true, error: '10 wrong PINs were tried with your key file, so it was cancelled. Please start again: get a new code, post it, and choose a key file. You\u2019ll be back in your same account.' });
+      if (out.status === 'start_again') return say(res, 200, { start_again: true, error: '10 wrong PINs were tried with your key file, so it was cancelled. Please start again: get a new code, post it, and choose a key file. You\u2019ll be back in your same account.' });
       // Aaron (Nov 5): after 3 wrong key files for a username, key-file sign-in for it pauses for 10 minutes; the member is
       // told in-app. When the same failures also locked the account (053), the answer is 'locked' instead, so 'paused'
       // means only the pause: this browser's PIN (if it has a key) and a new code still work.
-      if (out.status === 'paused') return json(res, 200, { paused: true, wait_seconds: out.waitSeconds, error: 'Signing in with a key file is paused for this username for ' + Math.ceil((out.waitSeconds || 600) / 60) + ' minutes, after 3 wrong key files. Try again then, or sign in with a new code.' });
+      if (out.status === 'paused') return say(res, 200, { paused: true, wait_seconds: out.waitSeconds, error: 'Signing in with a key file is paused for this username for ' + Math.ceil((out.waitSeconds || 600) / 60) + ' minutes, after 3 wrong key files. Try again then, or sign in with a new code.' });
       // A member from before PINs sets their first one here, typed twice (the review of 037, L3).
-      if (out.status === 'confirm_pin') return json(res, 200, { confirm_pin: true, error: 'This is your first PIN. Type it again to set it.' });
-      if (out.status === 'bad_key') return json(res, 200, { error: PROOF_HELP, retry: true });
-      if (out.status === 'no_match') return json(res, 200, { error: 'That username and key file don\u2019t match. Check both, or get a new code.' });
-      if (out.status === 'wrong_pin') return json(res, 200, { pin_error: true, tries_left: out.triesLeft, error: 'That PIN isn\u2019t right.' + (out.triesLeft ? ' ' + out.triesLeft + (out.triesLeft === 1 ? ' try is' : ' tries are') + ' left before your key file is cancelled.' : '') });
-      if (out.status === 'weak_pin') return json(res, 200, { error: 'This is your first PIN. ' + WEAK_PIN, pin_error: true });
-      if (out.status === 'bad_proof') return json(res, 200, { error: PROOF_HELP, retry: true });
-      if (out.refused === 'region') { await countDecline(country); return json(res, 200, { declined: true }); }
-      if (out.refused) return json(res, 200, { refused: out.refused });
+      if (out.status === 'confirm_pin') return say(res, 200, { confirm_pin: true, error: 'This is your first PIN. Type it again to set it.' });
+      if (out.status === 'bad_key') return say(res, 200, { error: PROOF_HELP, retry: true });
+      if (out.status === 'no_match') return say(res, 200, { error: 'That username and key file don\u2019t match. Check both, or get a new code.' });
+      if (out.status === 'wrong_pin') return say(res, 200, { pin_error: true, tries_left: out.triesLeft, error: 'That PIN isn\u2019t right.' + (out.triesLeft ? ' ' + out.triesLeft + (out.triesLeft === 1 ? ' try is' : ' tries are') + ' left before your key file is cancelled.' : '') });
+      if (out.status === 'weak_pin') return say(res, 200, { error: 'This is your first PIN. ' + WEAK_PIN, pin_error: true });
+      if (out.status === 'bad_proof') return say(res, 200, { error: PROOF_HELP, retry: true });
+      if (out.refused === 'region') { await countDecline(country); return say(res, 200, { declined: true }); }
+      if (out.refused) return say(res, 200, { refused: out.refused });
       h.addCookie(res, h.cookie(SESSION, token, { maxAge: SESSION_DAYS * 86400 }));
       if (country && config.ipKey) h.addCookie(res, h.cookie(RESIDENT, jevs.residentTag(config.ipKey, c.sha256hex(token)), { maxAge: SESSION_DAYS * 86400 }));
       h.addCookie(res, h.clear(CODE_BROWSER)); // signed in by the key file: a code still waiting here has nothing left to do
       await afterSignIn(req, { ...out, sessionHash: c.sha256hex(token) }, null, Boolean(country));
       const old = sessionHash(req);
       if (old) await run(ANON, (x) => store.sessionEnd(x, old));
-      return json(res, 200, { signed_in: true, go: goAfter(form), key_id: out.keyId });
+      return say(res, 200, { signed_in: true, go: goAfter(form), key_id: out.keyId });
     },
 
     // Lane 3 (037): this browser again, with its key and the PIN, no file. A wrong PIN counts against this browser's
     // key; the 10th cancels it ({ cancelled }), and the page offers the other two ways in.
     async browserSignIn(req, res) {
+      const say = counted('browser', true);
       if (!h.sameSite(req)) return json(res, 403, { error: 'Please start again from the join page.' });
       const form = (await h.form(req)) || {};
       const keyId = isUuid(form.key_id) ? form.key_id : null;
-      if (!keyId) return json(res, 200, { no_key: true });
+      if (!keyId) return say(res, 200, { no_key: true });
       const pin = pinOf(form);
-      if (!pin) return json(res, 200, { error: PIN_HELP, pin_error: true });
+      if (!pin) return say(res, 200, { error: PIN_HELP, pin_error: true });
       const country = region.declined(req);
-      if (country && form.confirm !== '1') return json(res, 200, { region: region.countryName(country) || country });
+      if (country && form.confirm !== '1') return say(res, 200, { region: region.countryName(country) || country });
       if (await limited('signin_ip', h.ipKey(req, config.ipKey))) {
-        return json(res, 429, { error: 'Too many tries in a short time. Please wait a few minutes.' });
+        return say(res, 429, { error: 'Too many tries in a short time. Please wait a few minutes.' });
       }
       // The review of 037 (M2): the site checks this browser's signature itself too, with the key's public half, before
       // the database checks it again; a key that isn't there is no_key, and the PIN is never sent on.
       const pub = await run(ANON, (t) => store.browserKeyPublic(t, keyId));
-      if (!pub) return json(res, 200, { no_key: true });
+      if (!pub) return say(res, 200, { no_key: true });
       const proof = proofOf(form, pub);
-      if (!proof) return json(res, 200, { error: PROOF_HELP, retry: true });
+      if (!proof) return say(res, 200, { error: PROOF_HELP, retry: true });
       const token = c.token(32);
       const out = await run(ANON, (t) => store.browserSignIn(t, { keyId, displayName: NEW_NAME, sessionHash: c.sha256hex(token),
         sessionDays: SESSION_DAYS, region: country || null, pin, ...proof }));
-      if (out.status === 'no_key') return json(res, 200, { no_key: true });
-      if (out.status === 'cancelled') return json(res, 200, { cancelled: true, error: '10 wrong PINs were tried in this browser, so its sign-in key was cancelled. Sign in with your key file and PIN, or with a new code.' });
-      if (out.status === 'wrong_pin') return json(res, 200, { pin_error: true, tries_left: out.triesLeft, error: 'That PIN isn\u2019t right.' + (out.triesLeft ? ' ' + out.triesLeft + (out.triesLeft === 1 ? ' try is' : ' tries are') + ' left before this browser\u2019s key is cancelled.' : '') });
-      if (out.status === 'bad_proof') return json(res, 200, { error: PROOF_HELP, retry: true });
-      if (out.refused === 'region') { await countDecline(country); return json(res, 200, { declined: true }); }
-      if (out.refused) return json(res, 200, { refused: out.refused });
+      if (out.status === 'no_key') return say(res, 200, { no_key: true });
+      if (out.status === 'cancelled') return say(res, 200, { cancelled: true, error: '10 wrong PINs were tried in this browser, so its sign-in key was cancelled. Sign in with your key file and PIN, or with a new code.' });
+      if (out.status === 'wrong_pin') return say(res, 200, { pin_error: true, tries_left: out.triesLeft, error: 'That PIN isn\u2019t right.' + (out.triesLeft ? ' ' + out.triesLeft + (out.triesLeft === 1 ? ' try is' : ' tries are') + ' left before this browser\u2019s key is cancelled.' : '') });
+      if (out.status === 'bad_proof') return say(res, 200, { error: PROOF_HELP, retry: true });
+      if (out.refused === 'region') { await countDecline(country); return say(res, 200, { declined: true }); }
+      if (out.refused) return say(res, 200, { refused: out.refused });
       h.addCookie(res, h.cookie(SESSION, token, { maxAge: SESSION_DAYS * 86400 }));
       if (country && config.ipKey) h.addCookie(res, h.cookie(RESIDENT, jevs.residentTag(config.ipKey, c.sha256hex(token)), { maxAge: SESSION_DAYS * 86400 }));
       h.addCookie(res, h.clear(CODE_BROWSER));
       await afterSignIn(req, { ...out, sessionHash: c.sha256hex(token) }, null, Boolean(country));
       const old = sessionHash(req);
       if (old) await run(ANON, (x) => store.sessionEnd(x, old));
-      return json(res, 200, { signed_in: true, go: goAfter(form) });
+      return say(res, 200, { signed_in: true, go: goAfter(form) });
     },
 
     // 063, the buyer door (Aaron, Nov 11, 2026): a person who only posts and pays for work signs in with a buyer key, a

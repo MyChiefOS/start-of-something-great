@@ -419,7 +419,8 @@ test('preview runner, workflow: with a branch fixed, the token is addressed to t
 
 test('preview runner, deploy: the runner\'s digest covers the copy\'s files, and they deploy byte for byte', () => {
   const digests = require('../scripts/function-digests');
-  assert.deepStrictEqual(digests.sources('dog-copy'), ['_shared/github-oidc.mjs', '_shared/preview-seed.mjs', 'dog-copy/copy.mjs',
+  // Guardrails round 2: the copy's runner carries the outbound allowlist too (production's runner doesn't, below).
+  assert.deepStrictEqual(digests.sources('dog-copy'), ['_shared/github-oidc.mjs', '_shared/outbound.mjs', '_shared/preview-seed.mjs', 'dog-copy/copy.mjs',
     'dog-copy/index.ts', 'dog-copy/target.mjs', 'dog-migrate/core.mjs']);
   assert.deepStrictEqual(digests.sources('dog-migrate'), ['_shared/github-oidc.mjs', 'dog-migrate/core.mjs', 'dog-migrate/index.ts'], 'production\'s runner deploys none of it');
   assert.ok(!digests.sources('jevs').some((f) => /copy|target|preview/.test(f)), 'the JEVs gate deploys none of it');
