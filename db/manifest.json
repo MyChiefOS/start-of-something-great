@@ -439,6 +439,10 @@
     {
       "version": "110_signin_rate_spend_keys",
       "sha256": "6883da538fa30eb9d72847ca3d83f554f1e929d978c8808d26c95b6ff5a4dbc6"
+    },
+    {
+      "version": "111_component_pins",
+      "sha256": "356cbf40bdaa319ecc44df7f7fed334b87ce1c9f0ede76349f5ab99652b78504"
     }
   ]
 }
