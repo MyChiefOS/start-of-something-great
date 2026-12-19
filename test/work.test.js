@@ -262,9 +262,9 @@ test('a person posts, another claims and submits; the rules can’t decide a lin
   assert.strictEqual((await work('POST', 'check', { cookie: bo.cookie, json: { submission: sub.json.submission, verdict: 'pass' } })).status, 403);
   assert.strictEqual((await work('POST', 'decide', { cookie: aaron.cookie, json: { submission: sub.json.submission, verdict: 'pass', reason: 'Looks right' } })).json.result, 'not_waiting');
   assert.strictEqual((await work('POST', 'check', { cookie: ada.cookie, json: { submission: sub.json.submission, verdict: 'fail' } })).status, 400, 'a fail needs a reason');
-  await q('update app.work_settings set check_rate = 1'); // the random sample, every time here
+  await q('update app.work_settings set check_rate = 1, check_daily = 100'); // the random sample, every time here (and never over the day's limit)
   const d = await work('POST', 'check', { cookie: ada.cookie, json: { submission: sub.json.submission, verdict: 'pass', reason: 'The copy is there and reads well.' } });
-  await q('update app.work_settings set check_rate = 0.05');
+  await q('update app.work_settings set check_rate = 0.05, check_daily = 5');
   assert.deepStrictEqual([d.status, d.json.result], [200, 'pass'], JSON.stringify(d.json));
   // The answer carries the task as it now stands, so the page never redraws from a cached copy.
   assert.deepStrictEqual([d.json.task.id, d.json.task.status], [id, 'approved']);
@@ -898,9 +898,11 @@ test('the review, L1 and the reversal: a failed submission of someone’s pull r
   const t2 = await task(ada, await project(ada, 'L1 second project'), { size: 2 });
   await work('POST', 'claim', { cookie: bo.cookie, json: { task: t2 } });
   const s2 = (await work('POST', 'submit', { cookie: bo.cookie, json: { task: t2, kind: 'link', url: 'https://example.org/l1' } })).json.submission;
-  await q('update app.work_settings set check_rate = 1');
+  // Every pass sampled, and the day's limit of random checks (5) lifted: earlier tests in this file take some of the
+  // day's five at random, which made this test fail now and then (CI on #187, Dec 19).
+  await q('update app.work_settings set check_rate = 1, check_daily = 100');
   await work('POST', 'check', { cookie: ada.cookie, json: { submission: s2, verdict: 'pass' } });
-  await q('update app.work_settings set check_rate = 0.05');
+  await q('update app.work_settings set check_rate = 0.05, check_daily = 5');
   const cy = await member('CyL1');
   const d = (await work('POST', 'dispute', { cookie: cy.cookie, json: { submission: s2, reason: 'Copied.' } })).json.id;
   await work('POST', 'settle', { cookie: aaron.cookie, json: { dispute: d, decision: 'uphold', reason: 'Copied from elsewhere.' } });

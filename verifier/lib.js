@@ -296,8 +296,12 @@ export async function verifyBundle(bundle, opts = {}) {
     push(step('inclusion', 'fail', 'The inclusion proof fails: ' + err.message + '.', 'A changed proof, or an entry that isn’t in the tree, can’t reach the signed root.'));
   }
 
-  // 5. The checkpoint's signature, by the confirmed key.
-  try {
+  // 5. The checkpoint's signature, by the confirmed key. A bundle made before the entry's first checkpoint carries none:
+  // that is "not yet" (step 4 said so), not a bad signature (Dec 19, the agent test: a fresh post read "fail").
+  if (!bundle.inclusion && !(bundle.checkpoint && bundle.checkpoint.note)) {
+    push(step('checkpoint', 'warn', 'No signed checkpoint covers this entry yet, so there is no signature to check. Try again in a minute.',
+      'The log signs its tree’s size and root about once a minute; a new entry is covered by the next one.'));
+  } else try {
     const cp = bundle.checkpoint || {};
     note = parseCheckpoint(String(cp.note || ''));
     if (note.origin !== ORIGIN) throw new Error('it is for “' + note.origin + '”, not ' + ORIGIN);
@@ -327,7 +331,9 @@ export async function verifyBundle(bundle, opts = {}) {
   }
 
   // 6. The witness.
-  if (!pub || !note) {
+  if (!bundle.inclusion && !(bundle.checkpoint && bundle.checkpoint.note)) {
+    push(step('witness', 'warn', 'Not checked yet: no checkpoint covers this entry.'));
+  } else if (!pub || !note) {
     push(step('witness', 'warn', 'Not checked: the checkpoint itself didn’t verify.'));
   } else if (!net) {
     push(step('witness', 'warn', 'Not checked: this check needs the network, to read the witness’s copy on GitHub. Everything above was checked offline.',

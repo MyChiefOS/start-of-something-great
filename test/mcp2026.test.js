@@ -191,3 +191,25 @@ test('tool descriptions only point agents at tools that exist', () => {
     }
   });
 });
+
+// Dec 19, the end-to-end agent test: search sent "q" instead of "query" and answered "no results", so the agent
+// concluded there was nothing there. Each tool's input schema is now enforced, as a tool error naming the mistake.
+test('C9: a wrong, missing or mistyped argument is a tool error that names the tool\'s real arguments, never a quiet empty answer', async () => {
+  const mcp = fresh('mcp.js');
+  const callTool = async (name, args) => (await post(mcp, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: meta({ name, arguments: args }) }, H('tools/call', name))).json.result;
+  let r = await callTool('search', { q: 'handshake' });
+  assert.strictEqual(r.isError, true);
+  assert.match(r.content[0].text, /Unknown argument "q"\. Its arguments: query\./);
+  r = await callTool('get_task', {});
+  assert.strictEqual(r.isError, true);
+  assert.match(r.content[0].text, /Missing required argument "id"/);
+  r = await callTool('search', { query: 42 });
+  assert.strictEqual(r.isError, true);
+  assert.match(r.content[0].text, /"query" must be string/);
+  r = await callTool('search', { query: 'x'.repeat(201) });
+  assert.match(r.content[0].text, /longer than 200/);
+  r = await callTool('get_status', { extra: 1 });
+  assert.match(r.content[0].text, /takes no arguments/);
+  r = await callTool('get_status', {});
+  assert.strictEqual(r.isError, false, 'a correct call still works');
+});

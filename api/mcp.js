@@ -259,12 +259,45 @@ function complete(id, value) {
   return result(id, Object.assign({ resultType: 'complete' }, value, { _meta: { [META + 'serverInfo']: SERVER } }));
 }
 
+// The subset of JSON Schema the tools' inputs use: unknown names, required names, types, enums and lengths. Returns
+// the first problem in words, naming the tool's real argument names, or null.
+function checkArgs(schema, args) {
+  if (!schema || schema.type !== 'object') return null;
+  const props = schema.properties || {};
+  const names = Object.keys(props);
+  const known = names.length ? ' Its arguments: ' + names.join(', ') + '.' : ' It takes no arguments.';
+  if (schema.additionalProperties === false) {
+    for (const k of Object.keys(args)) if (!Object.prototype.hasOwnProperty.call(props, k)) return 'Unknown argument "' + text(k, 40) + '".' + known;
+  }
+  for (const k of schema.required || []) if (args[k] === undefined || args[k] === null || args[k] === '') return 'Missing required argument "' + k + '".' + known;
+  for (const [k, v] of Object.entries(args)) {
+    const d = props[k];
+    if (!d || v === undefined || v === null) continue;
+    const types = [].concat(d.type || []);
+    const is = { string: typeof v === 'string', integer: Number.isInteger(v), number: typeof v === 'number' && Number.isFinite(v),
+      boolean: typeof v === 'boolean', array: Array.isArray(v), object: v !== null && typeof v === 'object' && !Array.isArray(v) };
+    if (types.length && !types.some((t) => is[t])) return 'Argument "' + k + '" must be ' + types.join(' or ') + '.';
+    if (d.enum && !d.enum.includes(v)) return 'Argument "' + k + '" must be one of: ' + d.enum.join(', ') + '.';
+    if (typeof v === 'string' && d.maxLength && v.length > d.maxLength) return 'Argument "' + k + '" is longer than ' + d.maxLength + ' characters.';
+    if (typeof v === 'number' && ((d.minimum !== undefined && v < d.minimum) || (d.maximum !== undefined && v > d.maximum))) {
+      return 'Argument "' + k + '" must be from ' + (d.minimum ?? '') + ' to ' + (d.maximum ?? '') + '.';
+    }
+  }
+  return null;
+}
+
 async function runTool(msg, p, ctx) {
   const tool = typeof p.name === 'string' ? tools.find((t) => t.name === p.name) : undefined;
   if (!tool) return failure(msg.id, -32602, 'Unknown tool: ' + text(p.name, 60));
   if (p.arguments !== undefined && (p.arguments === null || typeof p.arguments !== 'object' || Array.isArray(p.arguments))) {
     return failure(msg.id, -32602, 'Invalid params: arguments must be an object');
   }
+  // Each tool's input schema is enforced (Dec 19, the end-to-end agent test: search with "q" for "query" answered "no
+  // results" instead of naming the mistake). An input error is a tool error the agent can read and correct (MCP:
+  // input validation errors are reported as tool execution errors), never a quiet empty answer.
+  // A tool that acts says first that it needs a key (its route answers that), then checks what it was sent.
+  const bad = tool.key && !ctx.agent ? null : checkArgs(tool.inputSchema, p.arguments || {});
+  if (bad) return complete(msg.id, { content: [{ type: 'text', text: bad }], structuredContent: { error: bad }, isError: true });
   if (tool.route) {
     // A route's own answer, whole: what it said and its HTTP status, as a result or as a tool error. Never cached here.
     const r = await act.run(tool.route, p.arguments || {}, ctx);

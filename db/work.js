@@ -49,7 +49,9 @@ function refusal(e) {
   }
   if (e.code === '42501') return new WorkError(403, String(e.message || 'Not allowed.').replace(/^./, (x) => x.toUpperCase()) + '.', 'forbidden');
   if (e.code === 'P0002') return new WorkError(404, 'No such ' + (/project/.test(e.message) ? 'open project' : /dispute/.test(e.message) ? 'dispute' : 'task') + '.', 'not_found');
-  if (e.code === '22023') return new WorkError(400, 'Check the request: ' + String(e.message) + '.', 'bad_request');
+  // The hint, when the database gave one, says how to fix it (Dec 19, the agent test: "bad split" alone didn't say the
+  // pieces' sizes must add up to the task's).
+  if (e.code === '22023') return new WorkError(400, 'Check the request: ' + String(e.message) + '.' + (e.hint ? ' ' + String(e.hint) : ''), 'bad_request');
   return null;
 }
 // Runs one database call in a savepoint, so a refusal leaves the transaction usable, and turns refusals into WorkError.

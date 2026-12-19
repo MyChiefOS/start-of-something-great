@@ -199,7 +199,7 @@ test('C3: draft_proposal returns a link for a person to submit, files nothing, a
   assert.strictEqual(d.contact_info_removed, true);
   const missing = await call(mcp, 'POST', '/api/mcp', { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'draft_proposal', arguments: { title: 'x', change: 'y', why: 'z' } } });
   assert.strictEqual(missing.json.result.isError, true);
-  assert.match(missing.json.result.content[0].text, /acting_for is required/);
+  assert.match(missing.json.result.content[0].text, /acting_for/);
 });
 
 test('C4: the uptime monitor confirms a failure before alerting, and reports every check', async () => {
