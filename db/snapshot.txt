@@ -3161,7 +3161,7 @@ function app.wiki_never_block_cidr(p_cidr text) owner=dog_owner execute=dog_owne
 function app.wiki_never_block_cidr6(p text) owner=dog_owner execute=dog_owner,dog_work language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=6641214103011b10754d3689f43a0110
 function app.wiki_never_block_ip(p_ip text) owner=dog_owner execute=dog_owner,dog_work language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=dd0b406de306ca1abb2100b6a50d0083
 function app.wiki_public_suffix(p_domain text) owner=dog_owner execute=dog_owner,dog_work,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=e159ab3c8658610d10c385fa3b26c2c2
-function app.wiki_record(p_claim text, p jsonb) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=333d9605467ea7b5ca09f41b1cf9b1fd
+function app.wiki_record(p_claim text, p jsonb) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=bbc761c4b29bbcba9b78a22725df5ca1
 function app.wiki_rollback() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=uuid body_md5=ef895019259a01e76c52b4e6a3b21ea4
 function app.wiki_summary() owner=dog_work execute=dog_work,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=675ff3bb358ccff18eab17784302d266
 function app.work_action_rules() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=trigger body_md5=ebd6567db52fea13ab337b1ae7748ce0

@@ -117,7 +117,7 @@ test('WK1: a run is due twice a day, needs the timer\'s claim, and records one v
   await assert.rejects(run({ actor: 'member', memberId: poster.id, session: poster.session, fresh: true }, (t) => t`select app.wiki_claim()`), /only the site's timer/);
 });
 
-test('WK2: a poisoned feed: a bad row refuses the whole run; a run changing more than a quarter is refused', async () => {
+test('WK2: a poisoned feed: a bad row refuses the whole run; a surge of new packages is held on its own (113)', async () => {
   await due();
   const bad = nvd([...pkgs(40), cve('CVE-2026-9999', { cwe: 'CWE-79; drop table' })]);
   // The bad CWE is dropped by the sync's own shape check; a bad row sent straight to the database refuses all of it.
@@ -127,11 +127,14 @@ test('WK2: a poisoned feed: a bad row refuses the whole run; a run changing more
   await assert.rejects(run({ actor: 'anon' }, (t) => t`select app.wiki_record(${claim}, ${JSON.stringify({ entries: [], packages: [{ ecosystem: 'npm', name: 'Bad Name', version: '1.0.0', advisory: 'CVE-2026-0001' }] })}::text::jsonb)`));
   assert.strictEqual((await active()).packages, 40);
   await due();
-  assert.strictEqual((await sync.run(run, { fetchImpl: nvd(pkgs(40, 100)).fetchImpl })).recorded, 'refused');
+  // 113: 60 new packages at once is past the cap (25% of the list, never fewer than 50): those are held, the 40 known-bad
+  // ones carry forward, and the run itself still goes active, so every other source's data arrives.
+  assert.strictEqual((await sync.run(run, { fetchImpl: nvd(pkgs(60, 100)).fetchImpl })).recorded, 'active');
   assert.strictEqual((await active()).packages, 40);
-  assert.match((await q(`select reason from app.wiki_versions where status = 'refused'`))[0].reason, /^refused: 80 of 40 exact-match rows would change \(cap 25%\)$/);
+  const [{ held }] = await q(`select sources -> 'held' as held from app.wiki_versions where status = 'active'`);
+  assert.deepStrictEqual(held, ['packages: 60 new held']);
   await due();
-  assert.strictEqual((await sync.run(run, { fetchImpl: nvd([...pkgs(40), ...pkgs(5, 40)]).fetchImpl })).recorded, 'active'); // 5 of 40: within the cap
+  assert.strictEqual((await sync.run(run, { fetchImpl: nvd(pkgs(5, 40)).fetchImpl })).recorded, 'active'); // 5 new: within the cap; the 40 carry forward
   assert.strictEqual((await active()).packages, 45);
 });
 
@@ -150,6 +153,20 @@ test('WK3: the Wall flags a dependency pinned to a version the active wiki names
   assert.deepStrictEqual(await flags('+    "pkg44": "1.0.0",'), []);
   const s = (await run({ actor: 'anon' }, (t) => t`select app.wiki_summary() as s`))[0].s;
   assert.ok(s.versions.length >= 3 && s.newest.length > 0 && s.last_run_at);
+});
+
+// 113 (Claude, Dec 19): live, every run from Dec 11 to Dec 19 was refused, because the known-bad packages come from a
+// rolling 3-day window of NVD whose list turns over almost completely every few days. Two weeks of that turnover, twice a
+// day, must all go through, and what was known-bad stays known-bad.
+test('WK-turnover (113): two weeks of a rolling 3-day window, twice a day, all go active, and known-bad packages accumulate', async () => {
+  const before = (await active()).packages;
+  for (let run2 = 0; run2 < 28; run2++) {
+    await due();
+    const window = pkgs(8, 500 + run2 * 3); // each run's window shares little with the last
+    assert.strictEqual((await sync.run(run, { fetchImpl: nvd(window).fetchImpl })).recorded, 'active', 'run ' + run2);
+  }
+  const after = (await active()).packages;
+  assert.ok(after >= before + 28 * 3, 'accumulated: ' + before + ' -> ' + after);
 });
 
 test('WK-scale (086 review): a full run of the no-account lists (about 200,000 indicators) records inside its 60 s limit', async () => {

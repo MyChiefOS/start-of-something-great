@@ -108,6 +108,19 @@ const matchedNames = (r) => { const out = []; for (let i = 0; i < r.matchedRules
 // From the pack's text to the rules the Wall uses. Returns { text, kept, sources: {name: count}, dropped: {...} }.
 // extraCanaries: more honest files (the facts workflow passes the repository files it has checked out), so a rule broad
 // enough to match ordinary code is dropped before it can block anything (085 review).
+// Honest files joined into batches of about 512 KB (a file larger than that is its own batch).
+const CANARY_BATCH_BYTES = 512 * 1024;
+function canaryBatches(files) {
+  const out = []; let cur = []; let size = 0;
+  for (const f of files) {
+    const b = Buffer.isBuffer(f) ? f : Buffer.from(String(f));
+    if (cur.length && size + b.length > CANARY_BATCH_BYTES) { out.push(Buffer.concat(cur)); cur = []; size = 0; }
+    cur.push(b, Buffer.from('\n\n')); size += b.length + 2;
+  }
+  if (cur.length) out.push(Buffer.concat(cur));
+  return out;
+}
+
 async function prepare(packText, { extraCanaries = [] } = {}) {
   const y = await load();
   const dropped = { license: 0, module: 0, compile: 0, canary: 0 };
@@ -144,7 +157,12 @@ async function prepare(packText, { extraCanaries = [] } = {}) {
   if (errors) return { text: '', kept: 0, sources: {}, sourceOf: new Map(), dropped, broken: errors + ' compile errors left' };
   // Drop any rule that matches an honest file.
   const noisy = new Set();
-  for (const c of [...CANARIES, ...extraCanaries.slice(0, 300)]) for (const n of matchedNames(y.run(c, rules.join('\n')))) noisy.add(n);
+  // Dec 19 (Claude's antivirus drill): one compile per honest file ran the WebAssembly engine out of memory (Aborted()) once
+  // the repository's own ~190 files were passed, so every scan since carried W42b and no YARA rule ran. The files are now
+  // checked in batches of about 512 KB, joined by a blank line: a handful of compiles, not hundreds. A rule matching across
+  // two joined files is dropped too, which only errs toward fewer false positives.
+  const all = rules.join('\n');
+  for (const batch of canaryBatches([...CANARIES, ...extraCanaries.slice(0, 300)])) for (const n of matchedNames(y.run(batch, all))) noisy.add(n);
   if (noisy.size) { dropped.canary = noisy.size; rules = rules.filter((r) => !noisy.has(nameOf(r))); }
   const sources = {};
   for (const r of rules) { const s = sourceOf.get(nameOf(r)); sources[s] = (sources[s] || 0) + 1; }

@@ -98,3 +98,18 @@ test('WY8 (087, found by the Nov 26 simulation): rules in every set match, not o
   // A prepared set that couldn't be made to compile flags every file it was asked to check, never silently passes.
   assert.deepStrictEqual(await yara.scan({ broken: '2 compile errors left' }, Buffer.from('x'), 'a.js'), ['W42b malware signature check did not run (2 compile errors left): a.js']);
 });
+
+// Dec 19 (Claude's antivirus drill): passing the repository's own ~190 files as honest canaries compiled the whole pack
+// once per file and ran the WebAssembly engine out of memory, so every live scan carried W42b. Batched, it prepares.
+test('WY-batch: a pack prepares with 200 honest files passed as canaries (no compile per file)', async () => {
+  const rules = Array.from({ length: 40 }, (_, i) => rule('Drill_Marker_' + i, 'strings:\n    $a = "drill-marker-' + i + '-zz"\n  condition:\n    $a'));
+  const files = Array.from({ length: 200 }, (_, i) => Buffer.from(('// honest file ' + i + '\n').repeat(800)));
+  const p = await yara.prepare(pack([['Signature Base', 'DRL 1.1', rules]]), { extraCanaries: files });
+  assert.ok(!p.broken, JSON.stringify(p.broken));
+  assert.strictEqual(p.kept, 40);
+  // A rule that matches an honest file is still dropped when the files are batched, and detection still works.
+  const noisy = await yara.prepare(pack([['Signature Base', 'DRL 1.1', [...rules, rule('Matches_Honest', 'strings:\n    $a = "honest file 150"\n  condition:\n    $a')]]]), { extraCanaries: files });
+  assert.strictEqual(noisy.kept, 40);
+  assert.strictEqual(noisy.dropped.canary, 1);
+  assert.deepStrictEqual(await yara.scan(noisy, Buffer.from('x drill-marker-7-zz y'), 'a.bin'), ['W42 malware signature (YARA rule Drill_Marker_7, Signature Base): a.bin']);
+});
