@@ -61,7 +61,16 @@ async function call(model, system, user, { token, fetchImpl, timeoutMs = TIMEOUT
   if (got.r.status !== 200) return { error: 'status ' + got.r.status };
   try { const j = await got.r.json(); return { content: j.choices[0].message.content }; } catch { return { error: 'bad answer' }; }
 }
-function json(s) { try { const t = String(s).trim().replace(/^```(?:json)?\s*|\s*```$/g, ''); return JSON.parse(t); } catch { return null; } }
+// The model's JSON, read forgivingly: as sent; inside a code fence; or the outermost {...} in surrounding prose
+// ("bad answer" was the writer's most common failure live, Dec 20). What it says is still checked by checkPatch.
+function json(s) {
+  const t = String(s == null ? '' : s).trim();
+  const tries = [t, t.replace(/^```(?:json)?\s*|\s*```$/g, '')];
+  const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/); if (fence) tries.push(fence[1]);
+  const a = t.indexOf('{'); const b = t.lastIndexOf('}'); if (a >= 0 && b > a) tries.push(t.slice(a, b + 1));
+  for (const x of tries) { try { const o = JSON.parse(x); if (o && typeof o === 'object') return o; } catch { /* next */ } }
+  return null;
+}
 
 // The input both endpoints share: a finding and its files, checked before any model sees them.
 function checkInput(b) {
@@ -191,4 +200,4 @@ async function review(b, { token, fetchImpl = globalThis.fetch }) {
   return { verdict: o.verdict, reason: String(o.reason || '').slice(0, 300), model };
 }
 
-module.exports = { write, review, checkInput, checkPatch, applyEdits, pathAllowed, WRITER_MODEL, REVIEWER_MODEL, REVIEWER_FALLBACK, MAX_FILES };
+module.exports = { json, write, review, checkInput, checkPatch, applyEdits, pathAllowed, WRITER_MODEL, REVIEWER_MODEL, REVIEWER_FALLBACK, MAX_FILES };
