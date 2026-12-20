@@ -801,6 +801,7 @@ const DEFINERS = {
   'app.wall_post_held_check()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.wall_post_is_held(uuid)': { owner: 'dog_owner', callers: 'dog_app,dog_delegate' },
   'app.advisor_take(text)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.patch_take(text, text)': { owner: 'dog_owner', callers: 'dog_app' }, // 116: the patch writer's tokens and cap
   // 115: the blue team's model (the site's timer reads and records), and the CSO's containment (its role calls it).
   'app.blue_team_claim(integer)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.blue_team_record(uuid, text, text, text)': { owner: 'dog_owner', callers: 'dog_app' },

@@ -276,4 +276,4 @@ function functionsBase(env = process.env) {
   return b ? b.replace(/\/dog-keys$/, '') : null;
 }
 
-module.exports = { functionsBase, ensure, refetch, candidates, peekToken, verifiedToken, tokenCheck, siteKeys, BROKER, PREVIEW_REF, brokerFor, _reset };
+module.exports = { functionsBase, ensure, refetch, candidates, peekToken, verifiedToken, tokenCheck, takeToken, siteKeys, BROKER, PREVIEW_REF, brokerFor, _reset };

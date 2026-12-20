@@ -324,6 +324,9 @@
   "functions": {
     "api/cron.js": {
       "maxDuration": 300
+    },
+    "api/patch.js": {
+      "maxDuration": 300
     }
   }
 }

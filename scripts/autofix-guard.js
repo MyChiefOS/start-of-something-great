@@ -12,6 +12,12 @@ const fs = require('fs');
 // code and this file are never changed by an automatic merge.
 const ALLOWED = [/^test\/heal\/[A-Za-z0-9._-]+\.test\.js$/, /^heal\/drafts\/[A-Za-z0-9._-]+\.json$/, /^package-lock\.json$/, /^package\.json$/];
 const BOT = 'app/github-actions';
+// A code fix (heal/code-..., Heal code; Aaron, Dec 20: "I want a patch coded and deployed automated") and the revert of
+// any automatic fix (heal/revert-..., Heal verify) may also change the site's own source, as oversight/patcher.js
+// allows it: never workflows, migrations, secrets, the build's settings or this file. At most 3 files, 300 lines.
+const CODE_BRANCH = /^heal\/(code|revert)-[A-Za-z0-9._-]+$/;
+const MAX_CODE_FILES = 3;
+const MAX_CODE_LINES = 300;
 
 function check(pr) {
   const why = [];
@@ -22,10 +28,18 @@ function check(pr) {
   const login = pr.author && pr.author.login;
   if (login !== BOT && login !== 'github-actions[bot]' && login !== 'github-actions') why.push('not opened by this repository\'s workflows (' + login + ')');
   const files = Array.isArray(pr.files) ? pr.files.map((f) => f && f.path) : null;
+  const code = typeof pr.headRefName === 'string' && CODE_BRANCH.test(pr.headRefName);
+  const { pathAllowed } = require('../oversight/patcher');
   if (!files || files.length === 0) why.push('no files');
   else {
-    const bad = files.filter((f) => typeof f !== 'string' || !ALLOWED.some((r) => r.test(f)));
+    const bad = files.filter((f) => typeof f !== 'string' || !(ALLOWED.some((r) => r.test(f)) || (code && pathAllowed(f) && f !== 'scripts/autofix-guard.js')));
     if (bad.length) why.push('changes files a fix may not: ' + bad.slice(0, 5).join(', '));
+    if (code) {
+      const src = pr.files.filter((f) => f && !ALLOWED.some((r) => r.test(f.path)));
+      const lines = src.reduce((n, f) => n + (Number(f.additions) || 0) + (Number(f.deletions) || 0), 0);
+      if (src.length > MAX_CODE_FILES) why.push('a code fix changes more than ' + MAX_CODE_FILES + ' files');
+      if (lines > MAX_CODE_LINES || src.some((f) => !Number.isFinite(Number(f.additions)))) why.push('a code fix changes more than ' + MAX_CODE_LINES + ' lines (or the count is missing)');
+    }
   }
   return why;
 }
@@ -46,4 +60,4 @@ if (require.main === module) {
   if (why.length) { console.log('not an automatic fix: ' + why.join('; ')); process.exit(1); }
   console.log('ok');
 }
-module.exports = { check, manifestOk, ALLOWED, BOT };
+module.exports = { check, manifestOk, ALLOWED, BOT, CODE_BRANCH, MAX_CODE_FILES, MAX_CODE_LINES };

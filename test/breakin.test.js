@@ -189,6 +189,8 @@ test.before(async () => {
   });
   // 114: one AI advisor call counted today (the counter names no member; the break-in checks still cover the table).
   await run({ actor: 'anon' }, (t) => t`select app.advisor_take('exploit_wall')`);
+  // 116: one patch-writer call recorded (a token ID, no member).
+  await run({ actor: 'anon' }, (t) => t`select app.patch_take('fixture-jti', 'write')`);
   const other = await signIn(2, 'Other');
   const op = await run(other.ctx, (t) => posts.create(t, { body: 'other post' }));
   await run(A.ctx, (t) => review.report(t, { post: op.id, reason: 'spam', note: 'A reports' }));
