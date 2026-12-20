@@ -6,6 +6,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch: # Dec 20: the Heal gate runs it on a code fix's branch, to prove the finding gone (scripts/codeql-proof.js)
 
 permissions:
   contents: read

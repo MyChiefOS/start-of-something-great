@@ -49,10 +49,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           branch="heal/deps-$(date -u +%Y%m%d-%H%M%S)"
-          git switch -c "$branch"
-          git add package-lock.json package.json
-          git -c user.name="healer" -c user.email="healer@users.noreply.github.com" commit -m "Dependency security update (npm audit fix, within declared ranges)"
-          git push origin "$branch"
+          # Committed through GitHub's API so GitHub signs it (main's PR guard requires verified commits).
+          echo "Dependency security update (npm audit fix, within declared ranges)" > "$RUNNER_TEMP/msg.txt"
+          csha=$(node scripts/api-commit.js "$branch" "$(git rev-parse HEAD)" "$RUNNER_TEMP/msg.txt" package-lock.json package.json)
           {
             echo "Automatic dependency security update (CHARTER.md section 2, Aaron, Dec 20)."
             echo
@@ -61,6 +60,9 @@ jobs:
             echo
             echo "It merges itself when the Heal gate (the full suite, the assurance suite) and the required checks pass;"
             echo "Heal verify checks the live site after it deploys and reverts it if not."
+            echo
+            echo "**Commits:**"
+            echo "- ${csha:0:7} $(cat "$RUNNER_TEMP/msg.txt")"
           } > "$RUNNER_TEMP/body.md"
           gh label create heal --color 0e8a16 --description "The system's own fixes" 2>/dev/null || true # exists after the first run
           gh pr create --base main --head "$branch" --label heal --title "Dependency security update" --body-file "$RUNNER_TEMP/body.md"

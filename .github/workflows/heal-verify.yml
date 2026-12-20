@@ -69,11 +69,14 @@ jobs:
           case "$MSG" in "Automatic fix revert-"*) echo "::error::an automatic revert failed its own check; not reverting again"; exit 1 ;; esac
           short=$(git rev-parse --short HEAD)
           branch="heal/revert-$short"
-          git switch -c "$branch"
-          git -c user.name="healer" -c user.email="healer@users.noreply.github.com" revert --no-edit HEAD
-          git push origin "$branch"
+          # The revert's files, committed through GitHub's API so GitHub signs it (main's PR guard requires verified commits).
+          base=$(git rev-parse HEAD)
+          git revert --no-commit HEAD
+          git log -1 --format='Revert "%s"' HEAD > "$RUNNER_TEMP/msg.txt"
+          csha=$(node scripts/api-commit.js "$branch" "$base" "$RUNNER_TEMP/msg.txt" $(git diff --cached --name-only))
           printf 'Automatic rollback of %s: deployment %s, live check %s.\n\nIt merges itself when the Heal gate and the required checks pass (CHARTER.md section 2, Aaron, Dec 20).\n' \
             "$short" "${{ steps.deploy.outputs.state }}" "${{ steps.live.outputs.ok || 'not run' }}" > "$RUNNER_TEMP/body.md"
+          printf '\n**Commits:**\n- %s %s\n' "${csha:0:7}" "$(cat "$RUNNER_TEMP/msg.txt")" >> "$RUNNER_TEMP/body.md"
           gh label create heal --color 0e8a16 --description "The system's own fixes" 2>/dev/null || true # exists after the first run
           gh pr create --base main --head "$branch" --label heal --title "Revert automatic fix $short" --body-file "$RUNNER_TEMP/body.md"
           gh workflow run heal-gate.yml --ref "$branch"

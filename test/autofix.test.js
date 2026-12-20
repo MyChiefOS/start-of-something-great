@@ -224,3 +224,23 @@ test('AF15: a line-range edit keeps the file\'s indentation (one space off live,
   const two = patcher.checkPatch(given, { edits: [{ path: 'api/feed.js', start_line: 2, end_line: 3, replace: 'const x = 2;\nif (x) {\n  return x;\n}' }] });
   assert.deepStrictEqual(two.files[0].content.split('\n').slice(1, 5), ['  const x = 2;', '  if (x) {', '    return x;', '  }']);
 });
+
+test('AF16: fixes are committed through GitHub\'s API (signed), list their commit, and a code fix needs the CodeQL proof', async () => {
+  for (const f of ['heal-code', 'heal-deps', 'heal-propose', 'heal-verify']) {
+    const y = fs.readFileSync('.github/workflows/' + f + '.yml', 'utf8');
+    assert.doesNotMatch(y, /git -c user\.name="healer"|git push (-q )?(--force )?origin "\$branch"/, f + ': no unsigned git commit or push');
+    assert.match(y, /node scripts\/api-commit\.js "\$branch"/, f);
+    assert.match(y, /\*\*Commits:\*\*/, f + ': the PR guard needs the commit listed');
+  }
+  const ac = require('../scripts/api-commit');
+  await assert.rejects(ac.commit('main', 'a'.repeat(40), 'x', []), /only heal\/ branches/);
+  await assert.rejects(ac.commit('heal/x', 'nope', 'x', []), /bad base sha/);
+  const proof = require('../scripts/codeql-proof');
+  const m = [{ rule: 'js/bad-tag-filter', path: 'tools/design/build.js' }, { rule: 'js/bad-tag-filter', path: 'tools/design/build.js' }, { rule: 'js/x', path: 'api/a.js' }];
+  assert.strictEqual(proof.judge(m, [m[0], m[2]], ['tools/design/build.js']), null, 'one fewer, none new');
+  assert.match(proof.judge(m, m, ['tools/design/build.js']), /not fewer/, 'as in #201: the weakness still there');
+  assert.match(proof.judge(m, [m[0], { rule: 'js/xss', path: 'tools/design/build.js' }], ['tools/design/build.js']), /adds what main does not have: js\/xss/);
+  const gate = fs.readFileSync('.github/workflows/heal-gate.yml', 'utf8');
+  assert.ok(gate.indexOf('node scripts/codeql-proof.js') < gate.indexOf('gh pr merge'), 'proof before merge');
+  assert.match(fs.readFileSync('.github/workflows/codeql.yml', 'utf8'), /\n  workflow_dispatch:/);
+});

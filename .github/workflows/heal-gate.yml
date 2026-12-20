@@ -27,9 +27,10 @@ jobs:
       pull-requests: write
       actions: write # only to start the checks on the fix's branch
       checks: read
+      security-events: read # only to compare the fix's CodeQL alerts with main's
     if: startsWith(github.head_ref, 'heal/') || contains(github.event.pull_request.labels.*.name, 'heal') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'heal/'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 75 # the tests, then up to 40 minutes for the required checks
+    timeout-minutes: 120 # the tests, up to 40 minutes for the required checks, up to 30 for CodeQL on a code fix
     services:
       postgres:
         image: postgres:17.6@sha256:00bc86618629af00d2937fdc5a5d63db3ff8450acf52f0636ec813c7f4902929
@@ -115,6 +116,18 @@ jobs:
             s=$(state); case "$s" in completed:success) break ;; completed:*) echo "checks: $s"; exit 1 ;; esac; sleep 30
           done
           [ "$(state)" = completed:success ] || { echo "checks did not finish in 40 minutes"; exit 1; }
+          # A code fix (heal/code-..., heal/revert-...): CodeQL on its own branch must show the finding gone and nothing
+          # new in the files it changed (#201 passed every test but CodeQL still found its weakness, Dec 20).
+          case "$BRANCH" in heal/code-*|heal/revert-*)
+            gh workflow run codeql.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"; sleep 20
+            for i in $(seq 1 60); do
+              c=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/codeql.yml/runs?branch=$BRANCH&event=workflow_dispatch&head_sha=$sha&per_page=1" --jq '.workflow_runs[0] | .status + ":" + (.conclusion // "")')
+              case "$c" in completed:success) break ;; completed:*) echo "CodeQL on the fix: $c"; exit 1 ;; esac; sleep 30
+            done
+            [ "$c" = completed:success ] || { echo "CodeQL did not finish in 30 minutes"; exit 1; }
+            node scripts/codeql-proof.js "$BRANCH" $(jq -r '.files[].path' "$RUNNER_TEMP/pr.json") || { echo "left open: the fix did not remove the weakness"; exit 1; }
+            ;;
+          esac
           gh pr merge "$n" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$sha" --delete-branch \
             --subject "$(jq -r '.headRefName' "$RUNNER_TEMP/pr.json" | sed 's|^heal/|Automatic fix |') (#$n)"
           echo "merged #$n at $sha"
