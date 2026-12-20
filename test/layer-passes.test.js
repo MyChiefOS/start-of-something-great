@@ -304,7 +304,7 @@ test('LP8: live, flagged work: Wall to the reviewer that is on, its concern to t
   await reviewers({ er: 'off' });
 });
 
-test('LP9: live, quality assurance\'s concern goes to Second Look, which clears it out; the CSO\'s exception goes to a person, who decides', async () => {
+test('LP9: live, quality assurance\'s concern goes to Second Look, which clears it out; the CSO contains its attacks for Second Look; only life and safety go to a person, who decides', async () => {
   await reviewers({ er: 'off', qa: 'on', cso: 'on' });
   await q(`alter table app.sl_settings disable row level security; update app.sl_settings set mode = 'shadow'; alter table app.sl_settings enable row level security`);
   const sub = await submission('Look at https://bit.ly/qa1');
@@ -322,37 +322,45 @@ test('LP9: live, quality assurance\'s concern goes to Second Look, which clears 
   assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>quality_assurance:accepted', 'quality_assurance>second_look:accepted', 'second_look>egress:accepted']);
   assert.strictEqual(tr.passes[3].decision, 'clear');
 
-  // The CSO's exception goes to a person (an administrator), who is alerted and decides it out.
+  // 115 (Aaron, Dec 20): the CSO's attack (and an old "exception") is contained: held for Second Look, no person.
   await reviewers({ er: 'on', qa: 'off', cso: 'on' });
   const sub2 = await submission('Check https://bit.ly/cso2');
   await claimReviewer('exploit_researcher');
   await recordReviewer('exploit_researcher', sub2, 'concern');
   const items = await as('cso', (t) => t`select * from app.cso_claim(3)`);
   const mine = items.find((i) => i.ref === sub2);
-  await as('cso', (t) => t`select app.cso_record(${mine.id}::uuid, 'exception', 'A person should look', null)`);
-  assert.ok((await q(`select 1 from app.notices where dedupe_key like 'route:human:%'`)).length >= 1, 'the administrators are told');
-  const [{ r: box }] = await db.tx(web, admin.ctx, (t) => t`select app.route_human_inbox() as r`);
-  assert.ok(box.passes.some((p) => p.ref === sub2 && p.from === 'cso'));
-  await assert.rejects(timer((t) => t`select app.route_human_decide('submission', ${sub2}::uuid, 'egress')`), /only an administrator/);
-  const [{ r: dec }] = await db.tx(web, admin.ctx, (t) => t`select app.route_human_decide('submission', ${sub2}::uuid, 'egress') as r`);
-  assert.ok(dec.ok, JSON.stringify(dec));
+  const humanBefore = (await q(`select count(*)::int as n from app.notices where dedupe_key like 'route:human:%'`))[0].n;
+  await as('cso', (t) => t`select app.cso_record(${mine.id}::uuid, 'exception', 'Looks wrong', null)`);
+  assert.strictEqual((await q(`select verdict from app.cso_items where id = '${mine.id}'`))[0].verdict, 'contain');
   await tick();
   tr = await trace('submission', sub2);
-  assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>exploit_researcher:accepted', 'exploit_researcher>cso:accepted', 'cso>human:accepted', 'human>egress:accepted']);
+  assert.deepStrictEqual(hops(tr).slice(-1), ['cso>second_look:announced'], JSON.stringify(hops(tr)));
+  assert.strictEqual(tr.passes.at(-1).decision, 'contain');
+  assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'route:human:%'`))[0].n, humanBefore, 'no person');
+  await as('second_look', (t) => t`select * from app.sl_item_claim(3)`);
+  const [sl2] = await q(`select id from app.sl_items where kind = 'submission' and ref = '${sub2}'`);
+  await as('second_look', (t) => t`select app.sl_item_decide(${sl2.id}::uuid, 'test/model', 'clear', 'fine')`);
+  await tick();
+  tr = await trace('submission', sub2);
+  assert.deepStrictEqual(hops(tr).slice(-2), ['cso>second_look:accepted', 'second_look>egress:accepted']);
 
-  // 3e: the CSO's "attack" goes to a person; only the person's confirmation sends it to the healer, which then makes it
-  // an incident (096: never on a model's word) and lets it out when the incident is processed.
+  // Life and safety go to a person (an administrator), who is alerted and decides; the person can send it to the
+  // healer, which makes it an incident (096: on a person's confirmation, never on a model's word).
   const sub3 = await submission('Check https://bit.ly/atk3');
   await claimReviewer('exploit_researcher');
   await recordReviewer('exploit_researcher', sub3, 'concern');
   const items3 = await as('cso', (t) => t`select * from app.cso_claim(3)`);
   const m3 = items3.find((i) => i.ref === sub3);
-  await as('cso', (t) => t`select app.cso_record(${m3.id}::uuid, 'attack', 'Looks like an attack', null)`);
+  await as('cso', (t) => t`select app.cso_record(${m3.id}::uuid, 'safety', 'A threat to someone', null)`);
+  assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key = 'cso:safety:${m3.id}'`))[0].n, 1, 'told at once');
   await tick();
   tr = await trace('submission', sub3);
-  assert.deepStrictEqual(hops(tr).slice(-1), ['cso>human:announced'], 'a person first, never straight to the healer');
-  assert.strictEqual(tr.passes.at(-1).decision, 'confirmed attack');
+  assert.deepStrictEqual(hops(tr).slice(-1), ['cso>human:announced']);
+  assert.strictEqual(tr.passes.at(-1).decision, 'safety');
   assert.strictEqual((await q(`select count(*)::int as n from app.heal_incidents`))[0].n, 0, 'no incident from a model\'s word');
+  const [{ r: box }] = await db.tx(web, admin.ctx, (t) => t`select app.route_human_inbox() as r`);
+  assert.ok(box.passes.some((p) => p.ref === sub3 && p.from === 'cso'));
+  await assert.rejects(timer((t) => t`select app.route_human_decide('submission', ${sub3}::uuid, 'healer')`), /only an administrator/);
   await db.tx(web, admin.ctx, (t) => t`select app.route_human_decide('submission', ${sub3}::uuid, 'healer')`);
   const t3 = await tick();
   assert.ok(t3.healer >= 1, JSON.stringify(t3));
@@ -803,7 +811,7 @@ test('LP29 (3h, review 4): the route log\'s trigger levels alert (a lock wait ov
 });
 
 // ---------------- 3i: the targeted review of 296d2ae ----------------
-test('LP30 (3i, review 1): the CSO\'s "investigate" goes to Third Look only for work it reads and hasn\'t decided; a post, or decided work, goes to a person', async () => {
+test('LP30 (3i, review 1): the CSO\'s "investigate" goes to Third Look only for work it reads and hasn\'t decided; a post, or decided work, is contained for Second Look (115)', async () => {
   await reviewers({ cso: 'on' });
   await classifier('on');
   await promote(su, worker.id);
@@ -813,8 +821,9 @@ test('LP30 (3i, review 1): the CSO\'s "investigate" goes to Third Look only for 
   const m = await csoFind(p.id);
   await as('cso', (t) => t`select app.cso_record(${m.id}::uuid, 'investigate', 'Read it', null)`);
   let tr = await trace('post', p.id);
-  assert.deepStrictEqual([tr.passes.at(-1).from, tr.passes.at(-1).to, tr.passes.at(-1).decision], ['cso', 'human', 'exception']);
-  assert.strictEqual((await q(`select verdict from app.cso_items where id = '${m.id}'`))[0].verdict, 'exception', 'recorded as what it did');
+  assert.deepStrictEqual([tr.passes.at(-1).from, tr.passes.at(-1).to, tr.passes.at(-1).decision], ['cso', 'second_look', 'contain']);
+  assert.strictEqual((await q(`select verdict from app.cso_items where id = '${m.id}'`))[0].verdict, 'contain', 'recorded as what it did');
+  assert.strictEqual((await q(`select status from app.posts where id = '${p.id}'`))[0].status, 'waiting', 'the post is held');
   // A link Third Look has already decided: a person, not a second reading.
   await reviewers({ er: 'on', cso: 'on' });
   const sub = await submission('Decided link https://bit.ly/inv-done');
@@ -824,7 +833,7 @@ test('LP30 (3i, review 1): the CSO\'s "investigate" goes to Third Look only for 
   const m2 = await csoFind(sub);
   await as('cso', (t) => t`select app.cso_record(${m2.id}::uuid, 'investigate', 'Read it again', null)`);
   tr = await trace('submission', sub);
-  assert.deepStrictEqual([tr.passes.at(-1).from, tr.passes.at(-1).to, tr.passes.at(-1).decision], ['cso', 'human', 'exception']);
+  assert.deepStrictEqual([tr.passes.at(-1).from, tr.passes.at(-1).to, tr.passes.at(-1).decision], ['cso', 'second_look', 'contain']);
   await classifier('off');
   await reviewers({ er: 'off' });
 });

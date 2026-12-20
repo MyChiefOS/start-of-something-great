@@ -162,10 +162,10 @@ test('Dec 18 review, minor c: the role-switch rule (identity-only-in-db) covers 
 
 test('Dec 18 confirming review, minor b: the component pins go in the newest migration with a pins block; an older one is never rewritten', () => {
   const fd = require('../scripts/function-digests');
-  // 111 changed every component's function (the shared retry module now asks OpenRouter not to keep or train on text),
-  // so its own pins block is the newest; it pins all nine, dog-rt-audit-copy (108, RK178) included.
-  assert.strictEqual(fd.pinsTarget().file, 'db/migrations/111_component_pins.sql');
-  assert.strictEqual(fd.pinned().text, read('db/migrations/111_component_pins.sql'), 'up to date');
+  // 115 changed the reviewers' shared instructions (oversight/roles.js: the CSO, QA and the blue team's model), so its
+  // own pins block is the newest (111's before it); it pins all nine, dog-rt-audit-copy (108, RK178) included.
+  assert.strictEqual(fd.pinsTarget().file, 'db/migrations/115_agents_act.sql');
+  assert.strictEqual(fd.pinned().text, read('db/migrations/115_agents_act.sql'), 'up to date');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pins-'));
   try {
     fs.writeFileSync(path.join(dir, '107_pins.sql'), '-- pins:begin\n-- pins:end\n');

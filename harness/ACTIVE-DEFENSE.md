@@ -65,6 +65,10 @@ Only these, and each once:
 4. **An action that touches a trusted account** (JEVs level 3 and up) or switches a route off: the system holds or acts
    within its limits, and tells him the same hour.
 
+5. **Life and safety** (Aaron, Dec 20: "The life and safety should come to me"): when the CSO judges an item a risk to
+   someone's life or physical safety, it alerts him at once. Built in migration 115, with the CSO's containment: its
+   attacks are held for Second Look, not forwarded to him.
+
 Everything else is decided by the agents and visible on /status and the review queue for anyone who wants to look.
 
 ## The circuit breaker
