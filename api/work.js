@@ -324,7 +324,8 @@ async function handle(req, res, run) {
       // RK145: the administrator's reads write to the audit log, so a browser must be on our own pages (api/feed.js,
       // fromOwnPages). An agent's key is never sent by a browser on its own; an agent is refused below, as not an
       // administrator.
-      if ((route === 'admin' || route === 'console' || route === 'person' || route === 'words') && !agentkey.fromRequest(req).present && !fromOwnPages(req)) return reply(res, 403, { error: OWN_PAGES });
+      if ((route === 'admin' || route === 'console' || route === 'person') && !agentkey.fromRequest(req).present && !fromOwnPages(req)) return reply(res, 403, { error: OWN_PAGES });
+      if (route === 'words' && !agentkey.fromRequest(req).present && !fromOwnPages(req)) return reply(res, 403, { error: OWN_PAGES }); // 118
       // 101 (H1): reviewer trust is read like the person's inbox: an administrator, on our own pages.
       if (route === 'trust' && !agentkey.fromRequest(req).present && !fromOwnPages(req)) return reply(res, 403, { error: OWN_PAGES });
       // 064: one task's bounty, as the asker may see it. Signed out it is read as anyone (its tier at most); signed in, as
@@ -393,7 +394,8 @@ async function handle(req, res, run) {
       if (route !== 'console' && !query(req, [])) return reply(res, 400, { error: 'This address takes no query. ' + STEPS });
       const who = await actor(req, res, run, { write: false });
       if (!who) return;
-      if ((route === 'admin' || route === 'person' || route === 'words') && !who.admin) return reply(res, 403, { error: 'Only an administrator sees this.' });
+      if ((route === 'admin' || route === 'person') && !who.admin) return reply(res, 403, { error: 'Only an administrator sees this.' });
+      if (route === 'words' && !who.admin) return reply(res, 403, { error: 'Only an administrator sees this.' }); // 118
       if (route === 'threats' && !who.admin) return reply(res, 403, { error: 'Only an administrator sees this.' });
       if (route === 'trust' && !who.admin) return reply(res, 403, { error: 'Only an administrator sees this.' });
       if (route === 'console' && !who.admin) return reply(res, 403, { error: 'Only an administrator sees the console.' });

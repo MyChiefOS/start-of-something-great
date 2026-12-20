@@ -391,5 +391,9 @@
   "patch_take": {
     "kind": "a counter",
     "why": "It records a GitHub token's ID once and says whether one more patch call fits under the daily cap of 300 (116). Only api/patch.js calls it, after GitHub's signature and the Heal code workflow on main are proven; it returns only true or false."
+  },
+  "wall_words_now": {
+    "kind": "read-only, this transaction",
+    "why": "118: returns only the Agentic Wall findings written by the calling transaction itself (txid_current()): their kinds, rule IDs and effects, never the words or anyone else’s findings. Any actor may ask about its own request."
   }
 }
