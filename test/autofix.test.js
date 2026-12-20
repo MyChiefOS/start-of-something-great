@@ -206,3 +206,13 @@ test('AF13: the reviewer falls back to Ministral 14B when the gateway refuses it
   assert.deepStrictEqual([r.verdict, r.model], ['approve', 'mistral/ministral-14b']);
   assert.strictEqual(patcher.REVIEWER_FALLBACK.split('/')[0], 'mistral', 'still another vendor than the writer');
 });
+
+test('AF14: the writer\'s JSON is read forgivingly (prose, fences), and a run tries up to 5 findings', () => {
+  const o = { edits: [], summary: 'x' };
+  for (const t of [JSON.stringify(o), '```json\n' + JSON.stringify(o) + '\n```', 'Here is the fix:\n' + JSON.stringify(o) + '\nDone.']) assert.deepStrictEqual(patcher.json(t), o, t);
+  assert.strictEqual(patcher.json('no json here'), null);
+  const y = fs.readFileSync('.github/workflows/heal-code.yml', 'utf8');
+  assert.match(y, /head -5 > "\$RUNNER_TEMP\/order\.txt"/);
+  assert.match(y, /for id in \$\(cat "\$RUNNER_TEMP\/order\.txt"\); do/);
+  assert.ok(y.indexOf('node scripts/heal-patch.js') < y.indexOf('gh pr create'), 'patched and reviewed before any PR');
+});

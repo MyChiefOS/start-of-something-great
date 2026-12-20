@@ -33,7 +33,7 @@ jobs:
   fix:
     if: github.repository_id == 1418125608 && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45 # up to 5 findings, each up to about 5 minutes with the models
     permissions:
       contents: write # only to push the heal/code-... branch and its heal-tried-... tag
       pull-requests: write
@@ -58,54 +58,42 @@ jobs:
           node scripts/heal-findings.js "$RUNNER_TEMP/codeql.json" "$RUNNER_TEMP/semgrep.json" > "$RUNNER_TEMP/findings.json"
           echo "fixable: $(jq '.fixable | length' "$RUNNER_TEMP/findings.json"); not fixable automatically: $(jq '.not_fixable | length' "$RUNNER_TEMP/findings.json")"
           jq -r '.not_fixable[] | "::warning::not patched automatically (protected file): \(.rule) in \(.path)"' "$RUNNER_TEMP/findings.json"
-      - name: Pick the one tried least recently (never-tried first, then most severe), not already being fixed
-        id: pick
+      - name: Fix the findings in turn until one opens a pull request (at most 5 tries a run)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --label heal --json headRefName --jq '[.[].headRefName] | join(" ")')
-          # Each try leaves a tag heal-tried-<id>-<UTC time>; the latest per finding says when it was last tried.
-          git ls-remote --tags origin 'heal-tried-*' | sed 's|.*refs/tags/heal-tried-||' > "$RUNNER_TEMP/tried.txt" || true
-          id=$(jq -r '.fixable[].id' "$RUNNER_TEMP/findings.json" | awk -v open=" $open " -v f="$RUNNER_TEMP/tried.txt" '
-            BEGIN { while ((getline l < f) > 0) { n = split(l, p, "-"); t = p[n]; k = substr(l, 1, length(l) - length(t) - 1); if (t > last[k]) last[k] = t } }
-            { if (index(open, " heal/code-" $0 " ")) next; print (($0 in last) ? last[$0] : "0") " " NR " " $0 }' | sort -k1,1 -k2,2n | head -1 | cut -d' ' -f3)
-          echo "id=$id" >> "$GITHUB_OUTPUT"
-          if [ -n "$id" ]; then
-            jq --arg id "$id" '.fixable[] | select(.id == $id)' "$RUNNER_TEMP/findings.json" > "$RUNNER_TEMP/finding.json"
-            t="heal-tried-$id-$(date -u +%Y%m%d%H%M%S)"; git tag "$t" && git push origin "refs/tags/$t"
-          else echo "nothing to fix"; fi
-      - name: Write and review the patch
-        id: patch
-        if: steps.pick.outputs.id != ''
         run: |
           set +e
-          node scripts/heal-patch.js "$RUNNER_TEMP/finding.json"; rc=$?
-          echo "rc=$rc" >> "$GITHUB_OUTPUT"
-          [ "$rc" = 0 ] || [ "$rc" = 2 ]
-      - name: The finding is gone (Semgrep, the same rules)
-        if: steps.patch.outputs.rc == '0'
-        run: |
-          if [ "$(jq -r .source "$RUNNER_TEMP/finding.json")" = semgrep ]; then
-            rule=$(jq -r .rule "$RUNNER_TEMP/finding.json"); path=$(jq -r .path "$RUNNER_TEMP/finding.json")
-            semgrep scan --config p/javascript --config p/nodejs --config p/owasp-top-ten --metrics=off --json --quiet "$path" > "$RUNNER_TEMP/again.json" || true
-            if jq -e --arg r "$rule" '.results[] | select(.check_id == $r)' "$RUNNER_TEMP/again.json" > /dev/null; then
-              echo "::warning::the patch did not remove $rule in $path; no pull request"; git checkout -- .; exit 1
+          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --label heal --json headRefName --jq '[.[].headRefName] | join(" ")')
+          # Each try leaves a tag heal-tried-<id>-<UTC time>; never-tried first, then the one tried longest ago.
+          git ls-remote --tags origin 'heal-tried-*' | sed 's|.*refs/tags/heal-tried-||' > "$RUNNER_TEMP/tried.txt"
+          jq -r '.fixable[].id' "$RUNNER_TEMP/findings.json" | awk -v open=" $open " -v f="$RUNNER_TEMP/tried.txt" '
+            BEGIN { while ((getline l < f) > 0) { n = split(l, p, "-"); t = p[n]; k = substr(l, 1, length(l) - length(t) - 1); if (t > last[k]) last[k] = t } }
+            { if (index(open, " heal/code-" $0 " ")) next; print (($0 in last) ? last[$0] : "0") " " NR " " $0 }' | sort -k1,1 -k2,2n | cut -d' ' -f3 | head -5 > "$RUNNER_TEMP/order.txt"
+          [ -s "$RUNNER_TEMP/order.txt" ] || { echo "nothing to fix"; exit 0; }
+          gh label create heal --color 0e8a16 --description "The system's own fixes" 2>/dev/null || true
+          for id in $(cat "$RUNNER_TEMP/order.txt"); do
+            git checkout -q main -- . 2>/dev/null; git checkout -q main 2>/dev/null; git clean -qfd -- . ':!node_modules'
+            jq --arg id "$id" '.fixable[] | select(.id == $id)' "$RUNNER_TEMP/findings.json" > "$RUNNER_TEMP/finding.json"
+            t="heal-tried-$id-$(date -u +%Y%m%d%H%M%S)"; git tag "$t" && git push -q origin "refs/tags/$t"
+            node scripts/heal-patch.js "$RUNNER_TEMP/finding.json" || continue
+            # The finding is gone: Semgrep, the same rules (CodeQL's proof is its next run on main).
+            if [ "$(jq -r .source "$RUNNER_TEMP/finding.json")" = semgrep ]; then
+              rule=$(jq -r .rule "$RUNNER_TEMP/finding.json"); path=$(jq -r .path "$RUNNER_TEMP/finding.json")
+              semgrep scan --config p/javascript --config p/nodejs --config p/owasp-top-ten --metrics=off --json --quiet "$path" > "$RUNNER_TEMP/again.json"
+              if jq -e --arg r "$rule" '.results[] | select(.check_id == $r)' "$RUNNER_TEMP/again.json" > /dev/null; then
+                echo "::warning::the patch did not remove $rule in $path"; continue
+              fi
             fi
-          fi
-      - name: Open the fix and start the Heal gate and the checks
-        if: steps.patch.outputs.rc == '0'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          id=${{ steps.pick.outputs.id }}
-          branch="heal/code-$id"
-          git switch -c "$branch"
-          git add $(jq -r '.files[]' "$RUNNER_TEMP/patch.json")
-          git -c user.name="healer" -c user.email="healer@users.noreply.github.com" commit -m "$(jq -r '"Fix " + .finding.rule + " in " + .finding.path' "$RUNNER_TEMP/patch.json")"
-          # A finding tried again replaces its own earlier heal/code-... branch (no open PR uses it: the pick skips those).
-          git push --force origin "$branch"
-          jq -r '"Automatic security fix (CHARTER.md section 2, Aaron, Dec 20).\n\n**Weakness:** \(.finding.source) `\(.finding.rule)` (\(.finding.severity)) in `\(.finding.path)`" + (if .finding.line then " at line \(.finding.line)" else "" end) + ".\n\n**Fix** (written by \(.writer)): \(.summary)\n\n**Review** (by \(.reviewer), approved): \(.review)\n\nIt merges itself when the Heal gate (the full suite, the assurance suite) and the required checks pass; Heal verify checks the live site after it deploys and reverts it if not."' "$RUNNER_TEMP/patch.json" > "$RUNNER_TEMP/body.md"
-          gh label create heal --color 0e8a16 --description "The system's own fixes" 2>/dev/null || true # exists after the first run
-          gh pr create --base main --head "$branch" --label heal --title "$(git log -1 --format=%s)" --body-file "$RUNNER_TEMP/body.md"
-          gh workflow run heal-gate.yml --ref "$branch"
-          gh workflow run checks.yml --ref "$branch"
+            branch="heal/code-$id"
+            git switch -q -c "$branch"
+            git add $(jq -r '.files[]' "$RUNNER_TEMP/patch.json")
+            git -c user.name="healer" -c user.email="healer@users.noreply.github.com" commit -q -m "$(jq -r '"Fix " + .finding.rule + " in " + .finding.path' "$RUNNER_TEMP/patch.json")"
+            # A finding tried again replaces its own earlier heal/code-... branch (no open PR uses it: those are skipped).
+            git push -q --force origin "$branch" || continue
+            jq -r '"Automatic security fix (CHARTER.md section 2, Aaron, Dec 20).\n\n**Weakness:** \(.finding.source) `\(.finding.rule)` (\(.finding.severity)) in `\(.finding.path)`" + (if .finding.line then " at line \(.finding.line)" else "" end) + ".\n\n**Fix** (written by \(.writer)): \(.summary)\n\n**Review** (by \(.reviewer), approved): \(.review)\n\nIt merges itself when the Heal gate (the full suite, the assurance suite) and the required checks pass; Heal verify checks the live site after it deploys and reverts it if not."' "$RUNNER_TEMP/patch.json" > "$RUNNER_TEMP/body.md"
+            gh pr create --base main --head "$branch" --label heal --title "$(git log -1 --format=%s)" --body-file "$RUNNER_TEMP/body.md" || { git switch -q main; continue; }
+            gh workflow run heal-gate.yml --ref "$branch"
+            gh workflow run checks.yml --ref "$branch"
+            exit 0
+          done
+          echo "no fix opened this run"
