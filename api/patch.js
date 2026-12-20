@@ -60,7 +60,12 @@ async function handle(req, res, run, { verify = null, gatewayToken = null, fetch
 
 module.exports = async (req, res) => {
   try {
-    await handle(req, res, db.configured() ? db.run : null);
+    // As every route: the identity token captured (checked only when used, RK134) before sitekeys takes it off the
+    // request (M3), then the database login and keys from the broker (route B). Without ensure() this function has
+    // no database address: Heal code's first live runs got "database not configured" (Dec 20).
+    const oidc = sitekeys.tokenCheck(req);
+    await sitekeys.ensure(req);
+    await handle(req, res, db.configured() ? db.run : null, { gatewayToken: () => (typeof oidc === 'function' ? oidc() : oidc) });
   } catch {
     if (!res.headersSent) reply(res, 500, { error: 'Something went wrong.' });
   }

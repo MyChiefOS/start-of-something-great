@@ -51,7 +51,8 @@ jobs:
           for path in / /api/status /api/ready; do
             good=0
             for t in 1 2 3; do
-              code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "https://dayonegreat.com$path") || code=000
+              # Follows the site's own redirects (the home page answers 307), at most 5.
+              code=$(curl -s -L --max-redirs 5 -o /dev/null -w '%{http_code}' --max-time 20 "https://dayonegreat.com$path") || code=000
               if [ "$code" = 200 ]; then good=1; break; fi
               sleep 20
             done
