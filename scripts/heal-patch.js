@@ -33,6 +33,7 @@ async function main() {
   const before = fs.readFileSync(f.path, 'utf8');
   const finding = [`${f.source} ${f.rule} (${f.severity}) in ${f.path}` + (f.line ? ` at line ${f.line}` : ''), f.message].join('\n').slice(0, 2000);
   const files = [{ path: f.path, content: before }];
+  console.log('finding: ' + finding.split('\n')[0]);
   const w = await ask({ mode: 'write', finding, files });
   if (w.status !== 200 || !w.body) stop('writer: ' + w.status + ' ' + JSON.stringify(w.body).slice(0, 200));
   // The same checks again here (the site already ran them): what reaches the disk is never only the site's word.

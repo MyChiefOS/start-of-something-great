@@ -150,3 +150,18 @@ test('AF10: Heal code: the patch is reviewed by another model, Semgrep proves it
   const hp = fs.readFileSync('scripts/heal-patch.js', 'utf8');
   assert.ok(hp.indexOf("mode: 'review'") > hp.indexOf('checkPatch(files'), 'checked again here, then reviewed');
 });
+
+test('AF11: the writer returns exact edits (whole files timed out live, Dec 20); every check still runs on the edited file', () => {
+  const given = [{ path: 'api/feed.js', content: SRC }];
+  const p = patcher.checkPatch(given, { edits: [{ path: 'api/feed.js', find: "db.q('select ' + x)", replace: 'db.q(`select $1`, [x])' }], summary: 'Parameterized.' });
+  assert.strictEqual(p.files[0].content, SRC.replace("db.q('select ' + x)", 'db.q(`select $1`, [x])'));
+  assert.ok(patcher.checkPatch(given, { edits: [], summary: 'cannot' }).none);
+  assert.match(patcher.checkPatch(given, { edits: [{ path: 'api/feed.js', find: 'not there', replace: 'x' }] }).error, /not in/);
+  assert.match(patcher.checkPatch(given, { edits: [{ path: 'api/feed.js', find: 'db', replace: 'x' }] }).error, /more than once/);
+  assert.match(patcher.checkPatch(given, { edits: [{ path: 'api/auth.js', find: 'x', replace: 'y' }] }).error, /bad edit/);
+  // An edit that slips in a network call or a process is refused exactly as a whole file would be.
+  assert.match(patcher.checkPatch(given, { edits: [{ path: 'api/feed.js', find: "module.exports = { f };", replace: "require('child_process').exec('x');\nmodule.exports = { f };" }] }).error, /adds what a fix may not/);
+  // Edits apply in order: the second sees the first's result.
+  const two = patcher.checkPatch(given, { edits: [{ path: 'api/feed.js', find: 'function f(x)', replace: 'function f(y)' }, { path: 'api/feed.js', find: "'select ' + x", replace: "'select ' + y" }] });
+  assert.match(two.files[0].content, /function f\(y\) \{ return db\.q\('select ' \+ y\)/);
+});
