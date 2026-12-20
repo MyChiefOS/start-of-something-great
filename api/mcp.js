@@ -31,7 +31,7 @@ const { shapeShipped, draftProposal } = require('./_proposals');
 // 118: a drafted proposal meets the Agentic Wall's text rules and the healer's fingerprints before its link is made, as
 // the caller (an agent's key makes it that agent, so its owner's administrator status and upheld appeals count; with no
 // key, anonymous). A full known-bad link (W28) or a confirmed attack's fingerprint (W52) refuses; anything a post would
-// hold comes back with the link, flagged, and goes to Second Look. With no database (the site closed) nothing is
+// hold comes back with the link, flagged. Nothing is recorded or queued for a draft. With no database (the site closed) nothing is
 // checked; this tool files nothing either way.
 async function draftChecked(a, ctx = {}) {
   const d = draftProposal(a);
@@ -41,7 +41,7 @@ async function draftChecked(a, ctx = {}) {
   const w = await run(who, (t) => require('../db/wall-words').check(t, [a.title, a.change, a.why, a.acting_for].map((x) => String(x == null ? '' : x)).join('\n')));
   if (w && w.refused) throw Object.assign(new Error('wall'), { wall: w });
   if (w && w.held) {
-    return { ...d, held_for_review: { ...w.held, message: w.held.message + ' Tell the person you act for before they file it: a reviewer may ask them to change it.' } };
+    return { ...d, held_for_review: w.held };
   }
   return d;
 }

@@ -1375,7 +1375,8 @@ constraint app.wall_settings wall_settings_rules_version_check CHECK (((rules_ve
 constraint app.wall_settings wall_settings_singleton_check CHECK (singleton)
 constraint app.wall_settings wall_settings_singleton_key UNIQUE (singleton)
 constraint app.wall_words_held wall_words_held_body_check CHECK (((char_length(body) >= 1) AND (char_length(body) <= 6000)))
-constraint app.wall_words_held wall_words_held_decided_by_check CHECK ((decided_by = ANY (ARRAY['second_look'::text, 'person'::text])))
+constraint app.wall_words_held wall_words_held_body_hash_check CHECK (((char_length(body_hash) = 64) AND (body_hash ~ '^[0-9a-f]+$'::text)))
+constraint app.wall_words_held wall_words_held_decided_by_check CHECK ((decided_by = ANY (ARRAY['second_look'::text, 'person'::text, 'healer'::text])))
 constraint app.wall_words_held wall_words_held_decision_check CHECK ((decision = ANY (ARRAY['clear'::text, 'reject'::text, 'leave'::text])))
 constraint app.wall_words_held wall_words_held_effect_check CHECK ((effect = ANY (ARRAY['withheld'::text, 'review'::text, 'flag'::text])))
 constraint app.wall_words_held wall_words_held_flags_check CHECK (((jsonb_typeof(flags) = 'array'::text) AND (octet_length((flags)::text) <= 4000)))
@@ -2331,6 +2332,7 @@ default app.wall_settings.singleton = true
 default app.wall_settings.updated_at = now()
 default app.wall_words_held.created_at = now()
 default app.wall_words_held.id = app.uuid_v7()
+default app.wall_words_held.queued = false
 default app.wall_words_held.warning = false
 default app.wall_words_held.xact = txid_current()
 default app.watch_activity.first_seen = now()
@@ -3193,15 +3195,17 @@ function app.wall_spam_level(p_para text) owner=dog_owner execute=dog_owner,dog_
 function app.wall_text_flags(p_text text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=s definer=false config=search_path=pg_catalog returns=jsonb body_md5=e028a34545a66fe92a1c597875bccbc0
 function app.wall_text_rules(p_text text) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=jsonb body_md5=74dcde555ffa3e5b1bebcfdee8bd0a42
 function app.wall_url_norm(p_url text) owner=dog_owner execute=dog_owner,dog_work,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=0486f05f7e1c13f70c11d08594a708e2
-function app.wall_words_agent() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=cb560965e4299637c52413ff27a68496
-function app.wall_words_apply(p_id uuid, p_decision text, p_by text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=118f0952f3091369719a978424115a8f
-function app.wall_words_check(p_text text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=deb3915dc03b7237b32a25535d7a4f31
+function app.wall_words_agent() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=c346c20e0dc242670427c86f76da8e8f
+function app.wall_words_apply(p_id uuid, p_decision text, p_by text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=9cace322a4ddb41f5d09282e4b506aa0
+function app.wall_words_cap_flags(p_flags jsonb) owner=dog_owner execute=dog_owner language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=jsonb body_md5=412559c8874e010d660ebc476b89b769
+function app.wall_words_check(p_text text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=940d98beaf1ad210cedccc8392dc1607
 function app.wall_words_decide(p_id uuid, p_decision text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=7b2e2fa052b7f535b5385497c1039d5d
 function app.wall_words_held_check() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=d6b386da9d1691ccab921c5e19538d61
-function app.wall_words_note() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=03b0e31322242ef33a7f81908d1c1af9
+function app.wall_words_hold_ended() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=f2a8d00e112d5a89b1c10066840c4bc5
+function app.wall_words_note() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=324e2f3294d9be58503f0bb484b99dde
 function app.wall_words_now() owner=dog_owner execute=dog_owner,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=e4f66816ad5c2b4239015522b43f2c32
 function app.wall_words_read(p_text text, p_who uuid) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=b96fb0eab1b032665e06f355cdba8013
-function app.wall_words_record(p_kind text, p_ref uuid, p_who uuid, p_agent uuid, p_text text, p_read jsonb, p_effect text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=uuid body_md5=db8f1a6df80e0c0c4ebf073b0616b1bd
+function app.wall_words_record(p_kind text, p_ref uuid, p_who uuid, p_agent uuid, p_text text, p_read jsonb, p_effect text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=uuid body_md5=b265fdc5e4347c6aefeecdba2813cc01
 function app.wall_words_refuse(p_flags jsonb) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=false config=search_path=pg_catalog returns=void body_md5=dee1226ba8e98291f7b5dcb9fa19a6cf
 function app.wall_words_sl_decided() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=2d083287d5099da7cc95d9f1b0110590
 function app.wall_words_waiting() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=6f3fc93b1996d8323aa0af5ab59f8f1e
@@ -5471,6 +5475,7 @@ trigger app.gh_decisions enabled=A CREATE TRIGGER gh_decisions_guard BEFORE UPDA
 trigger app.gh_decisions enabled=A CREATE TRIGGER gh_decisions_log AFTER INSERT ON app.gh_decisions FOR EACH ROW EXECUTE FUNCTION app.log_queue_decision()
 trigger app.heal_appeals enabled=A CREATE TRIGGER wall_words_note AFTER INSERT OR UPDATE OF reason ON app.heal_appeals FOR EACH ROW EXECUTE FUNCTION app.wall_words_note('heal_appeal', 'reason', 'member_id')
 trigger app.heal_appeals enabled=O CREATE TRIGGER route_on_appeal AFTER INSERT OR UPDATE OF status ON app.heal_appeals FOR EACH ROW EXECUTE FUNCTION app.route_on_appeal()
+trigger app.heal_fingerprints enabled=A CREATE TRIGGER wall_words_hold_ended AFTER UPDATE OF status ON app.heal_fingerprints FOR EACH ROW EXECUTE FUNCTION app.wall_words_hold_ended()
 trigger app.heal_fingerprints enabled=O CREATE TRIGGER heal_fp_effect BEFORE INSERT OR UPDATE ON app.heal_fingerprints FOR EACH ROW EXECUTE FUNCTION app.heal_fp_effect()
 trigger app.heal_fingerprints enabled=O CREATE TRIGGER threat_on_fingerprint AFTER INSERT OR UPDATE OF status, effect ON app.heal_fingerprints FOR EACH ROW EXECUTE FUNCTION app.threat_on_fingerprint()
 trigger app.heal_incidents enabled=O CREATE TRIGGER heal_incident_forget BEFORE UPDATE ON app.heal_incidents FOR EACH ROW EXECUTE FUNCTION app.heal_incident_forget()

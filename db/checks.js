@@ -828,6 +828,8 @@ const DEFINERS = {
   'app.wall_words_decide(uuid, text)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.wall_words_held_check()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.wall_words_waiting()': { owner: 'dog_owner', callers: 'dog_app' },
+  // 118, the re-review: words a hold-only fingerprint (W52b) held come back when it ends (a trigger on heal_fingerprints).
+  'app.wall_words_hold_ended()': { owner: 'dog_owner', callers: '' },
   // 115: the blue team's model (the site's timer reads and records), and the CSO's containment (its role calls it).
   'app.blue_team_claim(integer)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.blue_team_record(uuid, text, text, text)': { owner: 'dog_owner', callers: 'dog_app' },

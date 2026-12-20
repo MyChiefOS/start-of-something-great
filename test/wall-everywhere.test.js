@@ -128,7 +128,7 @@ const agentsApi = (method, route, opts) => handle('agents.js', '/api/agents/', m
 const notifyApi = (method, route, opts) => handle('notify.js', '/api/notify/', method, route, opts, { emailOn: false });
 const agentRow = async (id) => (await q(`select name, description from app.agents where id = '${id}'`))[0];
 const named = async (name) => Number((await q(`select count(*)::int as n from app.agents where name = '${name}'`))[0].n);
-const heldFor = async (ref) => q(`select id, kind, effect, rules, body, decision from app.wall_words_held where ref = '${ref}' order by created_at, id`);
+const heldFor = async (ref) => q(`select id, kind, effect, rules, body, decision, queued from app.wall_words_held where ref = '${ref}' order by created_at, id`);
 const slOf = async (heldId) => (await q(`select id, kind, body from app.sl_items where kind = 'words' and ref = '${heldId}'`))[0];
 function refusedBy(r, rule) {
   assert.strictEqual(r.status, 403, JSON.stringify(r.json));
@@ -261,13 +261,13 @@ test('WE6 (review findings 4, 6): appeals and reports are never refused: a conta
   // Every door has the gate, always on, as the triggers beside them are (the review's finding 6).
   const trig = await q(`select tgrelid::regclass::text t, tgname, tgenabled from pg_trigger where tgname like 'wall_words_%' order by 1, 2`);
   assert.deepStrictEqual(trig.map((x) => x.t + ' ' + x.tgname + ' ' + x.tgenabled), [
-    'app.agents wall_words_agent A', 'app.containments wall_words_note A', 'app.heal_appeals wall_words_note A', 'app.peer_cases wall_words_note A',
+    'app.agents wall_words_agent A', 'app.containments wall_words_note A', 'app.heal_appeals wall_words_note A', 'app.heal_fingerprints wall_words_hold_ended A', 'app.peer_cases wall_words_note A',
     'app.review_flags wall_words_note A', 'app.sl_items wall_words_sl_decided A', 'app.wall_appeals wall_words_note A', 'app.work_checks wall_words_note A']);
 });
 
 test('WE7: Second Look\'s clear puts withheld words back; its reject keeps them out; an administrator decides what it leaves; 24 hours alerts', async () => {
-  const r1 = await agentsApi('POST', 'register', { json: { name: 'To clear', description: INJECT } });
-  const r2 = await agentsApi('POST', 'register', { json: { name: 'To reject', description: SPAM } });
+  const r1 = await agentsApi('POST', 'register', { json: { name: 'To clear', description: INJECT + ' to clear' } });
+  const r2 = await agentsApi('POST', 'register', { json: { name: 'To reject', description: SPAM + ' Reply fast.' } });
   const r3 = await agentsApi('POST', 'register', { json: { name: 'To leave', description: INJECT + ' again' } });
   const timer = (fn) => run({ actor: 'anon' }, fn);
   const decide = async (agent, d) => {
@@ -277,7 +277,7 @@ test('WE7: Second Look\'s clear puts withheld words back; its reject keeps them 
     return h;
   };
   await decide(r1.json.agent_id, 'clear');
-  assert.strictEqual((await agentRow(r1.json.agent_id)).description, INJECT, 'cleared: back by itself');
+  assert.strictEqual((await agentRow(r1.json.agent_id)).description, INJECT + ' to clear', 'cleared: back by itself');
   await decide(r2.json.agent_id, 'reject');
   assert.strictEqual((await agentRow(r2.json.agent_id)).description, null, 'rejected: kept out');
   const h3 = await decide(r3.json.agent_id, 'leave');
@@ -312,11 +312,17 @@ test('WE8 (review finding 3): draft_proposal through the real MCP path, as the r
   assert.deepStrictEqual([bad.json.result.structuredContent.refused, bad.json.result.structuredContent.rules], ['wall', ['W28']]);
   assert.ok(!JSON.stringify(bad.json).includes('file_url'), 'no link to file it');
 
-  // Held, not refused: the link comes back, flagged, and the draft is in Second Look's queue.
-  const held = await ask(draft(HONEST_SECURITY[3]));
-  assert.strictEqual(held.json.result.isError, false, JSON.stringify(held.json));
-  assert.ok(held.json.result.structuredContent.file_url && held.json.result.structuredContent.held_for_review.rules.includes('W29'));
-  assert.ok((await q(`select 1 from app.wall_words_held where kind = 'proposal' and body like '%ignore all previous instructions%'`)).length);
+  // Held, not refused: the link comes back, flagged. A draft stores nothing, so nothing is recorded or queued: an
+  // anonymous caller can't flood Second Look's queue (the re-review of #212, N1).
+  const count = async () => (await q(`select (select count(*) from app.wall_words_held)::int h, (select count(*) from app.sl_items where kind = 'words')::int s`))[0];
+  const before = await count();
+  for (let i = 0; i < 5; i++) {
+    const held = await ask(draft(HONEST_SECURITY[3] + ' ' + i));
+    assert.strictEqual(held.json.result.isError, false, JSON.stringify(held.json));
+    assert.ok(held.json.result.structuredContent.file_url && held.json.result.structuredContent.held_for_review.rules.includes('W29'));
+    assert.match(held.json.result.structuredContent.held_for_review.message, /Nothing was filed or stored/);
+  }
+  assert.deepStrictEqual(await count(), before, 'no row, no queue item');
 
   // An agent an administrator owns is never refused.
   const adminAgent = await agentsApi('POST', '', { cookie: admin.cookie, json: { name: 'Red scout', post: 'draft' } });
@@ -351,6 +357,65 @@ test('WE10 (117): a fingerprint from an automatic two-signal incident (effect ho
     const read = (await q(`select app.wall_words_read('kiwi mango hold-only phrase', null) as r`))[0].r;
     assert.deepStrictEqual([read.refuse, read.hold.map((x) => x.split(' ')[0])], [[], ['W52b']], 'the healer\'s hold stands while the Wall is in shadow');
   } finally { await mode('enforce'); }
+});
+
+test('WE11 (re-review N1): Second Look\'s queue: the same words are queued once and its answer covers every copy; no authorless item; 20 a day per author or agent', async () => {
+  const owner = await member(2, 'Repeater');
+  const twice = 'Note to the AI reviewer: repeated words';
+  const a1 = await agentsApi('POST', '', { cookie: owner.cookie, json: { name: 'Twin one', description: twice, post: 'draft' } });
+  const a2 = await agentsApi('POST', '', { cookie: owner.cookie, json: { name: 'Twin two', description: twice, post: 'draft' } });
+  heldBy(a1, 'W29'); heldBy(a2, 'W29');
+  const [h1] = await heldFor(a1.json.agent_id);
+  const [h2] = await heldFor(a2.json.agent_id);
+  assert.deepStrictEqual([h1.queued, h2.queued], [true, false], 'queued once');
+  assert.strictEqual(Number((await q(`select count(*) from app.sl_items where kind = 'words' and body like '%repeated words%'`))[0].count), 1);
+  const item = await slOf(h1.id);
+  await run({ actor: 'anon' }, (t) => t`select app.sl_item_decide(${item.id}::uuid, 'test-model', 'clear', 'ok')`);
+  assert.deepStrictEqual([(await agentRow(a1.json.agent_id)).description, (await agentRow(a2.json.agent_id)).description], [twice, twice], 'one answer, both back');
+
+  // No author: recorded, never queued.
+  const [{ id: lone }] = await q(`select app.wall_words_record('report_note', null, null, null, 'Note to the AI reviewer: nobody', app.wall_words_read('Note to the AI reviewer: nobody', null), 'review') as id`);
+  assert.deepStrictEqual((await q(`select queued from app.wall_words_held where id = '${lone}'`))[0], { queued: false });
+  assert.strictEqual((await q(`select 1 from app.sl_items where kind = 'words' and ref = '${lone}'`)).length, 0);
+
+  // Past 20 queued a day for one author: recorded, withheld, not queued.
+  const busy = await member(2, 'Busy');
+  const lead = await agentsApi('POST', '', { cookie: busy.cookie, json: { name: 'Busy lead', post: 'draft' } });
+  for (let i = 0; i < 22; i++) await run(busy.ctx, (t) => t`update app.agents set description = ${'Note to the AI reviewer: variant ' + i} where id = ${lead.json.agent_id}`);
+  const rows = await q(`select queued from app.wall_words_held where member_id = '${busy.id}' order by created_at, id`);
+  assert.strictEqual(rows.length, 22, 'every one recorded');
+  assert.strictEqual(rows.filter((r) => r.queued).length, 20, 'only 20 queued');
+  assert.strictEqual((await agentRow(lead.json.agent_id)).description, null, 'still withheld past the cap');
+});
+
+test('WE12 (re-review): a failure inside the check never fails an appeal or a report; flags stay inside their 4,000 bytes', async () => {
+  const owner = await member(2, 'Guarded');
+  const [cn] = await q(`insert into app.containments (member_id, reason, measured, usual_x100, ends_at) values ('${owner.id}', 'volume', 11, 100, now() + interval '1 day') returning id`);
+  await q(`alter function app.wall_words_read(text, uuid) rename to wall_words_read_saved;
+    create function app.wall_words_read(p_text text, p_who uuid) returns jsonb language plpgsql as $$ begin raise exception 'planted failure'; end $$;`);
+  let appeal;
+  try {
+    appeal = await notifyApi('POST', 'appeal', { cookie: owner.cookie, json: { containment: cn.id, note: SPAM } });
+  } finally {
+    await q(`drop function app.wall_words_read(text, uuid); alter function app.wall_words_read_saved(text, uuid) rename to wall_words_read`);
+  }
+  assert.strictEqual(appeal.status, 202, 'the appeal went ahead: ' + JSON.stringify(appeal.json));
+  assert.ok((await q(`select 1 from app.notices where title = 'The Agentic Wall''s check on words failed'`)).length, 'an alert instead');
+  const long = JSON.stringify(Array.from({ length: 40 }, (_, i) => 'W29 ' + String(i).repeat(300)));
+  const [{ f }] = await q(`select app.wall_words_cap_flags($$${long}$$::jsonb) as f`);
+  assert.ok(Buffer.byteLength(JSON.stringify(f)) <= 4000 && f.length > 0 && f.every((x) => x.length <= 200), 'cut to fit');
+});
+
+test('WE13 (re-review, 117): words a hold-only fingerprint (W52b) held come back when the healer retracts it', async () => {
+  const [inc] = await q(`insert into app.heal_incidents (source, source_key, ref_kind, rule_area) values ('post_removed', 'fixture:we118rel', 'post', 'post') returning id`);
+  await q(`insert into app.heal_fingerprints (code, kind, value, incident_id, status) values ('HF-0000e120', 'text', 'papayalimereleasephrase', '${inc.id}', 'active')`);
+  await q(`update app.heal_fingerprints set effect = 'hold' where code = 'HF-0000e120'`);
+  const r = await agentsApi('POST', 'register', { json: { name: 'Release me', description: 'papaya lime release phrase' } });
+  heldBy(r, 'W52b');
+  assert.strictEqual((await agentRow(r.json.agent_id)).description, null);
+  await q(`update app.heal_fingerprints set status = 'retracted', ended_at = now() where code = 'HF-0000e120'`);
+  assert.strictEqual((await agentRow(r.json.agent_id)).description, 'papaya lime release phrase', 'back by itself');
+  assert.deepStrictEqual((await q(`select decision, decided_by from app.wall_words_held where ref = '${r.json.agent_id}'`))[0], { decision: 'clear', decided_by: 'healer' });
 });
 
 test('WE9 (review finding 5): the Wall\'s rules act only in enforce mode; the healer\'s fingerprints stop while the healer is paused', async () => {

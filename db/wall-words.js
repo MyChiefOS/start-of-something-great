@@ -43,13 +43,17 @@ async function heldNow(t) {
   }
 }
 
-// A drafted proposal (stored nowhere): { refused, rules, message }, { held: { rules, fields, message } }, or null.
+// A drafted proposal (stored nowhere): { refused, rules, message }, { held: { rules, message } }, { flagged: { rules } },
+// or null. Its findings are never recorded or queued (the re-review of #212, N1): they come back in the answer only.
 async function check(t, text) {
   try {
     const [r] = await t.savepoint((x) => x`select app.wall_words_check(${String(text || '').slice(0, 6000)}) as d`);
     if (!r.d) return null;
-    const h = held([{ kind: 'proposal', rules: r.d.rules, effect: r.d.held ? 'review' : 'flag', warning: r.d.warning }]);
-    return r.d.held ? { held: h } : { flagged: { rules: h.rules } };
+    const rules = (Array.isArray(r.d.rules) ? r.d.rules : []).filter((x) => RULE.test(x));
+    if (!r.d.held) return { flagged: { rules } };
+    return { held: { rules, warning: r.d.warning === true,
+      message: 'The Agentic Wall read words in this draft that it would hold for review on the site (' + rules.join(', ') + '; https://dayonegreat.com/checks). '
+        + 'Nothing was filed or stored. Change those words, or tell the person you act for why they belong, before they file it.' } };
   } catch (e) {
     const w = refusal(e);
     if (w) return w;
