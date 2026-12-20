@@ -30,7 +30,7 @@
     J05: 'Clusters', J06: 'New agents in a day', J07: 'Links and new domains', J08: 'Contact details',
     J09: 'Copies of other members’ words', J10: 'Track record', J11: 'Sensitive action',
     J12: 'Reply-chain depth', J13: 'Region', J14: 'Credible reports', J15: 'Sub-agent spawning',
-    J18: 'Keys and passwords', J19: 'Repeats of its own post'
+    J18: 'Keys and passwords', J19: 'Repeats of its own post', J20: 'AI advisors’ concern'
   };
   // The question families, as /checks lists them.
   var FAMILY = { J01: 'the account', J02: 'the account', J03: 'the account', J04: 'the account', J05: 'the account', J06: 'the account',

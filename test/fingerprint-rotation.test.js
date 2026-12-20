@@ -310,7 +310,8 @@ if (!SERVER) {
     const [{ w }] = await su`select app.signin_wilson(1917, 1917) >= 0.998 as w`;
     assert.strictEqual(w, true, '1,917 in a row with no failure is the fewest that shows 99.8%');
     assert.strictEqual((await su`select app.signin_wilson(1500, 1500) >= 0.998 as w`)[0].w, false, '1,500 is not enough at 95%');
-    const dump = JSON.stringify(await su`select * from app.signin_steps`);
+    // The row's own random ID is left out: "ada" is valid hex, so a UUID could match the name check by chance (flaked once, Dec 20).
+    const dump = JSON.stringify((await su`select * from app.signin_steps`).map(({ id, ...rest }) => rest));
     assert.ok(!/ada|cy|51001|[0-9a-f]{64}/.test(dump), 'no name, ID or hash is kept: day, lane, step and a count');
     await assert.rejects(db.tx(web, { actor: 'anon' }, (t) => t`select app.signin_step('code', array['whatever'])`), /signin_steps_step_check/);
   });

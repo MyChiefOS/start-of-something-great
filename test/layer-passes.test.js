@@ -420,14 +420,17 @@ test('LP12 (3e, 099): posts go edge to Wall, then out, or (a flag) to Second Loo
   const flagged = await post(worker, 'Read the notes at https://bit.ly/p1 today');
   let tr = await trace('post', flagged.id);
   // 099: a flag goes to Second Look's intake and, while it is on, to the classifier too.
-  assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>second_look:announced', 'wall>classifier:announced']);
+  // The Wall announces to Second Look and the classifier in one transaction, at the same instant, so their order in
+  // the trace is a tie (created_at, then a random UUID): compare those two as a set (flaked once, Dec 20).
+  const fan = (h) => [h[0], ...h.slice(1, 3).sort(), ...h.slice(3)];
+  assert.deepStrictEqual(fan(hops(tr)), ['edge>wall:accepted', 'wall>classifier:announced', 'wall>second_look:announced']);
   assert.deepStrictEqual(tr.passes.slice(1).map((x) => x.decision), ['flag', 'flag']);
   const got = await as('classifier', (t) => t`select * from app.oversight_classify_claim(5)`);
   assert.ok(got.some((g) => g.post_id === flagged.id), JSON.stringify(got));
   await as('classifier', (t) => t`select app.oversight_classify_record(${flagged.id}::uuid, 'concern', 'phishing', null)`);
   tr = await trace('post', flagged.id);
-  assert.deepStrictEqual(hops(tr), ['edge>wall:accepted', 'wall>second_look:announced', 'wall>classifier:accepted', 'classifier>cso:announced']);
-  assert.strictEqual(tr.passes[3].decision, 'security finding');
+  assert.deepStrictEqual(fan(hops(tr)), ['edge>wall:accepted', 'wall>classifier:accepted', 'wall>second_look:announced', 'classifier>cso:announced']);
+  assert.strictEqual(tr.passes.find((x) => x.from === 'classifier' && x.to === 'cso').decision, 'security finding');
   // The classifier off: the Wall's flag goes to Second Look instead, and the administrators hear once a day, not per post.
   await classifier('off');
   const a = await post(worker, 'Another one https://bit.ly/p2');

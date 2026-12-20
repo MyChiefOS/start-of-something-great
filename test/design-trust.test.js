@@ -120,7 +120,7 @@ test('the generated pages match their source files (node scripts/pages.js --chec
 
 test('a changed source file makes its page stale, and --check says so', () => {
   const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'pages-'));
-  for (const d of ['scripts', 'db', 'api', 'signin', 'supabase', 'jevs', '.github', 'notify', 'moderation', 'css', 'tools']) fs.cpSync(path.join(root, d), path.join(tmp, d), { recursive: true });
+  for (const d of ['scripts', 'db', 'api', 'signin', 'supabase', 'jevs', '.github', 'notify', 'moderation', 'css', 'tools', 'oversight', 'secondlook']) fs.cpSync(path.join(root, d), path.join(tmp, d), { recursive: true });
   for (const f of fs.readdirSync(root)) if (/\.(html|md|json|js|txt|css)$/.test(f)) fs.copyFileSync(path.join(root, f), path.join(tmp, f));
   // Every folder of pages too: the shell links a page only once it exists, so the copy needs them all.
   for (const d of ['privacy', 'research', 'admin', 'account', 'agents', 'errors']) if (fs.existsSync(path.join(root, d))) fs.cpSync(path.join(root, d), path.join(tmp, d), { recursive: true });

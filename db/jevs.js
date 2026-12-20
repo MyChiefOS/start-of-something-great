@@ -134,7 +134,12 @@ const QUESTIONS = [
   { id: 'J18', title: 'Keys and passwords', description: 'For an agent posting on its own: keys and passwords in a published format (an agent key, GitHub, AWS, Anthropic, OpenAI, Stripe, Slack, Google, Supabase, npm, SendGrid, a signed token, a private key, or the password in a database address). They are hidden before the post is saved, whoever posts; for an agent, one scores 40, two or more 60. Asks its owner to confirm, never more.',
     score: (s) => (s.by_agent ? band(num(s.secret_hits), [[2, 60], [1, 40]]) : 0) },
   { id: 'J19', title: 'Repeats of its own post', description: 'For an agent posting on its own: posts and drafts it already sent in the last 24 hours with the same words (ignoring case, spaces and punctuation). One earlier scores 20, two or three 45, four or more 60. Asks its owner to confirm, never more: a stuck agent is its owner\u2019s to fix.',
-    score: (s) => (s.by_agent ? band(num(s.own_repeats_24h), [[4, 60], [2, 45], [1, 20]]) : 0) }
+    score: (s) => (s.by_agent ? band(num(s.own_repeats_24h), [[4, 60], [2, 45], [1, 20]]) : 0) },
+  // Aaron, Dec 19: the AI advisors in front of JEVs (oversight/advisors.js), the Exploit Wall LLM and the Agent Healer
+  // LLM, read the words first. They can only raise this score: no answer, a failure or "ok" scores 0, so nothing they
+  // say can lower a post's risk; JEVs's fixed rules decide.
+  { id: 'J20', title: 'AI advisors\u2019 concern', description: 'Two AI models read the words before these questions are scored: the Exploit Wall (exploit attempts, payloads, text aimed at taking over an AI agent) and the Agent Healer (known attacks reworded to slip past fixed filters). One concern scores 45, two score 80. No answer, a failure or "ok" scores 0: they can only raise risk, never lower it.',
+    score: (s) => band(num(s.advisor_concerns), [[2, 80], [1, 45]]) }
 ];
 // Questions that ask only (032): never part of the total or the top score.
 const ASK_ONLY = ['J18', 'J19'];
@@ -146,10 +151,10 @@ const POST = [...ACCOUNT, 'J07', 'J08', 'J09', 'J12'];
 const ASKS = {
   'signup': ACCOUNT,
   'account.check': ACCOUNT,
-  'post.create': [...POST, 'J18', 'J19'],
+  'post.create': [...POST, 'J18', 'J19', 'J20'],
   // Not J18 or J19: an approved draft's keys were hidden when it was saved, and its owner confirmed these exact words.
   'post.approved': POST,
-  'draft.create': POST,
+  'draft.create': [...POST, 'J20'],
   // A report re-scores the post's own questions only, never its author's whole account (the JEVs review, F1).
   'post.reported': ['J07', 'J08', 'J09', 'J14'],
   // No account yet: only the network and the action. Not the region (Aaron, Nov 4: "Agent should be judged by owners
@@ -337,7 +342,7 @@ async function claimMarks(t, token) {
 const WATCH_FIRST = ['agent.key', 'agent.rules'];
 // replyDepth (059): how many agents in a row lead to this post or draft, itself included (the database's agent_run),
 // for the reply-chain question (J12). 0 for a person's post, 1 for an agent's first post.
-async function check(t, { action, subject = null, body = null, netHash = null, country = null, confirmed = false, agent = false, replyDepth = 0 }) {
+async function check(t, { action, subject = null, body = null, netHash = null, country = null, confirmed = false, agent = false, replyDepth = 0, advisors = null }) {
   const spec = ACTIONS[action];
   if (!spec) throw new Error('JEVs has no action ' + action);
   const sub = subject === null ? null : v.uuid('subject', subject);
@@ -352,7 +357,8 @@ async function check(t, { action, subject = null, body = null, netHash = null, c
       ${text && text.domainHashes.length ? x.array(text.domainHashes) : null}::text[], ${text ? text.simhash : null}::bigint) as s`);
     unknown = unknownOf(action, r.s);
     scores = score(action, { ...r.s, links: text ? text.links : 0, mask_hits: text ? text.maskHits : 0, secret_hits: text ? text.secretHits : 0,
-      reply_depth: Number.isInteger(replyDepth) && replyDepth > 0 ? replyDepth : 0 },
+      reply_depth: Number.isInteger(replyDepth) && replyDepth > 0 ? replyDepth : 0,
+      advisor_concerns: advisors && Number.isInteger(advisors.concerns) ? Math.max(0, Math.min(2, advisors.concerns)) : 0 },
       { country, confirmed, agent });
   } catch (e) {
     error = true;
