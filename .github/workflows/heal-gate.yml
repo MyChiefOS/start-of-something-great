@@ -125,7 +125,12 @@ jobs:
               case "$c" in completed:success) break ;; completed:*) echo "CodeQL on the fix: $c"; exit 1 ;; esac; sleep 30
             done
             [ "$c" = completed:success ] || { echo "CodeQL did not finish in 30 minutes"; exit 1; }
-            node scripts/codeql-proof.js "$BRANCH" $(jq -r '.files[].path' "$RUNNER_TEMP/pr.json") || { echo "left open: the fix did not remove the weakness"; exit 1; }
+            # A fix CodeQL still flags is closed (not left open), so Heal code tries the finding again in its rotation.
+            if ! node scripts/codeql-proof.js "$BRANCH" $(jq -r '.files[].path' "$RUNNER_TEMP/pr.json") > "$RUNNER_TEMP/proof.txt"; then
+              cat "$RUNNER_TEMP/proof.txt"
+              gh pr close "$n" --repo "$GITHUB_REPOSITORY" --comment "Closed by the Heal gate: $(cat "$RUNNER_TEMP/proof.txt"). The finding goes back into Heal code's rotation."
+              exit 1
+            fi
             ;;
           esac
           gh pr merge "$n" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$sha" --delete-branch \
