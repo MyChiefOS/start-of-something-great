@@ -17,7 +17,9 @@ async function gh(method, path, body) {
 }
 
 async function commit(branch, base, message, paths) {
-  if (!/^heal\/[A-Za-z0-9._-]+$/.test(branch)) throw new Error('only heal/ branches');
+  const SAFE = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-';
+  const name = typeof branch === 'string' && branch.startsWith('heal/') ? branch.slice(5) : '';
+  if (!name || name.length > 120 || ![...name].every((ch) => SAFE.includes(ch))) throw new Error('only heal/ branches');
   if (!/^[0-9a-f]{40}$/.test(base)) throw new Error('bad base sha');
   const baseCommit = await gh('GET', '/git/commits/' + base);
   const tree = [];
