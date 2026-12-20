@@ -45,6 +45,9 @@ async function run({ id, input, memory }) {
 }
 
 self.onmessage = (ev) => {
+  // Only accept messages from the same origin (the Verify page)
+  if (ev.origin !== self.location.origin) return;
+  
   const m = ev.data || {};
   if (m.type === 'parse') {
     try { self.postMessage({ id: m.id, type: 'parsed', bundle: JSON.parse(m.text) }); }
