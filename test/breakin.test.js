@@ -340,6 +340,8 @@ test.before(async () => {
            e as (insert into app.heal_exemptions (fingerprint_id, member_id) select id, '${A.id}' from f),
            r as (insert into app.heal_refusals (fingerprint_id, kind, member_id) select id, 'post', '${A.id}' from f)
            insert into app.heal_shadow_hits (fingerprint_id, kind, ref, member_id) select id, 'post', gen_random_uuid(), '${A.id}' from f`);
+  // 117: an item the healer's automatic intake has judged (no member column; a row so the checks below read it).
+  await q(`insert into app.heal_auto_checks (kind, ref) values ('post', gen_random_uuid())`);
   await q(`insert into app.heal_tightenings (scope_kind, scope_value, status, incidents, expires_at) values ('owner_tree', '${A.id}', 'active', 3, now() + interval '1 day')`);
   await q(`with c as (insert into app.heal_corpus (kind, ref, member_id, low, norm, created_at) values ('post', gen_random_uuid(), '${A.id}', 'a', 'a', now()) returning id)
            insert into app.heal_corpus_tokens (corpus_id, kind, value) select id, 'host', 'a.example' from c`);
