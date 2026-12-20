@@ -271,8 +271,17 @@ const DEFINERS = {
   'app.heal_post_sample()': { owner: 'dog_heal', callers: '' },
   'app.heal_corpus_forget()': { owner: 'dog_heal', callers: '' },
   'app.heal_points_window()': { owner: 'dog_heal', callers: '' },
+  // 117: the healer's automatic sources (two independent signals each), its hold effect and a person's confirmation.
+  'app.heal_fp_effect()': { owner: 'dog_heal', callers: '' },
+  'app.heal_item(text, uuid)': { owner: 'dog_heal', callers: '' },
+  'app.heal_det_rules(text, uuid, text)': { owner: 'dog_heal', callers: '' },
+  'app.heal_layers(text, uuid)': { owner: 'dog_heal', callers: '' },
+  'app.heal_auto_intake()': { owner: 'dog_heal', callers: '' },
+  'app.heal_auto_retract()': { owner: 'dog_heal', callers: '' },
+  'app.heal_upgrade_holds()': { owner: 'dog_heal', callers: '' },
   // 096: the wiki's half of the Wall's lookups, renamed; wall_intel_flags adds the healer's fingerprints to it.
-  'app.wall_intel_flags_wiki(text, text)': { owner: 'dog_owner', callers: '' },
+  // 117: the healer reads the wiki's flags on a post's own words, for its automatic sources.
+  'app.wall_intel_flags_wiki(text, text)': { owner: 'dog_owner', callers: 'dog_heal' },
   'app.work_task_scope_put(uuid, jsonb)': { owner: 'dog_work', callers: 'dog_app' },
   'app.work_task_scope_get(uuid)': { owner: 'dog_work', callers: 'dog_app' },
   'app.wall_log(integer)': { owner: 'dog_work', callers: 'dog_app' },

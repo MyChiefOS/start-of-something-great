@@ -463,6 +463,10 @@
     {
       "version": "116_patch_calls",
       "sha256": "73f566ddf26062f6ba5f6d5f00c7778626d4f443a45e0a071d3d286ea3797507"
+    },
+    {
+      "version": "117_healer_sources",
+      "sha256": "ea37527d4185fdce7431d052d0336af73a5dc0c460f6aa1d1188e345de467d42"
     }
   ]
 }
