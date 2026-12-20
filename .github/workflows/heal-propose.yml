@@ -57,6 +57,7 @@ jobs:
           git add test/heal heal/drafts
           git -c user.name="healer" -c user.email="healer@users.noreply.github.com" commit -m "Healer: regression tests and draft rules"
           git push origin "$branch"
+          gh label create heal --color 0e8a16 --description "The system's own fixes" 2>/dev/null || true # exists after the first run
           gh pr create --base main --head "$branch" --label heal --title "Healer: regression tests and draft rules" --body-file "$RUNNER_TEMP/body.md"
           # A pull request opened with this workflow's token starts no workflow by itself; a manual run of the gate does.
           gh workflow run heal-gate.yml --ref "$branch"
