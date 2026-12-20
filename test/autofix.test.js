@@ -244,3 +244,10 @@ test('AF16: fixes are committed through GitHub\'s API (signed), list their commi
   assert.ok(gate.indexOf('node scripts/codeql-proof.js') < gate.indexOf('gh pr merge'), 'proof before merge');
   assert.match(fs.readFileSync('.github/workflows/codeql.yml', 'utf8'), /\n  workflow_dispatch:/);
 });
+
+test('AF17: a fix the CodeQL proof refuses is closed, so its finding goes back into the rotation (#206, Dec 20)', () => {
+  const g2 = fs.readFileSync('.github/workflows/heal-gate.yml', 'utf8');
+  const i = g2.indexOf('node scripts/codeql-proof.js');
+  assert.ok(i > 0 && g2.indexOf('gh pr close "$n"', i) > i, 'closed on a failed proof');
+  assert.ok(g2.indexOf('gh pr close "$n"', i) < g2.indexOf('gh pr merge'), 'and never merged');
+});
