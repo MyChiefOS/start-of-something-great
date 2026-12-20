@@ -129,11 +129,13 @@ function held(res, d) {
   return reply(res, 403, { error: 'This is held for review: our automatic checks (JEVs) found it high risk or couldn\u2019t finish. '
     + 'Please try again later, or write to hello@dayonegreat.com.' });
 }
-// 118: the Agentic Wall refused an agent's name or description (clear spam, a known-bad link, a prompt-injection phrase,
-// or a confirmed attack's fingerprint). Nothing was made; the answer names the rules and, for a fingerprint, the appeal.
+// 118: the Agentic Wall refused an agent's name or description (a full link to a known malware or phishing address, or
+// a confirmed attack's fingerprint). Nothing was made; the answer names the rules and, for a fingerprint, the appeal.
 function wallRefused(res, out) {
   return reply(res, 403, { error: out.message, refused: 'wall', rules: out.rules });
 }
+// 118: words the Wall withheld for Second Look (the agent was made): what the caller is told.
+const heldPart = (out) => (out && out.wordsHeld ? { held_for_review: out.wordsHeld } : {});
 // JEVs's check and the sensitive step in one transaction, as the signed-in owner (the JEVs review, F7): the decision
 // and the step commit together, and a fresh sign-in counts as confirming a challenge, which also answers the owner's
 // earlier requests to confirm the same step. Returns { held: decision } or the step's own result.
@@ -229,6 +231,7 @@ const ROUTES = {
     if (reg.held) return held(res, reg.held);
     if (reg.refused === 'wall') return wallRefused(res, reg);
     return reply(res, 201, {
+      ...heldPart(reg),
       agent_id: reg.id, status: 'active', owner: null, level: 1, key: k.key, key_note: KEY_NOTE, recovery_key: rk.key, recovery_note: RECOVERY_NOTE,
       // The code is after "#", so it never reaches our server or its logs when the link is opened.
       claim_url: ORIGIN + '/claim#claim=' + code, claim_expires_in_hours: null,
@@ -347,7 +350,7 @@ const ROUTES = {
     if (out.refused) return reply(res, 403, { error: 'Owning an agent needs a verified account (level 2).' });
     const start = mode === 'act' ? await startActing(run, who, req, cfg, out.id)
       : { acting: false, note: 'Its posts wait for your approval here. You can let it act on its own at any time on ' + ORIGIN + '/account/agents.' };
-    return reply(res, 201, { agent_id: out.id, status: 'active', key: k.key, key_note: KEY_NOTE, acting: start.acting, note: start.note,
+    return reply(res, 201, { ...heldPart(out), agent_id: out.id, status: 'active', key: k.key, key_note: KEY_NOTE, acting: start.acting, note: start.note,
       ...(start.rules ? { rules: start.rules } : {}), ...(start.reauth ? { reauth: start.reauth } : {}) });
   },
 
@@ -534,6 +537,7 @@ const ROUTES = {
     if (out.refused === 'not_active') return reply(res, 401, { error: 'This agent can\u2019t make sub-agents right now: it, or its owner, is no longer active.' });
     if (out.refused) return reply(res, refusals[out.refused] || 403, { error: out.message || 'This sub-agent can\u2019t be made.', refused: out.refused });
     return reply(res, 201, {
+      ...heldPart(out),
       agent_id: out.id, key: k.key, key_note: 'This key is shown once. Keep it secret; it works as "Authorization: Bearer <key>" until '
         + new Date(out.expiresAt).toISOString() + ', or until you, an agent above you or your owner revokes it.',
       parent_id: a.agentId, owner_id: a.ownerId, depth: out.depth, expires_at: out.expiresAt, rules: out.rules,

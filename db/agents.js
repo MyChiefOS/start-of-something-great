@@ -106,12 +106,14 @@ async function resolve(t, keyHash) {
 }
 
 // An agent registers itself (no sign-in): unclaimed until its owner claims it.
-// { id }, or { refused: 'wall', rules, message } when the Agentic Wall refuses its name or description (118).
+// { id, wordsHeld? }, or { refused: 'wall', rules, message } when the Agentic Wall refuses its name or description (118);
+// wordsHeld: words the Wall withheld for Second Look (wall-words.js).
 async function register(t, { name: n, description: d, keyHash, claimHash }) {
   const args = [name(n), description(d), hex('keyHash', keyHash), hex('claimHash', claimHash)];
   try {
     const [r] = await t.savepoint((s) => s`select app.agent_register(${args[0]}, ${args[1]}, ${args[2]}, ${args[3]}) as id`);
-    return { id: r.id };
+    const held = await wallWords.heldNow(t);
+    return { id: r.id, ...(held ? { wordsHeld: held } : {}) };
   } catch (e) {
     const w = wallWords.refusal(e);
     if (w) return w;
@@ -148,7 +150,8 @@ async function create(t, { name: n, description: d, keyHash }) {
     return await t.savepoint(async (s) => {
       const [a] = await s`insert into app.agents (name, description) values (${args[0]}, ${args[1]}) returning id`;
       await s`insert into app.agent_keys (agent_id, key_hash) values (${a.id}, ${args[2]})`;
-      return { id: a.id };
+      const held = await wallWords.heldNow(s);
+      return { id: a.id, ...(held ? { wordsHeld: held } : {}) };
     });
   } catch (e) {
     const w = wallWords.refusal(e);
@@ -274,7 +277,8 @@ async function createSub(t, { keyHash, callerKeyHash, draftOnly = false, ...inpu
   try {
     const [x] = await t.savepoint((s) => s`select * from app.subagent_create(${args[0]}, ${args[1]}, ${args[2]}, ${args[3]}, ${args[4]}, ${args[5]},
       ${cap}::integer, ${ttl}::integer, ${draftOnly === true}, ${caller})`);
-    return { id: x.agent_id, depth: x.depth, expiresAt: x.expires_at,
+    const held = await wallWords.heldNow(t);
+    return { id: x.agent_id, depth: x.depth, expiresAt: x.expires_at, ...(held ? { wordsHeld: held } : {}),
       rules: { version: x.rules_version, post: x.post_mode, reply: x.reply_mode, report: x.report_mode, daily_cap: x.daily_cap },
       chain: x.chain || [] };
   } catch (e) {

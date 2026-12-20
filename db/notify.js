@@ -96,12 +96,12 @@ async function appeal(t, { containment, note = null }) {
   const n = note === null || note === undefined || note === '' ? null : v.text('note', note, { max: 500, multiline: true });
   try {
     const r = await t.savepoint((x) => x`update app.containments set appeal_note = ${n} where id = ${id} and member_id = app.current_member() and lifted_at is null`);
-    return r.count === 1 ? { ok: true } : { refused: 'not_found' };
+    if (r.count !== 1) return { refused: 'not_found' };
+    // 118: words the Agentic Wall sent to review with the appeal (it is never refused).
+    const held = await wallWords.heldNow(t);
+    return { ok: true, ...(held ? { wordsHeld: held } : {}) };
   } catch (e) {
     if (e.code === 'P0001' && e.message === 'already_appealed') return { refused: 'already' };
-    // 118: the Agentic Wall refused the note's words (nothing was saved).
-    const w = wallWords.refusal(e);
-    if (w) return w;
     throw e;
   }
 }

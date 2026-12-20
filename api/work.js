@@ -60,6 +60,8 @@
 //     POST wall/appeal {decision, reason}            the account a Wall block was about appeals it (089)
 //     POST heal/appeal {fingerprint, reason}         appeal a healer fingerprint that refused or returned your content (096)
 //     POST heal/decide {appeal, decision}            an administrator decides a healer appeal: upheld or kept (096)
+//     POST words/decide {held, decision}            an administrator clears (puts back) or rejects words the Agentic Wall withheld (118)
+//     GET  words                                     an administrator: words the Agentic Wall withheld that wait for a decision (118)
 //     POST heal/control {action, fingerprint, reason} an administrator pauses or resumes the healer, releases or rolls back a fingerprint (096)
 //     GET  person                                    the person's inbox: what the layer passes sent a person to decide (097, H0)
 //     POST person/decide {kind, ref, to}             an administrator decides one: to egress (out), or for a post, submission or task, to the healer
@@ -86,6 +88,7 @@ const agentkey = require('../signin/agentkey');
 const { onSite, sameSite } = require('../signin/http');
 const { ValidationError } = require('../db/validate');
 const idem = require('./_idem');
+const wallWords = require('../db/wall-words');
 const { maskContacts } = require('./_proposals');
 const { UNTRUSTED_NOTE } = require('./_lib');
 const { fromOwnPages, OWN_PAGES } = require('./feed'); // RK145: the same check as the feed's administrator reads
@@ -261,6 +264,8 @@ const WRITES = {
   // 096: appeal a healer fingerprint that refused or returned your content; an administrator decides what isn't upheld.
   'heal/appeal': { keys: ['fingerprint', 'reason'], fn: (t, b) => work.healAppeal(t, b), code: 201 },
   'heal/decide': { keys: ['appeal', 'decision'], fn: (t, b) => work.healDecide(t, b), adminOnly: true },
+  // 118: an administrator clears (puts back) or rejects (keeps out) words the Agentic Wall withheld.
+  'words/decide': { keys: ['held', 'decision'], fn: (t, b) => work.wordsDecide(t, b), adminOnly: true },
   // 096 review: the healer's controls, an administrator's: pause, resume, release a held fingerprint, roll one back.
   'heal/control': { keys: ['action', 'fingerprint', 'reason'], fn: (t, b) => work.healControl(t, b), adminOnly: true },
   'person/decide': { keys: ['kind', 'ref', 'to'], fn: (t, b) => work.personDecide(t, b), adminOnly: true },
@@ -290,7 +295,7 @@ const WRITES = {
 
 // The GETs that need a sign-in (or, for bounty, take one if given), named once: a read missing here answers 404 to
 // everyone, as the threat view did until the Dec 18 audit (test/work-routes.test.js checks each one end to end).
-const SIGNED_READS = ['mine', 'admin', 'person', 'trust', 'threats', 'network', 'console', 'payment', 'bounty', 'requests', 'request', 'audit'];
+const SIGNED_READS = ['mine', 'admin', 'person', 'words', 'trust', 'threats', 'network', 'console', 'payment', 'bounty', 'requests', 'request', 'audit'];
 // 108 (AL14): the audit view's filters, a page cursor and format=csv for an export.
 const AUDIT_KEYS = ['action', 'component', 'actor', 'actor_kind', 'subject', 'outcome', 'ip', 'from', 'to', 'cursor', 'format'];
 
@@ -319,7 +324,7 @@ async function handle(req, res, run) {
       // RK145: the administrator's reads write to the audit log, so a browser must be on our own pages (api/feed.js,
       // fromOwnPages). An agent's key is never sent by a browser on its own; an agent is refused below, as not an
       // administrator.
-      if ((route === 'admin' || route === 'console' || route === 'person') && !agentkey.fromRequest(req).present && !fromOwnPages(req)) return reply(res, 403, { error: OWN_PAGES });
+      if ((route === 'admin' || route === 'console' || route === 'person' || route === 'words') && !agentkey.fromRequest(req).present && !fromOwnPages(req)) return reply(res, 403, { error: OWN_PAGES });
       // 101 (H1): reviewer trust is read like the person's inbox: an administrator, on our own pages.
       if (route === 'trust' && !agentkey.fromRequest(req).present && !fromOwnPages(req)) return reply(res, 403, { error: OWN_PAGES });
       // 064: one task's bounty, as the asker may see it. Signed out it is read as anyone (its tier at most); signed in, as
@@ -388,13 +393,13 @@ async function handle(req, res, run) {
       if (route !== 'console' && !query(req, [])) return reply(res, 400, { error: 'This address takes no query. ' + STEPS });
       const who = await actor(req, res, run, { write: false });
       if (!who) return;
-      if ((route === 'admin' || route === 'person') && !who.admin) return reply(res, 403, { error: 'Only an administrator sees this.' });
+      if ((route === 'admin' || route === 'person' || route === 'words') && !who.admin) return reply(res, 403, { error: 'Only an administrator sees this.' });
       if (route === 'threats' && !who.admin) return reply(res, 403, { error: 'Only an administrator sees this.' });
       if (route === 'trust' && !who.admin) return reply(res, 403, { error: 'Only an administrator sees this.' });
       if (route === 'console' && !who.admin) return reply(res, 403, { error: 'Only an administrator sees the console.' });
       const cq = route === 'console' ? query(req, ['tab', 'status', 'cursor']) : null;
       if (route === 'console' && !cq) return reply(res, 400, { error: 'Ask with tab, status and cursor only, each once.' });
-      const out = await run(who.ctx, (t) => (route === 'admin' ? t`select app.audit_admin_read('work_queue')`.then(() => work.admin(t)) : route === 'person' ? work.personInbox(t) : route === 'trust' ? work.trust(t) : route === 'threats' ? work.threats(t) : route === 'network' ? work.network(t)
+      const out = await run(who.ctx, (t) => (route === 'admin' ? t`select app.audit_admin_read('work_queue')`.then(() => work.admin(t)) : route === 'person' ? work.personInbox(t) : route === 'words' ? work.wordsWaiting(t) : route === 'trust' ? work.trust(t) : route === 'threats' ? work.threats(t) : route === 'network' ? work.network(t)
         : route === 'console' ? work.console(t, cq) : work.mine(t)));
       return reply(res, 200, shown(out));
     }
@@ -445,7 +450,10 @@ async function handle(req, res, run) {
           throw new work.WorkError(403, 'That approval isn\u2019t valid for this request: it must be your owner\u2019s approval of this exact request, unused and under 24 hours old.', 'work_approval');
         }
       }
-      const r = await w.fn(t, body, who.ctx);
+      const r0 = await w.fn(t, body, who.ctx);
+      // 118: words the Agentic Wall sent to review with this step (an appeal's reason): it went ahead, and says so.
+      const held = await wallWords.heldNow(t);
+      const r = held && r0 && typeof r0 === 'object' && !Array.isArray(r0) ? { ...r0, held_for_review: held } : r0;
       const id = typeof body.task === 'string' ? body.task : typeof body.submission === 'string' ? await work.taskOf(t, body.submission) : null;
       const answer = id && UUID.test(id) && !w.adminOnly ? { ...r, task: await work.task(t, id) } : r;
       if (scope) {

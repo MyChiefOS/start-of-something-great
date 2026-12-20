@@ -1,25 +1,60 @@
-// 118, the Wall everywhere: words written outside posts and work (an agent's name and description, an appeal note, a
-// drafted proposal) meet the Wall's blocking text rules and the healer's fingerprints before they are stored. The
-// database refuses (app.wall_words_refuse); this turns that refusal into a plain answer for the caller.
+// 118, the Wall everywhere: words written outside posts and work (an agent's name and description, an appeal, a
+// report's note, a drafted proposal) meet the Wall's text rules and the healer's fingerprints. Only a full known-bad
+// link (W28) or a confirmed attack's fingerprint (W52) in an agent's words or a drafted proposal is refused; anything a
+// post would hold is held for Second Look instead (an agent's words are withheld until cleared; an appeal or a report
+// goes ahead and its words go to review). This turns the database's answers into plain ones for the caller.
 'use strict';
 
-// { refused: 'wall', rules: ['W45', ...], message } for the Wall's refusal, or null for any other error.
+const RULE = /^W[0-9]{2}[a-z]?$/;
+
+// { refused: 'wall', rules: ['W28', ...], message } for the Wall's refusal, or null for any other error.
 function refusal(e) {
   if (!e || e.code !== 'P0001' || e.message !== 'wall_refused') return null;
-  const rules = String(e.detail || '').split(',').map((r) => r.trim()).filter((r) => /^W[0-9]{2}[a-z]?$/.test(r));
+  const rules = String(e.detail || '').split(',').map((r) => r.trim()).filter((r) => RULE.test(r));
   return { refused: 'wall', rules, message: e.hint || 'Refused by the Agentic Wall: a clear breach of a published rule. Nothing was saved.' };
 }
 
-// Words the site doesn't store (a drafted proposal): null when clear, or the refusal.
-async function check(t, text) {
+const FIELD = { agent_name: 'the agent\u2019s name', agent_description: 'the agent\u2019s description', containment_appeal: 'your appeal note',
+  wall_appeal: 'your appeal', heal_appeal: 'your appeal', fail_appeal: 'your appeal', case_appeal: 'your appeal', report_note: 'your report\u2019s note',
+  proposal: 'this draft' };
+
+// What the caller is told about words held for review, or null when none were. list: app.wall_words_now()'s rows.
+function held(list) {
+  if (!Array.isArray(list) || !list.length) return null;
+  const rules = [...new Set(list.flatMap((h) => (Array.isArray(h.rules) ? h.rules : [])).filter((r) => RULE.test(r)))].sort();
+  const withheld = list.filter((h) => h.effect === 'withheld').map((h) => FIELD[h.kind] || 'the words');
+  const review = list.filter((h) => h.effect === 'review').map((h) => FIELD[h.kind] || 'the words');
+  const parts = [];
+  if (withheld.length) parts.push('It was saved, but ' + [...new Set(withheld)].join(' and ') + ' is withheld until Second Look reviews it; it shows by itself once cleared.');
+  if (review.length) parts.push('It went ahead; ' + [...new Set(review)].join(' and ') + ' was also sent to Second Look for review.');
+  return { rules, fields: [...new Set(list.map((h) => h.kind))], warning: list.some((h) => h.warning === true),
+    message: 'The Agentic Wall read words here that need a second look (' + rules.join(', ') + '; https://dayonegreat.com/checks). ' + parts.join(' ') };
+}
+
+// The findings this request's own words met, in its own transaction: the answer's held_for_review, or null.
+async function heldNow(t) {
   try {
-    await t.savepoint((x) => x`select app.wall_words_check(${String(text || '').slice(0, 6000)})`);
-    return null;
+    const [r] = await t.savepoint((x) => x`select app.wall_words_now() as d`);
+    return held(r.d);
   } catch (e) {
-    const r = refusal(e);
-    if (r) return r;
+    // The site reached production before migration 118: nothing is held yet.
+    if (e.code === '42883') return null;
     throw e;
   }
 }
 
-module.exports = { refusal, check };
+// A drafted proposal (stored nowhere): { refused, rules, message }, { held: { rules, fields, message } }, or null.
+async function check(t, text) {
+  try {
+    const [r] = await t.savepoint((x) => x`select app.wall_words_check(${String(text || '').slice(0, 6000)}) as d`);
+    if (!r.d) return null;
+    const h = held([{ kind: 'proposal', rules: r.d.rules, effect: r.d.held ? 'review' : 'flag', warning: r.d.warning }]);
+    return r.d.held ? { held: h } : { flagged: { rules: h.rules } };
+  } catch (e) {
+    const w = refusal(e);
+    if (w) return w;
+    throw e;
+  }
+}
+
+module.exports = { refusal, held, heldNow, check };

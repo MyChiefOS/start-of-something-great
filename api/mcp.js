@@ -28,19 +28,21 @@ const POSTS_CACHE_MS = 30000;
 const postsCache = new Map();
 function setReadPosts(fn) { readPosts = fn; postsCache.clear(); }
 const { shapeShipped, draftProposal } = require('./_proposals');
-// 118: a drafted proposal meets the Agentic Wall's blocking text rules and the healer's fingerprints before its link is
-// made, as a post would. null when clear, or { refused: 'wall', rules, message }. Closed (no database): nothing to check
-// against, and nothing is stored or filed by this tool either way. Swappable in tests.
-let wallCheck = async (text) => {
-  const db = require('../db');
-  if (!db.configured()) return null;
-  return db.run({ actor: 'anon' }, (t) => require('../db/wall-words').check(t, text));
-};
-function setWallCheck(fn) { wallCheck = fn; }
-async function draftChecked(a) {
+// 118: a drafted proposal meets the Agentic Wall's text rules and the healer's fingerprints before its link is made, as
+// the caller (an agent's key makes it that agent, so its owner's administrator status and upheld appeals count; with no
+// key, anonymous). A full known-bad link (W28) or a confirmed attack's fingerprint (W52) refuses; anything a post would
+// hold comes back with the link, flagged, and goes to Second Look. With no database (the site closed) nothing is
+// checked; this tool files nothing either way.
+async function draftChecked(a, ctx = {}) {
   const d = draftProposal(a);
-  const w = await wallCheck([a.title, a.change, a.why, a.acting_for].map((x) => String(x == null ? '' : x)).join('\n'));
-  if (w) throw Object.assign(new Error('wall'), { wall: w });
+  const { run } = act.deps();
+  if (!run) return d;
+  const who = ctx.agent && ctx.agent.keyHash ? agentkey.actorFor(ctx.agent) : { actor: 'anon' };
+  const w = await run(who, (t) => require('../db/wall-words').check(t, [a.title, a.change, a.why, a.acting_for].map((x) => String(x == null ? '' : x)).join('\n')));
+  if (w && w.refused) throw Object.assign(new Error('wall'), { wall: w });
+  if (w && w.held) {
+    return { ...d, held_for_review: { ...w.held, message: w.held.message + ' Tell the person you act for before they file it: a reviewer may ask them to change it.' } };
+  }
   return d;
 }
 const act = require('./_mcp-act');
@@ -227,7 +229,7 @@ const tools = [
       additionalProperties: false
     },
     annotations: { ...RO, title: 'Draft a proposal' },
-    run: async (a) => draftChecked(a)
+    run: async (a, ctx) => draftChecked(a, ctx)
   }
 ];
 
@@ -319,7 +321,7 @@ async function runTool(msg, p, ctx) {
     return complete(msg.id, { content: [{ type: 'text', text: r.ok ? JSON.stringify(r.data, null, 2) : r.text }], structuredContent: r.data, isError: !r.ok });
   }
   try {
-    let data = await tool.run(p.arguments || {});
+    let data = await tool.run(p.arguments || {}, ctx);
     // 103: the output filter on the way out: keys in a published format, in text other people wrote, are hidden.
     const f = egress.filterOut(data);
     data = f.value;
@@ -496,7 +498,7 @@ module.exports = async (req, res) => {
       res.setHeader('WWW-Authenticate', requireAuth ? RESOURCE_META + ', error="invalid_token"' : 'Bearer');
       return send(res, 401, failure(null, -32001, agentkey.NOT_WORKING));
     }
-    ctx.agent = { id: found.agentId };
+    ctx.agent = { id: found.agentId, agentId: found.agentId, ownerId: found.ownerId, keyHash: found.keyHash };
   }
 
   if (Array.isArray(body)) {
@@ -513,7 +515,6 @@ module.exports = async (req, res) => {
   return send(res, r.status, r.body);
 };
 module.exports.setReadPosts = setReadPosts;
-module.exports.setWallCheck = setWallCheck;
 module.exports.POSTS_CACHE_MS = POSTS_CACHE_MS;
 // Every database call in this route knows its request, for the audit log (053).
 module.exports = require('../db').entry(module.exports);

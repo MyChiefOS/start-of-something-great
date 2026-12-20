@@ -147,6 +147,8 @@ async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } 
   try { await require('../oversight/roles').run(run, oidc, fetchImpl ? { fetchImpl } : {}); } catch { /* logs nothing (027) */ }
   // 099: posts the Agentic Wall held for review never wait unseen (an alert a day past 24 hours).
   try { await run({ actor: 'anon' }, (t) => t`select app.wall_post_held_check()`); } catch { /* logs nothing (027) */ }
+  // 118: words the Agentic Wall withheld (an agent's name or description) for more than 24 hours reach a person.
+  try { await run({ actor: 'anon' }, (t) => t`select app.wall_words_held_check()`); } catch { /* logs nothing (027) */ }
   // 101 (H1, review fix 3): held security findings past their window alert, on their own call, so a failing reviewer
   // step can't hide them.
   try { await run({ actor: 'anon' }, (t) => t`select app.reviewer_hold_watch()`); } catch { /* logs nothing (027) */ }

@@ -495,7 +495,7 @@ async function reportPost(req, res, run, who, body) {
     });
     if (out.refused === 'slow') return reply(res, 429, { error: 'You have sent a lot of reports. Please try again in an hour.' });
     if (out.refused === 'not_found') return reply(res, 404, { error: 'That post can’t be reported: it isn’t live, or it’s your own.' });
-    return reply(res, 202, { status: 'reported', message: 'Thank you. The post is in the review queue.' });
+    return reply(res, 202, { status: 'reported', message: 'Thank you. The post is in the review queue.', ...(out.wordsHeld ? { held_for_review: out.wordsHeld } : {}) });
   } catch (e) {
     if (e instanceof ValidationError) return reply(res, 400, { error: 'Send {"report": "<post id>", "reason": "' + review.REASONS.join('" | "') + '", "note": "optional, up to 500 characters"}.' });
     throw e;
