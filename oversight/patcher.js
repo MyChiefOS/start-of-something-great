@@ -6,11 +6,13 @@
 //             returning whole files timed out on large ones (Dec 20).
 //   reviewer  Mistral Large 3 (Mistral; Ministral 14B if the gateway refuses it): reads the finding and the diff and
 //             approves or rejects it. Mistral Large 4, in public preview, was refused (403) on the first live run (Dec 20).
-//   escalated Qwen 4 Max (Alibaba Cloud), for a finding whose earlier fix was refused (by the reviewer, or by the
-//             Heal gate's CodeQL proof): the newest Qwen on the gateway; its one endpoint reports zero data retention
-//             and no prompt training (ai-gateway.vercel.sh/v1/models/alibaba/qwen4-max/endpoints, Dec 20). Hosted by
-//             Alibaba Cloud (headquartered in China), where Qwen3 Coder Next runs on Bedrock (US). If the gateway
-//             refuses it (403/404), the usual writer. Still another vendor than the reviewer.
+//   escalated Qwen 3.8 Max, served only by Fireworks (US), for a finding whose earlier fix was refused (by the reviewer,
+//             or by the Heal gate's CodeQL proof). Aaron, Dec 20: a US host, not Qwen 4 Max, whose only endpoint is
+//             Alibaba Cloud (China), since the writer sees weaknesses not yet fixed. The request names Fireworks as its
+//             only provider (providerOptions.gateway.only, a hard filter: never routed elsewhere). Fireworks doesn't take
+//             the JSON response format (ai-gateway.vercel.sh/v1/models/alibaba/qwen3.8-max/endpoints, Dec 20), so it's
+//             not sent; the answer is read forgivingly (json below). Any failure: the usual writer. Still another vendor
+//             than the reviewer.
 // A rejected fix comes back with the reviewer's reason or the CodeQL proof's (scripts/heal-patch.js, up to 3 rounds).
 // The writer never grades its own work. Everything they return is checked here: only the files it was given, sizes,
 // no new dependencies, network calls, process spawning or dynamic code. Whatever passes still goes through the Heal
@@ -25,7 +27,8 @@ const { maskSecrets } = require('../api/_secrets');
 const { gatewayCall, GATEWAY } = require('./retry');
 
 const WRITER_MODEL = 'alibaba/qwen3-coder-next';
-const WRITER_ESCALATED = 'alibaba/qwen4-max';
+const WRITER_ESCALATED = 'alibaba/qwen3.8-max';
+const ESCALATED_ONLY = ['fireworks']; // US-headquartered (Aaron, Dec 20); a hard filter
 const REVIEWER_MODEL = 'mistral/mistral-large-3';
 const REVIEWER_FALLBACK = 'mistral/ministral-14b'; // the account's other reviewers' model, known to answer here
 const TIMEOUT_MS = 120_000; // per attempt; the whole write stays inside the route's 300 s (vercel.json)
@@ -63,8 +66,9 @@ const post = (token, body) => ({ method: 'POST', redirect: 'error', headers: { a
 
 async function call(model, system, user, { token, fetchImpl, timeoutMs = TIMEOUT_MS }) {
   const msgs = Array.isArray(user) ? user : [{ role: 'user', content: user }];
-  const body = { model, messages: [{ role: 'system', content: system }, ...msgs], temperature: 0, max_tokens: 8_000,
-    response_format: { type: 'json_object' } };
+  const body = { model, messages: [{ role: 'system', content: system }, ...msgs], temperature: 0, max_tokens: 8_000 };
+  if (model === WRITER_ESCALATED) body.providerOptions = { gateway: { only: ESCALATED_ONLY } };
+  else body.response_format = { type: 'json_object' };
   const got = await gatewayCall(fetchImpl, GATEWAY, post(token, body), Math.max(10_000, timeoutMs), { waitMs: 2000 });
   if (got.error || !got.r) return { error: got.error || 'no answer' };
   if (got.r.status !== 200) return { error: 'status ' + got.r.status };
@@ -199,7 +203,8 @@ async function write(b, { token, fetchImpl = globalThis.fetch, attempts = 3, bud
   let last = { error: 'no attempt' };
   for (let n = 1; n <= attempts && Date.now() < until - 20_000; n++) {
     let got = await call(model, WRITER, messages, { token, fetchImpl, timeoutMs: Math.min(TIMEOUT_MS, until - Date.now()) });
-    if (model !== WRITER_MODEL && (got.error === 'status 403' || got.error === 'status 404')) {
+    // The stronger writer failed (refused, unknown, Fireworks down, or an answer that isn't JSON): the usual writer.
+    if (model !== WRITER_MODEL && (got.error || json(got.content) === null)) {
       model = WRITER_MODEL;
       got = await call(model, WRITER, messages, { token, fetchImpl, timeoutMs: Math.min(TIMEOUT_MS, until - Date.now()) });
     }
@@ -227,5 +232,5 @@ async function review(b, { token, fetchImpl = globalThis.fetch }) {
   return { verdict: o.verdict, reason: String(o.reason || '').slice(0, 300), model };
 }
 
-module.exports = { json, write, review, checkInput, checkPatch, applyEdits, pathAllowed, WRITER_MODEL, WRITER_ESCALATED, REVIEWER_MODEL,
+module.exports = { json, write, review, checkInput, checkPatch, applyEdits, pathAllowed, WRITER_MODEL, WRITER_ESCALATED, ESCALATED_ONLY, REVIEWER_MODEL,
   REVIEWER_FALLBACK, MAX_FILES, MAX_FEEDBACK };

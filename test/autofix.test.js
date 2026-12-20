@@ -279,7 +279,7 @@ function disk() {
 
 test('AF18: a patch the reviewer rejects goes back to the writer with the reason (up to 2 more rounds), each call with a fresh token', async () => {
   const files = [{ path: 'api/feed.js', content: SRC }];
-  let api = patchApi({ writes: [fixWrite(), fixWrite('alibaba/qwen4-max')],
+  let api = patchApi({ writes: [fixWrite(), fixWrite('alibaba/qwen3.8-max')],
     reviews: [{ body: { verdict: 'reject', reason: 'Only one of the two sinks is fixed.' } }, { body: { verdict: 'approve', reason: 'Removes it.' } }] });
   let d = disk();
   let out = await hp.rounds({ finding: 'codeql js/sql-injection in api/feed.js', files, fetchImpl: api.fetchImpl, apply: d.apply, restore: d.restore });
@@ -349,8 +349,8 @@ test('AF19: the next try at a finding reads the Heal gate\'s latest refusal (RES
   assert.ok(patcher.checkInput({ finding: t, files: [{ path: 'tools/design/build.js', content: 'x' }] }) === null, 'the site accepts it');
 });
 
-test('AF20: a refused finding goes to the stronger writer (Qwen 4 Max, zero data retention), the usual one if refused; the flag is validated', async () => {
-  assert.strictEqual(patcher.WRITER_ESCALATED, 'alibaba/qwen4-max');
+test('AF20: a refused finding goes to the stronger writer (Qwen 3.8 Max, Fireworks only, US), the usual one on any failure; the flag is validated', async () => {
+  assert.strictEqual(patcher.WRITER_ESCALATED, 'alibaba/qwen3.8-max');
   for (const w of [patcher.WRITER_MODEL, patcher.WRITER_ESCALATED]) {
     for (const r of [patcher.REVIEWER_MODEL, patcher.REVIEWER_FALLBACK]) assert.notStrictEqual(w.split('/')[0], r.split('/')[0], 'the reviewer is another vendor than the writer');
   }
@@ -361,17 +361,29 @@ test('AF20: a refused finding goes to the stronger writer (Qwen 4 Max, zero data
     return { status: 200, json: async () => ({ choices: [{ message: { content: answer } }] }) }; } }; };
   let s = sim([]);
   let out = await patcher.write({ finding: 'x', files: src, escalate: true, feedback: 'Rejected by the reviewer: incomplete.' }, { token: 't'.repeat(40), fetchImpl: s.fetchImpl });
-  assert.strictEqual(out.model, 'alibaba/qwen4-max');
+  assert.strictEqual(out.model, 'alibaba/qwen3.8-max');
+  assert.deepStrictEqual(s.asked[0].providerOptions, { gateway: { only: ['fireworks'] } }, 'the escalated writer is pinned to the US host (Aaron, Dec 20)');
+  assert.strictEqual(s.asked[0].response_format, undefined, 'Fireworks does not take the JSON response format');
   const data = s.asked[0].messages[1].content;
   const inside = data.indexOf('THE EARLIER FIX, AND WHY IT WAS REFUSED:\nRejected by the reviewer: incomplete.');
   assert.ok(inside > data.indexOf('FINDING:') && inside < data.indexOf('FILE api/feed.js'), 'the feedback is inside the DATA markers');
-  s = sim(['alibaba/qwen4-max']);
+  s = sim(['alibaba/qwen3.8-max']);
   out = await patcher.write({ finding: 'x', files: src, escalate: true }, { token: 't'.repeat(40), fetchImpl: s.fetchImpl });
-  assert.deepStrictEqual(s.asked.map((b) => b.model), ['alibaba/qwen4-max', 'alibaba/qwen3-coder-next'], 'refused: the usual writer');
+  assert.deepStrictEqual(s.asked.map((b) => b.model), ['alibaba/qwen3.8-max', 'alibaba/qwen3-coder-next'], 'refused: the usual writer');
   assert.strictEqual(out.model, 'alibaba/qwen3-coder-next');
   s = sim([]);
   out = await patcher.write({ finding: 'x', files: src }, { token: 't'.repeat(40), fetchImpl: s.fetchImpl });
   assert.deepStrictEqual([s.asked[0].model, out.model], ['alibaba/qwen3-coder-next', 'alibaba/qwen3-coder-next'], 'no escalate: the usual writer');
+  assert.deepStrictEqual([s.asked[0].providerOptions, s.asked[0].response_format], [undefined, { type: 'json_object' }], 'the usual writer: JSON mode, default routing');
+  // Fireworks down (502), or an answer that is not JSON: the usual writer, once.
+  for (const bad of [{ status: 502, json: async () => ({}) }, { status: 200, json: async () => ({ choices: [{ message: { content: 'I cannot help with that.' } }] }) }]) {
+    const asked = [];
+    const f = async (u, init) => { const b = JSON.parse(init.body); asked.push(b.model);
+      return b.model === 'alibaba/qwen3.8-max' ? bad : { status: 200, json: async () => ({ choices: [{ message: { content: answer } }] }) }; };
+    out = await patcher.write({ finding: 'x', files: src, escalate: true }, { token: 't'.repeat(40), fetchImpl: f });
+    assert.deepStrictEqual([asked[0], asked.at(-1), out.model], ['alibaba/qwen3.8-max', 'alibaba/qwen3-coder-next', 'alibaba/qwen3-coder-next'], 'fell back: ' + bad.status);
+    assert.ok(!out.error, out.error);
+  }
   for (const bad of [{ escalate: 'yes' }, { escalate: 1 }, { feedback: 7 }, { feedback: 'x'.repeat(patcher.MAX_FEEDBACK + 1) }]) {
     assert.match(patcher.checkInput({ finding: 'x', files: src, ...bad }), /^bad (escalate|feedback)$/, JSON.stringify(bad).slice(0, 40));
   }
@@ -390,7 +402,7 @@ test('AF20: a refused finding goes to the stronger writer (Qwen 4 Max, zero data
   assert.strictEqual(taken, 0, 'no call counted');
   const r = res(); await route.handle(req({ mode: 'write', finding: 'x', files: src, escalate: true }), r, run, deps);
   assert.strictEqual(r.statusCode, 200, r.body);
-  assert.strictEqual(JSON.parse(r.body).model, 'alibaba/qwen4-max');
+  assert.strictEqual(JSON.parse(r.body).model, 'alibaba/qwen3.8-max');
 });
 
 test('AF21: the CodeQL proof names what is still flagged, the gate puts it in its closing comment, and the PR shows the round', () => {
