@@ -85,13 +85,13 @@ jobs:
               fi
             fi
             branch="heal/code-$id"
-            git switch -q -c "$branch"
-            git add $(jq -r '.files[]' "$RUNNER_TEMP/patch.json")
-            git -c user.name="healer" -c user.email="healer@users.noreply.github.com" commit -q -m "$(jq -r '"Fix " + .finding.rule + " in " + .finding.path' "$RUNNER_TEMP/patch.json")"
-            # A finding tried again replaces its own earlier heal/code-... branch (no open PR uses it: those are skipped).
-            git push -q --force origin "$branch" || continue
+            # Committed through GitHub's API so GitHub signs it (main's PR guard requires verified commits); a finding
+            # tried again replaces its own earlier heal/code-... branch (no open PR uses it: those are skipped).
+            jq -r '"Fix " + .finding.rule + " in " + .finding.path' "$RUNNER_TEMP/patch.json" > "$RUNNER_TEMP/msg.txt"
+            csha=$(node scripts/api-commit.js "$branch" "$(git rev-parse HEAD)" "$RUNNER_TEMP/msg.txt" $(jq -r '.files[]' "$RUNNER_TEMP/patch.json")) || continue
             jq -r '"Automatic security fix (CHARTER.md section 2, Aaron, Dec 20).\n\n**Weakness:** \(.finding.source) `\(.finding.rule)` (\(.finding.severity)) in `\(.finding.path)`" + (if .finding.line then " at line \(.finding.line)" else "" end) + ".\n\n**Fix** (written by \(.writer)): \(.summary)\n\n**Review** (by \(.reviewer), approved): \(.review)\n\nIt merges itself when the Heal gate (the full suite, the assurance suite) and the required checks pass; Heal verify checks the live site after it deploys and reverts it if not."' "$RUNNER_TEMP/patch.json" > "$RUNNER_TEMP/body.md"
-            gh pr create --base main --head "$branch" --label heal --title "$(git log -1 --format=%s)" --body-file "$RUNNER_TEMP/body.md" || { git switch -q main; continue; }
+            printf '\n**Commits:**\n- %s %s\n' "${csha:0:7}" "$(cat "$RUNNER_TEMP/msg.txt")" >> "$RUNNER_TEMP/body.md"
+            gh pr create --base main --head "$branch" --label heal --title "$(cat "$RUNNER_TEMP/msg.txt")" --body-file "$RUNNER_TEMP/body.md" || { git switch -q main; continue; }
             gh workflow run heal-gate.yml --ref "$branch"
             gh workflow run checks.yml --ref "$branch"
             exit 0

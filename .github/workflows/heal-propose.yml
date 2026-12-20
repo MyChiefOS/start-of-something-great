@@ -53,11 +53,11 @@ jobs:
         run: |
           if [ -z "$(git status --porcelain test/heal heal/drafts)" ]; then echo "nothing to propose"; exit 0; fi
           branch="heal/$(date -u +%Y%m%d-%H%M%S)"
-          git switch -c "$branch"
-          git add test/heal heal/drafts
-          git -c user.name="healer" -c user.email="healer@users.noreply.github.com" commit -m "Healer: regression tests and draft rules"
-          git push origin "$branch"
+          # Committed through GitHub's API so GitHub signs it (main's PR guard requires verified commits).
+          echo "Healer: regression tests and draft rules" > "$RUNNER_TEMP/msg.txt"
+          csha=$(node scripts/api-commit.js "$branch" "$(git rev-parse HEAD)" "$RUNNER_TEMP/msg.txt" $(git status --porcelain --untracked-files=all test/heal heal/drafts | cut -c4-))
           gh label create heal --color 0e8a16 --description "The system's own fixes" 2>/dev/null || true # exists after the first run
+          printf '\n**Commits:**\n- %s %s\n' "${csha:0:7}" "$(cat "$RUNNER_TEMP/msg.txt")" >> "$RUNNER_TEMP/body.md"
           gh pr create --base main --head "$branch" --label heal --title "Healer: regression tests and draft rules" --body-file "$RUNNER_TEMP/body.md"
           # A pull request opened with this workflow's token starts no workflow by itself; a manual run of the gate does.
           gh workflow run heal-gate.yml --ref "$branch"
