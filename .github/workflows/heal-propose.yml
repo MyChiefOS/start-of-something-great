@@ -1,8 +1,8 @@
 # The healer's code proposals (096). Once a day, or by hand: asks dog-github (mode "heal", with a short-lived GitHub
 # identity token that names this file on main) for enforced healer fingerprints not yet proposed: codes, incident ids
 # and normalized labels only. heal/propose.js turns them into regression tests and draft rules on a new heal/... branch,
-# opens a draft pull request labeled "heal" for Aaron, and starts the Heal gate on it. It never pushes to main, never
-# marks the pull request ready and never merges.
+# opens a pull request labeled "heal", and starts the Heal gate and the checks on it. It never pushes to main. The gate
+# merges it when every check passes (Aaron, Dec 20: fixes are "100% automated and promoted to production").
 name: Heal proposals
 
 on:
@@ -46,7 +46,7 @@ jobs:
       - name: Write the proposals
         if: steps.ask.outputs.n != '0'
         run: node heal/propose.js --incidents "$RUNNER_TEMP/incidents.json" > "$RUNNER_TEMP/body.md"
-      - name: Open a draft pull request for Aaron and start the Heal gate
+      - name: Open the pull request and start the Heal gate and the checks
         if: steps.ask.outputs.n != '0'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -57,9 +57,10 @@ jobs:
           git add test/heal heal/drafts
           git -c user.name="healer" -c user.email="healer@users.noreply.github.com" commit -m "Healer: regression tests and draft rules"
           git push origin "$branch"
-          gh pr create --draft --base main --head "$branch" --label heal --title "Healer: regression tests and draft rules" --body-file "$RUNNER_TEMP/body.md"
+          gh pr create --base main --head "$branch" --label heal --title "Healer: regression tests and draft rules" --body-file "$RUNNER_TEMP/body.md"
           # A pull request opened with this workflow's token starts no workflow by itself; a manual run of the gate does.
           gh workflow run heal-gate.yml --ref "$branch"
+          gh workflow run checks.yml --ref "$branch"
       - name: Mark them proposed
         # After the pull request opened, or when nothing new came of them (already proposed); a failed run marks
         # nothing, so the next run proposes them again. A failed mark warns and fails this step, so GitHub alerts.

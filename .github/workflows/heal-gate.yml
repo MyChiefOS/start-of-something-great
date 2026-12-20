@@ -1,7 +1,10 @@
 # The healer's patch gate for code (096; Aaron, Nov 27: "We need automated patch testing to ensure the patch does not
 # break anything"). On a healer pull request (branch heal/..., or labelled "heal"): the full suite, the assurance suite,
 # the honest-corpus check and the incident's regression tests. If any fails, the pull request is put back to draft, so
-# it can't be marked ready until all pass. Aaron still merges; nothing here merges or approves.
+# it can't be marked ready until all pass. When every check passes, the system's own fix merges itself (Aaron, Dec 20:
+# "Patching and Fixes should be 100% automated and promoted to production"): only a heal/ branch this repository's
+# workflows opened, changing only the files a fix may change (scripts/autofix-guard.js), after the required "checks"
+# job passed on the same commit. Heal verify (heal-verify.yml) checks the live site after it deploys and reverts it if not.
 name: Heal gate
 
 on:
@@ -19,9 +22,14 @@ concurrency:
 
 jobs:
   gate:
+    permissions:
+      contents: write # only to merge a fix that passed every check
+      pull-requests: write
+      actions: write # only to start the checks on the fix's branch
+      checks: read
     if: startsWith(github.head_ref, 'heal/') || contains(github.event.pull_request.labels.*.name, 'heal') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'heal/'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 75 # the tests, then up to 40 minutes for the required checks
     services:
       postgres:
         image: postgres:17.6@sha256:00bc86618629af00d2937fdc5a5d63db3ff8450acf52f0636ec813c7f4902929
@@ -68,3 +76,33 @@ jobs:
           if [ -n "$n" ] && [ "$(gh pr view "$n" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false ]; then
             gh pr ready "$n" --undo --repo "$GITHUB_REPOSITORY"
           fi
+      - name: Merge the fix (every check passed)
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          n="${PR:-$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --json number --jq '.[0].number')}"
+          if [ -z "$n" ]; then echo "no pull request for $BRANCH"; exit 0; fi
+          gh pr view "$n" --repo "$GITHUB_REPOSITORY" --json headRefName,headRefOid,headRepository,author,files,baseRefName,isCrossRepository,state > "$RUNNER_TEMP/pr.json"
+          if [ "$(jq -r .state "$RUNNER_TEMP/pr.json")" != OPEN ]; then echo "not open"; exit 0; fi
+          if ! node scripts/autofix-guard.js "$RUNNER_TEMP/pr.json"; then echo "left for a person"; exit 0; fi
+          sha=$(jq -r .headRefOid "$RUNNER_TEMP/pr.json")
+          # The tests above ran on this checkout: the commit merged must be the one tested.
+          if [ "$sha" != "$(git rev-parse HEAD)" ]; then echo "the branch moved since this gate ran; the next run decides"; exit 0; fi
+          if jq -e '.files[] | select(.path == "package.json")' "$RUNNER_TEMP/pr.json" > /dev/null; then
+            git fetch -q --depth=1 origin main && git show FETCH_HEAD:package.json > "$RUNNER_TEMP/before.json"
+            node -e "process.exit(require('./scripts/autofix-guard').manifestOk(require('fs').readFileSync(process.argv[1],'utf8'),require('fs').readFileSync('package.json','utf8'))?0:1)" "$RUNNER_TEMP/before.json" \
+              || { echo "package.json changed beyond its dependency versions: left for a person"; exit 0; }
+          fi
+          # main requires the "checks" job on this commit. Start it if it hasn't run (a workflow-opened PR starts nothing).
+          state() { gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?check_name=checks" --jq '[.check_runs[] | .status + ":" + (.conclusion // "")] | sort | last // "none"'; }
+          if [ "$(state)" = none ]; then gh workflow run checks.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"; fi
+          for i in $(seq 1 80); do
+            s=$(state); case "$s" in completed:success) break ;; completed:*) echo "checks: $s"; exit 1 ;; esac; sleep 30
+          done
+          [ "$(state)" = completed:success ] || { echo "checks did not finish in 40 minutes"; exit 1; }
+          gh pr merge "$n" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$sha" --delete-branch \
+            --subject "$(jq -r '.headRefName' "$RUNNER_TEMP/pr.json" | sed 's|^heal/|Automatic fix |') (#$n)"
+          echo "merged #$n at $sha"

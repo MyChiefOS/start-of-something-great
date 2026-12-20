@@ -7,13 +7,13 @@ on:
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
+  workflow_dispatch: # Dec 20: started on the system's own fix branches (heal/...); a PR its token opens starts nothing
 
 permissions:
   contents: read
   pull-requests: read
 
-# A newer push to the same pull request replaces the older run. Runs on main each get their own group
-# (the run id), so they are never cancelled or replaced.
+# A newer push to a PR replaces the older run. Runs on main each get their own group (the run id), never replaced.
 concurrency:
   group: checks-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true

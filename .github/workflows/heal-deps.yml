@@ -1,0 +1,72 @@
+# Dependency security updates, automatic (Aaron, Dec 20: "Patching and Fixes should be 100% automated and promoted to
+# production. So weakness is found and protections are autoated put in place"). Once a day, or by hand: npm audit
+# against the lock file; when a fix exists within the declared ranges (no major upgrade), npm writes it to the lock file
+# only (no install scripts run), and it goes on a heal/deps-... branch as a pull request labeled "heal". The Heal gate
+# runs every test on it and merges it when all pass (heal-gate.yml, scripts/autofix-guard.js); Heal verify checks the
+# live site after it deploys and reverts it if not. A fix that needs a major upgrade is not automatic: it is reported.
+name: Heal dependencies
+
+on:
+  schedule:
+    - cron: '41 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: heal-deps
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    if: github.repository_id == 1418125608 && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # only to push the heal/deps-... branch
+      pull-requests: write
+      actions: write # only to start the Heal gate and the checks on it
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+      - name: Audit and fix within the declared ranges (lock file only, no install scripts)
+        id: fix
+        run: |
+          npm audit --json > "$RUNNER_TEMP/before.json" || true
+          n=$(jq '.metadata.vulnerabilities.total // 0' "$RUNNER_TEMP/before.json")
+          echo "vulnerabilities: $n"
+          if [ "$n" = 0 ]; then echo "changed=0" >> "$GITHUB_OUTPUT"; exit 0; fi
+          npm audit fix --package-lock-only --ignore-scripts || true
+          npm audit --json > "$RUNNER_TEMP/after.json" || true
+          echo "left=$(jq '.metadata.vulnerabilities.total // 0' "$RUNNER_TEMP/after.json")" >> "$GITHUB_OUTPUT"
+          if [ -z "$(git status --porcelain package-lock.json package.json)" ]; then echo "changed=0" >> "$GITHUB_OUTPUT"; else echo "changed=1" >> "$GITHUB_OUTPUT"; fi
+      - name: Open the pull request and start the Heal gate and the checks
+        if: steps.fix.outputs.changed == '1'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          branch="heal/deps-$(date -u +%Y%m%d-%H%M%S)"
+          git switch -c "$branch"
+          git add package-lock.json package.json
+          git -c user.name="healer" -c user.email="healer@users.noreply.github.com" commit -m "Dependency security update (npm audit fix, within declared ranges)"
+          git push origin "$branch"
+          {
+            echo "Automatic dependency security update (CHARTER.md section 2, Aaron, Dec 20)."
+            echo
+            echo "**What this delivers:** \`npm audit fix\` within the declared version ranges, lock file only, no install scripts."
+            echo "Vulnerabilities before: $(jq '.metadata.vulnerabilities.total' "$RUNNER_TEMP/before.json"); after: ${{ steps.fix.outputs.left }}."
+            echo
+            echo "It merges itself when the Heal gate (the full suite, the assurance suite) and the required checks pass;"
+            echo "Heal verify checks the live site after it deploys and reverts it if not."
+          } > "$RUNNER_TEMP/body.md"
+          gh pr create --base main --head "$branch" --label heal --title "Dependency security update" --body-file "$RUNNER_TEMP/body.md"
+          gh workflow run heal-gate.yml --ref "$branch"
+          gh workflow run checks.yml --ref "$branch"
+      - name: Report what can't be fixed automatically
+        if: steps.fix.outputs.left != '' && steps.fix.outputs.left != '0'
+        run: |
+          echo "::warning::${{ steps.fix.outputs.left }} vulnerabilities need a major upgrade or have no fix yet"
+          exit 1
