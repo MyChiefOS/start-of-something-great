@@ -216,3 +216,11 @@ test('AF14: the writer\'s JSON is read forgivingly (prose, fences), and a run tr
   assert.match(y, /for id in \$\(cat "\$RUNNER_TEMP\/order\.txt"\); do/);
   assert.ok(y.indexOf('node scripts/heal-patch.js') < y.indexOf('gh pr create'), 'patched and reviewed before any PR');
 });
+
+test('AF15: a line-range edit keeps the file\'s indentation (one space off live, #201)', () => {
+  const given = [{ path: 'api/feed.js', content: 'function a() {\n  const x = 1;\n  return x;\n}\n' }];
+  const one = patcher.checkPatch(given, { edits: [{ path: 'api/feed.js', start_line: 2, end_line: 2, replace: '   const x = 2;' }] });
+  assert.strictEqual(one.files[0].content.split('\n')[1], '  const x = 2;');
+  const two = patcher.checkPatch(given, { edits: [{ path: 'api/feed.js', start_line: 2, end_line: 3, replace: 'const x = 2;\nif (x) {\n  return x;\n}' }] });
+  assert.deepStrictEqual(two.files[0].content.split('\n').slice(1, 5), ['  const x = 2;', '  if (x) {', '    return x;', '  }']);
+});
