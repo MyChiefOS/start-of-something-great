@@ -4,6 +4,7 @@
 'use strict';
 
 const v = require('./validate');
+const wallWords = require('./wall-words');
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const hex = (field, s) => v.text(field, s, { min: 64, max: 64, pattern: HEX64 });
@@ -105,9 +106,17 @@ async function resolve(t, keyHash) {
 }
 
 // An agent registers itself (no sign-in): unclaimed until its owner claims it.
+// { id }, or { refused: 'wall', rules, message } when the Agentic Wall refuses its name or description (118).
 async function register(t, { name: n, description: d, keyHash, claimHash }) {
-  const [r] = await t`select app.agent_register(${name(n)}, ${description(d)}, ${hex('keyHash', keyHash)}, ${hex('claimHash', claimHash)}) as id`;
-  return { id: r.id };
+  const args = [name(n), description(d), hex('keyHash', keyHash), hex('claimHash', claimHash)];
+  try {
+    const [r] = await t.savepoint((s) => s`select app.agent_register(${args[0]}, ${args[1]}, ${args[2]}, ${args[3]}) as id`);
+    return { id: r.id };
+  } catch (e) {
+    const w = wallWords.refusal(e);
+    if (w) return w;
+    throw e;
+  }
 }
 
 // An owner claims an agent with its code. { id } or { refused: 'not_found' | 'level' }.
@@ -132,7 +141,7 @@ async function preview(t, claimHash) {
   return r ? { id: r.id, name: r.name, description: r.description, createdAt: r.created_at } : null;
 }
 
-// An owner creates an agent while signed in, with its first key. { id } or { refused: 'level' }.
+// An owner creates an agent while signed in, with its first key. { id } or { refused: 'level' | 'brake' | 'wall' }.
 async function create(t, { name: n, description: d, keyHash }) {
   const args = [name(n), description(d), hex('keyHash', keyHash)];
   try {
@@ -142,6 +151,8 @@ async function create(t, { name: n, description: d, keyHash }) {
       return { id: a.id };
     });
   } catch (e) {
+    const w = wallWords.refusal(e);
+    if (w) return w;
     if (e.code === '42501') return { refused: 'level' };
     if (e.code === 'P0001' && e.message === 'brake') return { refused: 'brake', message: e.hint || 'New agents are limited for now.' };
     throw e;
@@ -225,7 +236,7 @@ async function whoami(t) {
 // the hourly rates, the expiry (never after the parent's) and rules no higher than the parent's. This checks inputs and
 // turns refusals into plain outcomes. rules: { post, reply, report, daily_cap }, each optional. draftOnly: JEVs found
 // the creation medium risk (enforce mode), so every "act" becomes "draft".
-// { id, depth, expiresAt, rules, chain (the IDs above it, nearest first) } or { refused: 'depth' | 'rate_parent' | 'rate_owner' | 'ttl' | 'above_parent' | 'brake' | 'not_active', message? }
+// { id, depth, expiresAt, rules, chain (the IDs above it, nearest first) } or { refused: 'depth' | 'rate_parent' | 'rate_owner' | 'ttl' | 'above_parent' | 'brake' | 'not_active' | 'wall', message? }
 const MODES = ['off', 'draft', 'act'];
 // The request's own fields, checked before anything else (so a malformed request uses up no allowance and reaches
 // neither JEVs nor the database): { name, description, post, reply, report, cap, ttl }.
@@ -267,6 +278,8 @@ async function createSub(t, { keyHash, callerKeyHash, draftOnly = false, ...inpu
       rules: { version: x.rules_version, post: x.post_mode, reply: x.reply_mode, report: x.report_mode, daily_cap: x.daily_cap },
       chain: x.chain || [] };
   } catch (e) {
+    const w = wallWords.refusal(e);
+    if (w) return w;
     if (e.code === 'P0001' && ['depth', 'rate_parent', 'rate_owner', 'ttl', 'above_parent', 'brake'].includes(e.message)) return { refused: e.message, message: e.hint };
     // Lock order is fixed (member, agent, key) so this shouldn't happen; if Postgres still finds a deadlock with some
     // other change, nothing was made, and the agent is told to try again rather than given an error.

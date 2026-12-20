@@ -3180,6 +3180,11 @@ function app.wall_spam_level(p_para text) owner=dog_owner execute=dog_owner,dog_
 function app.wall_text_flags(p_text text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=s definer=false config=search_path=pg_catalog returns=jsonb body_md5=e028a34545a66fe92a1c597875bccbc0
 function app.wall_text_rules(p_text text) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=jsonb body_md5=74dcde555ffa3e5b1bebcfdee8bd0a42
 function app.wall_url_norm(p_url text) owner=dog_owner execute=dog_owner,dog_work,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=0486f05f7e1c13f70c11d08594a708e2
+function app.wall_words_agent() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=f9e5a30506c2c6019b78e98c7bf6c11d
+function app.wall_words_check(p_text text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=148bd300eb04368da22bfaa0dd30e72e
+function app.wall_words_containment() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=38cbab94dcd64c41c314c889816f4337
+function app.wall_words_flags(p_text text, p_who uuid) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=5434fb40a40ea785150c451a6183512b
+function app.wall_words_refuse(p_flags jsonb) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=false config=search_path=pg_catalog returns=void body_md5=749474375a97533252352558b2d6af0a
 function app.watch_audit() owner=dog_signin execute=dog_signin language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=a9c57f4fb1a2b3fd0aab06aa0b240a9f
 function app.watch_first(p_action text) owner=dog_jevs execute=dog_jevs,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=76ce42ef4268c83a8bc316285a7e24a4
 function app.watch_job() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=false config= returns=jsonb body_md5=2d1afb2f5a6de9a3d2966a56543e7525
@@ -5397,6 +5402,7 @@ trigger app.agents enabled=A CREATE TRIGGER agents_limit BEFORE INSERT OR UPDATE
 trigger app.agents enabled=A CREATE TRIGGER agents_owner_active BEFORE INSERT OR UPDATE ON app.agents FOR EACH ROW EXECUTE FUNCTION app.agents_owner_active()
 trigger app.agents enabled=A CREATE TRIGGER agents_tree_cascade AFTER UPDATE ON app.agents FOR EACH ROW EXECUTE FUNCTION app.agents_cascade()
 trigger app.agents enabled=O CREATE TRIGGER a_buyer_scope BEFORE INSERT OR UPDATE OF owner_id ON app.agents FOR EACH ROW EXECUTE FUNCTION app.buyer_scope('owner_id')
+trigger app.agents enabled=O CREATE TRIGGER wall_words_agent BEFORE INSERT OR UPDATE OF name, description ON app.agents FOR EACH ROW EXECUTE FUNCTION app.wall_words_agent()
 trigger app.audit_chain enabled=A CREATE TRIGGER audit_chain_no_change BEFORE DELETE OR UPDATE ON app.audit_chain FOR EACH ROW EXECUTE FUNCTION app.audit_chain_append_only()
 trigger app.audit_chain enabled=A CREATE TRIGGER audit_chain_no_truncate BEFORE TRUNCATE ON app.audit_chain FOR EACH STATEMENT EXECUTE FUNCTION app.audit_chain_append_only()
 trigger app.audit_chain_breaks enabled=A CREATE TRIGGER audit_chain_breaks_guard BEFORE DELETE OR UPDATE ON app.audit_chain_breaks FOR EACH ROW EXECUTE FUNCTION app.audit_chain_breaks_guard()
@@ -5424,6 +5430,7 @@ trigger app.containments enabled=A CREATE TRIGGER containments_after AFTER UPDAT
 trigger app.containments enabled=A CREATE TRIGGER containments_fill BEFORE INSERT ON app.containments FOR EACH ROW EXECUTE FUNCTION app.containments_fill()
 trigger app.containments enabled=A CREATE TRIGGER containments_guard BEFORE UPDATE ON app.containments FOR EACH ROW EXECUTE FUNCTION app.containments_guard()
 trigger app.containments enabled=A CREATE TRIGGER containments_start AFTER INSERT ON app.containments FOR EACH ROW EXECUTE FUNCTION app.containments_start()
+trigger app.containments enabled=O CREATE TRIGGER wall_words_containment BEFORE UPDATE OF appeal_note ON app.containments FOR EACH ROW EXECUTE FUNCTION app.wall_words_containment()
 trigger app.cso_items enabled=O CREATE TRIGGER causal_on_cso BEFORE INSERT ON app.cso_items FOR EACH ROW EXECUTE FUNCTION app.causal_on_cso()
 trigger app.cso_items enabled=O CREATE TRIGGER reviewer_cso_note BEFORE INSERT ON app.cso_items FOR EACH ROW EXECUTE FUNCTION app.reviewer_cso_note()
 trigger app.deletion_reviews enabled=A CREATE TRIGGER deletion_reviews_guard BEFORE DELETE OR UPDATE ON app.deletion_reviews FOR EACH ROW EXECUTE FUNCTION app.deletion_reviews_guard()

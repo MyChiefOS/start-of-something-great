@@ -129,6 +129,11 @@ function held(res, d) {
   return reply(res, 403, { error: 'This is held for review: our automatic checks (JEVs) found it high risk or couldn\u2019t finish. '
     + 'Please try again later, or write to hello@dayonegreat.com.' });
 }
+// 118: the Agentic Wall refused an agent's name or description (clear spam, a known-bad link, a prompt-injection phrase,
+// or a confirmed attack's fingerprint). Nothing was made; the answer names the rules and, for a fingerprint, the appeal.
+function wallRefused(res, out) {
+  return reply(res, 403, { error: out.message, refused: 'wall', rules: out.rules });
+}
 // JEVs's check and the sensitive step in one transaction, as the signed-in owner (the JEVs review, F7): the decision
 // and the step commit together, and a fresh sign-in counts as confirming a challenge, which also answers the owner's
 // earlier requests to confirm the same step. Returns { held: decision } or the step's own result.
@@ -213,6 +218,8 @@ const ROUTES = {
       const d = await jevs.check(t, { action: 'agent.register', ...f });
       if (jevs.blocks(d)) return { held: d };
       const r = await agents.register(t, { name: body.name, description: body.description, keyHash: k.hash, claimHash: c.sha256hex(code) });
+      // 118: the Agentic Wall refused its name or description; nothing was made.
+      if (r.refused) return r;
       // Its recovery key (040), so a lost key never needs the owner.
       await registry.recoveryIssue(t, { keyHash: k.hash, recoveryHash: rk.hash });
       // Which network it registered from (J05, J06): the keyed daily hash only.
@@ -220,6 +227,7 @@ const ROUTES = {
       return r;
     });
     if (reg.held) return held(res, reg.held);
+    if (reg.refused === 'wall') return wallRefused(res, reg);
     return reply(res, 201, {
       agent_id: reg.id, status: 'active', owner: null, level: 1, key: k.key, key_note: KEY_NOTE, recovery_key: rk.key, recovery_note: RECOVERY_NOTE,
       // The code is after "#", so it never reaches our server or its logs when the link is opened.
@@ -334,6 +342,7 @@ const ROUTES = {
     const out = await guarded(run, who, req, cfg, 'agent.create', null, (t) => agents.create(t, { name: body.name, description: body.description, keyHash: k.hash }),
       { check: who.trustLevel >= 2 || who.isAdmin === true });
     if (out.held) return held(res, out.held);
+    if (out.refused === 'wall') return wallRefused(res, out);
     if (out.refused === 'brake') return reply(res, 429, { error: out.message });
     if (out.refused) return reply(res, 403, { error: 'Owning an agent needs a verified account (level 2).' });
     const start = mode === 'act' ? await startActing(run, who, req, cfg, out.id)
@@ -521,6 +530,7 @@ const ROUTES = {
         + 'Aaron will look at it; try again later.' });
     }
     const refusals = { depth: 403, above_parent: 403, rate_parent: 429, rate_owner: 429, brake: 429, ttl: 400, busy: 409 };
+    if (out.refused === 'wall') return wallRefused(res, out);
     if (out.refused === 'not_active') return reply(res, 401, { error: 'This agent can\u2019t make sub-agents right now: it, or its owner, is no longer active.' });
     if (out.refused) return reply(res, refusals[out.refused] || 403, { error: out.message || 'This sub-agent can\u2019t be made.', refused: out.refused });
     return reply(res, 201, {

@@ -467,6 +467,10 @@
     {
       "version": "117_healer_sources",
       "sha256": "118bf8f786f61f832aa2da7be2312e7bb7eba96faeb045c7d171096d07b27e49"
+    },
+    {
+      "version": "118_wall_everywhere",
+      "sha256": "43e999484f0cf70e46c7f00dd15db50c189a03d15fa7e379338f242a7c381620"
     }
   ]
 }

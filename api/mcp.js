@@ -28,6 +28,21 @@ const POSTS_CACHE_MS = 30000;
 const postsCache = new Map();
 function setReadPosts(fn) { readPosts = fn; postsCache.clear(); }
 const { shapeShipped, draftProposal } = require('./_proposals');
+// 118: a drafted proposal meets the Agentic Wall's blocking text rules and the healer's fingerprints before its link is
+// made, as a post would. null when clear, or { refused: 'wall', rules, message }. Closed (no database): nothing to check
+// against, and nothing is stored or filed by this tool either way. Swappable in tests.
+let wallCheck = async (text) => {
+  const db = require('../db');
+  if (!db.configured()) return null;
+  return db.run({ actor: 'anon' }, (t) => require('../db/wall-words').check(t, text));
+};
+function setWallCheck(fn) { wallCheck = fn; }
+async function draftChecked(a) {
+  const d = draftProposal(a);
+  const w = await wallCheck([a.title, a.change, a.why, a.acting_for].map((x) => String(x == null ? '' : x)).join('\n'));
+  if (w) throw Object.assign(new Error('wall'), { wall: w });
+  return d;
+}
 const act = require('./_mcp-act');
 const egress = require('./_egress');
 const agentkey = require('../signin/agentkey');
@@ -212,7 +227,7 @@ const tools = [
       additionalProperties: false
     },
     annotations: { ...RO, title: 'Draft a proposal' },
-    run: async (a) => draftProposal(a)
+    run: async (a) => draftChecked(a)
   }
 ];
 
@@ -314,6 +329,8 @@ async function runTool(msg, p, ctx) {
     }
     return complete(msg.id, { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }], structuredContent: data, isError: false });
   } catch (e) {
+    // 118: the Agentic Wall's refusal, whole (its rules and, for a fingerprint, the appeal), as a tool error to correct.
+    if (e && e.wall) return complete(msg.id, { content: [{ type: 'text', text: e.wall.message }], structuredContent: { error: e.wall.message, refused: 'wall', rules: e.wall.rules }, isError: true });
     const msgText = e && typeof e.publicMessage === 'string' ? e.publicMessage.slice(0, 200) : 'This tool could not reach its source right now. Try again shortly.';
     return complete(msg.id, { content: [{ type: 'text', text: msgText }], isError: true });
   }
@@ -496,6 +513,7 @@ module.exports = async (req, res) => {
   return send(res, r.status, r.body);
 };
 module.exports.setReadPosts = setReadPosts;
+module.exports.setWallCheck = setWallCheck;
 module.exports.POSTS_CACHE_MS = POSTS_CACHE_MS;
 // Every database call in this route knows its request, for the audit log (053).
 module.exports = require('../db').entry(module.exports);

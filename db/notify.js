@@ -5,6 +5,7 @@
 'use strict';
 
 const v = require('./validate');
+const wallWords = require('./wall-words');
 
 const HEX64 = /^[0-9a-f]{64}$/;
 
@@ -98,6 +99,9 @@ async function appeal(t, { containment, note = null }) {
     return r.count === 1 ? { ok: true } : { refused: 'not_found' };
   } catch (e) {
     if (e.code === 'P0001' && e.message === 'already_appealed') return { refused: 'already' };
+    // 118: the Agentic Wall refused the note's words (nothing was saved).
+    const w = wallWords.refusal(e);
+    if (w) return w;
     throw e;
   }
 }

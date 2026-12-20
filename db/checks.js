@@ -814,6 +814,12 @@ const DEFINERS = {
   'app.wall_post_is_held(uuid)': { owner: 'dog_owner', callers: 'dog_app,dog_delegate' },
   'app.advisor_take(text)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.patch_take(text, text)': { owner: 'dog_owner', callers: 'dog_app' }, // 116: the patch writer's tokens and cap
+  // 118, the Wall everywhere: the blocking flags for words written outside posts and work, the site's check of a
+  // drafted proposal, and the triggers on agents' names and descriptions and on containment appeal notes.
+  'app.wall_words_flags(text, uuid)': { owner: 'dog_owner', callers: '' },
+  'app.wall_words_check(text)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.wall_words_agent()': { owner: 'dog_owner', callers: '' },
+  'app.wall_words_containment()': { owner: 'dog_owner', callers: '' },
   // 115: the blue team's model (the site's timer reads and records), and the CSO's containment (its role calls it).
   'app.blue_team_claim(integer)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.blue_team_record(uuid, text, text, text)': { owner: 'dog_owner', callers: 'dog_app' },
