@@ -801,6 +801,12 @@ const DEFINERS = {
   'app.wall_post_held_check()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.wall_post_is_held(uuid)': { owner: 'dog_owner', callers: 'dog_app,dog_delegate' },
   'app.advisor_take(text)': { owner: 'dog_owner', callers: 'dog_app' },
+  // 115: the blue team's model (the site's timer reads and records), and the CSO's containment (its role calls it).
+  'app.blue_team_claim(integer)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.blue_team_record(uuid, text, text, text)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.cso_contain(uuid, text, uuid)': { owner: 'dog_owner', callers: 'dog_work' },
+  'app.cso_sl_queue(text, uuid, uuid, text)': { owner: 'dog_owner', callers: '' },
+  'app.cso_contain_item(uuid, text, uuid)': { owner: 'dog_work', callers: '' },
   'app.route_on_appeal()': { owner: 'dog_owner', callers: '' },
   'app.route_on_incident()': { owner: 'dog_owner', callers: '' },
   'app.route_notice_hold()': { owner: 'dog_owner', callers: '' },

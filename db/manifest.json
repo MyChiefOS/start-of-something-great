@@ -455,6 +455,10 @@
     {
       "version": "114_advisors",
       "sha256": "6fbe0045f45e31e8f57ff6d88e9a37bdfaa5b68dd0f663662bfda65f7147206d"
+    },
+    {
+      "version": "115_agents_act",
+      "sha256": "676e589c403b921a6c5c0419bcf846e7af9214bbc5bc614c3fbb9346af62ec4e"
     }
   ]
 }

@@ -162,16 +162,19 @@ test('SA3: the JEVs exploit agent reads what the Wall flags; a known exploit goe
   assert.strictEqual(pen.variants, 6);
   tr = await traceAll('submission', sub);
   assert.ok(allHops(tr).includes('pen_tester>cso:' + (pen.outcome === 'reproduced' ? 'reproduced' : 'not reproduced')), JSON.stringify(allHops(tr)));
-  // Back at the CSO: reproduced is critical, else still high: either way, escalated to a person at once.
+  // Back at the CSO: reproduced is critical, else still high. 115 (Aaron, Dec 20): the CSO contains it itself, for
+  // Second Look, and no person is called; one notice a day says what was contained.
   await csoClaim();
   const rows = await q(`select severity, verdict, from_component from app.cso_items where ref = '${sub}' order by created_at`);
   const last = rows[rows.length - 1];
   assert.strictEqual(last.from_component, 'pen_tester');
-  assert.strictEqual(last.verdict, 'escalate');
+  assert.strictEqual(last.verdict, 'contain');
   assert.strictEqual(last.severity, pen.outcome === 'reproduced' ? 'critical' : 'high');
-  assert.ok(allHops(await traceAll('submission', sub)).includes('cso>human:escalate'));
+  assert.ok(!allHops(await traceAll('submission', sub)).some((h) => h.startsWith('cso>human')), 'no person');
   const [{ n }] = await q(`select count(*)::int as n from app.notices where dedupe_key like 'cso:escalate:%' and subject_id = '${sub}'`);
-  assert.strictEqual(n, 1);
+  assert.strictEqual(n, 0, 'no escalation alert');
+  const [{ day }] = await q(`select count(*)::int as day from app.notices where dedupe_key = 'cso:contained:' || current_date`);
+  assert.strictEqual(day, 1, 'one notice a day');
   // Push-down only: nothing about the work changed (not removed, not held by the agents).
   const [w] = await q(`select status from app.work_submissions where id = '${sub}'`);
   assert.strictEqual(w.status, 'waiting');
@@ -292,12 +295,17 @@ test('SA8: the blue team raises a case for forged passes, and the lead agent one
   await secRun();
   const [{ n }] = await q(`select count(*)::int as n from app.sec_cases where kind = 'forged_pass'`);
   assert.strictEqual(n, 1);
-  // The CSO escalates both (high) to a person.
+  // 115: the lead agent's case is contained by the CSO at once; the blue team's waits (up to 10 minutes) for the blue
+  // team's model, which has no token here, then is contained the same way. No person is called for either.
   await csoClaim();
-  for (const x of [forged, camp]) {
-    const [it] = await q(`select verdict from app.cso_items where kind = 'sec_case' and ref = '${x.id}'`);
-    assert.strictEqual(it.verdict, 'escalate', x.kind);
-  }
+  const verdict = async (x) => (await q(`select verdict from app.cso_items where kind = 'sec_case' and ref = '${x.id}'`))[0].verdict;
+  assert.strictEqual(await verdict(camp), 'contain');
+  assert.strictEqual(await verdict(forged), null, 'waits for the blue team\'s model');
+  await q(`update app.cso_items set created_at = now() - interval '11 minutes' where kind = 'sec_case' and ref = '${forged.id}'`);
+  await csoClaim();
+  assert.strictEqual(await verdict(forged), 'contain', JSON.stringify(await q(`select status, severity, verdict, triage, created_at from app.cso_items where kind = 'sec_case'`)));
+  const [{ n: esc }] = await q(`select count(*)::int as n from app.notices where dedupe_key like 'cso:escalate:%'`);
+  assert.strictEqual(esc, 0);
   void s1;
   await reviewers({ er: 'off' });
 });
@@ -384,4 +392,71 @@ test('SA13 (review 2): the random auditor counts only chosen items against its c
   // The ones read are the lowest draws of those under the rate, whatever their IDs.
   if (waiting.length) assert.ok(Math.max(...read) < Math.min(...waiting), JSON.stringify({ read, waiting }));
   await q(`alter table app.sec_agents disable row level security; update app.sec_agents set sample_one_in = 20, daily_cap = 200 where component = 'random_auditor'; alter table app.sec_agents enable row level security`);
+});
+
+// 115 (Aaron, Dec 20): "Do not Degraded CSO ... human judge calls that impact life and safety"; "The life and safety
+// should come to me." The CSO contains an attack itself, reversibly, and only life and safety reach a person.
+test('SA-act: the CSO holds an attacking post for Second Look with no person; Second Look can release it; only safety alerts', async () => {
+  const m = await member('Actor');
+  await require('./helpers').promote(su, m.id);
+  const livePost = (body) => db.tx(web, { actor: 'member', memberId: m.id, session: m.session }, async (t) => {
+    const r = await require('../db/posts').create(t, { body });
+    await require('../db/jevs').check(t, { action: 'post.create', subject: r.id, body });
+    return r;
+  });
+  const p = await livePost('Plain words to read about the meetup.');
+  assert.strictEqual((await q(`select status from app.posts where id = '${p.id}'`))[0].status, 'live');
+  const item = async (ref) => (await q(`insert into app.cso_items (kind, ref, from_component, decision, status, claimed_at, severity)
+    values ('post', '${ref}', 'classifier', 'security finding', 'claimed', now(), 'medium') returning id`))[0].id;
+  const record = (id, v) => timer((t) => t`select app.cso_record(${id}::uuid, ${v}, 'test', null) as r`);
+  await q(`insert into app.oversight_calls (role, model, call_price_centi_cents, error) values ('cso', 'mistral/ministral-14b', 0, 'pending')`).catch(() => {});
+  const a = await item(p.id);
+  assert.strictEqual((await record(a, 'attack'))[0].r, 'contain');
+  const [post] = await q(`select status, published_at from app.posts where id = '${p.id}'`);
+  assert.deepStrictEqual([post.status, post.published_at], ['waiting', null], 'held, unpublished');
+  assert.strictEqual((await q(`select count(*)::int as n from app.wall_post_held where post_id = '${p.id}' and decided_at is null`))[0].n, 1);
+  const [sl] = await q(`select id, decided_at from app.sl_items where kind = 'post' and ref = '${p.id}'`);
+  assert.ok(sl && sl.decided_at === null, 'Second Look has it');
+  assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'cso:safety:%'`))[0].n, 0, 'no person called');
+  // Reversible: Second Look's clear puts the post back.
+  await timer((t) => t`select app.sl_item_decide(${sl.id}::uuid, 'mistral/ministral-3b', 'clear', 'An ordinary post.')`);
+  assert.strictEqual((await q(`select status from app.posts where id = '${p.id}'`))[0].status, 'live');
+  // A second containment of the same post reopens Second Look's row.
+  const a2 = await item(p.id);
+  await record(a2, 'attack');
+  assert.strictEqual((await q(`select status from app.posts where id = '${p.id}'`))[0].status, 'waiting');
+  assert.strictEqual((await q(`select decided_at from app.sl_items where kind = 'post' and ref = '${p.id}'`))[0].decided_at, null);
+  // Life and safety: to a person, at once; the post is not touched by that verdict.
+  const p2 = await livePost('Other ordinary words about the library.');
+  const s = await item(p2.id);
+  assert.strictEqual((await record(s, 'safety'))[0].r, 'safety');
+  assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key = 'cso:safety:${s}'`))[0].n, 1);
+  assert.strictEqual((await q(`select status from app.posts where id = '${p2.id}'`))[0].status, 'live');
+  // An administrator's post is never held by the CSO.
+  assert.ok(require('../oversight/roles').parseCso('{"verdict":"safety","reason":"x"}'));
+  assert.strictEqual(require('../oversight/roles').parseCso('{"verdict":"exception","reason":"x"}'), null, 'the model no longer passes cases on');
+});
+
+test('SA-blue: the blue team\'s model reads each case once and can only raise its severity', async () => {
+  const mk = async (sev) => (await asOwner(`insert into app.sec_cases (source, kind, dedupe, severity, summary) values ('blue_team', 'wall_burst', 'test:${crypto.randomBytes(6).toString('hex')}', '${sev}', 'A burst of blocks.') returning id`))[0].id;
+  // Earlier tests' cases are read first (oldest first): mark them read so this test claims its own.
+  await asOwner(`update app.sec_cases set model_read_at = now(), model_error = null where model_read_at is null`);
+  const c1 = await mk('medium'); const c2 = await mk('high'); const c3 = await mk('high');
+  const claimed = await timer((t) => t`select id from app.blue_team_claim(3)`);
+  for (const id of [c1, c2, c3]) assert.ok(claimed.some((x) => x.id === id));
+  const rec = (id, v, err = null) => timer((t) => t`select app.blue_team_record(${id}::uuid, ${v}, 'test', ${err})`);
+  await rec(c1, 'concern'); await rec(c2, 'ok'); await rec(c3, null, 'timeout');
+  const sev = async (id) => (await q(`select severity from app.sec_cases where id = '${id}'`))[0].severity;
+  assert.deepStrictEqual([await sev(c1), await sev(c2), await sev(c3)], ['high', 'high', 'high'], 'a concern raises; ok and a failure never lower');
+  assert.strictEqual((await timer((t) => t`select id from app.blue_team_claim(3)`)).filter((x) => [c1, c2, c3].includes(x.id)).length, 0, 'read once');
+  await assert.rejects(db.tx(web, admin.ctx, (t) => t`select app.blue_team_claim(1)`), /only the site/);
+  const roles = require('../oversight/roles');
+  assert.strictEqual(roles.BLUE_TEAM_MODEL, 'alibaba/qwen3-coder-30b-a3b');
+  // With a model answering "concern", the step raises a fresh case; the token is required.
+  const c4 = await mk('medium');
+  const fetchImpl = async () => ({ status: 200, json: async () => ({ choices: [{ message: { content: '{"verdict":"concern","reason":"Deliberate."}' } }] }) });
+  const runTx = (ctx, fn) => db.tx(web, ctx, fn);
+  assert.strictEqual(await roles.blueTeam(runTx, null, fetchImpl), 0, 'no token, no call');
+  assert.strictEqual(await roles.blueTeam(runTx, 'oidc.' + 'x'.repeat(40), fetchImpl), 1);
+  assert.strictEqual(await sev(c4), 'high', JSON.stringify(await q(`select model_verdict, model_error, model_reason, model_read_at from app.sec_cases where id = '${c4}'`)));
 });

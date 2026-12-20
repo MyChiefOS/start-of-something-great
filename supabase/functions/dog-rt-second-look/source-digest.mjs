@@ -11,7 +11,7 @@ export const SOURCE_FILES = {
   "_shared/site/db/thirdlook.mjs": "44c9d133384b2bc9926c78cb9ebe663c554c67e1917f0bb3a0e0b20b89971371",
   "_shared/site/db/validate.mjs": "ef9c16f92c57871dc619f0e910aed6b33428f475d30fe4a679abcdb03c9e40de",
   "_shared/site/oversight/retry.mjs": "729aeea94ed3a9fcdbbeec74bc3edfb3f440efb16868f7fe22c567b7673a9818",
-  "_shared/site/oversight/roles.mjs": "dde00dfcc5f855028a9fab8a4b2a137ebf59c8fff30223017db44768234e9e72",
+  "_shared/site/oversight/roles.mjs": "8e5ff3ab13f0d9bc3697dba8338a0da3d56b6f4122c53bdac5852d83dc96cdc1",
   "_shared/site/secondlook/v1.mjs": "b06a6668960ad1ba553019586787ca46ecf2460f50f45eb5f0727e0c5c3f53b3",
   "_shared/site/thirdlook/page.mjs": "dde567c388676b0d602aeb8c7e58b38bd8341dece3594f801dd6e37fd00db330",
   "_shared/site/thirdlook/v1.mjs": "5884fd2b291fa5add2642a7bdf2588f2728f75443fefa981958b916339cd0c03",
@@ -20,4 +20,4 @@ export const SOURCE_FILES = {
   "dog-keys/target.mjs": "af1ae5a1fdf83d1dbef1d2e2e6fc2cd3f9adb06caee616a24367d24f71730dbb",
   "dog-rt-second-look/index.ts": "41b4cde9e01ba642c85b06b1f1d189b557dd6c78efc3ad190210c049e0ba799d",
 };
-export const SOURCE_DIGEST = "8c51aa3ba2ab7b74a43cd62037645bbcc07fd882b15a01399d5522eda30bbbf5";
+export const SOURCE_DIGEST = "61d1f78aacc178437b98aa8f6ade2beaec24b97d515d11ab5966c4ea8dca9bcf";
