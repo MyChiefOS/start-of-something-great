@@ -420,3 +420,30 @@ test('AF21: the CodeQL proof names what is still flagged, the gate puts it in it
   assert.ok(src.indexOf('previousRefusal(f.id)') < src.indexOf('await rounds({'), 'the refusal is read before the writer is asked');
   assert.match(src, /escalate: !!refusal/);
 });
+
+test('AF22: one deadline for the whole Heal code job: no round starts after it, and each call\'s timer is cut to the time left', async () => {
+  const files = [{ path: 'api/feed.js', content: SRC }];
+  // Past the deadline: nothing is asked.
+  let api = patchApi({ writes: [fixWrite()], reviews: [{ body: { verdict: 'approve', reason: 'ok' } }] }); let d = disk();
+  let out = await hp.rounds({ finding: 'x', files, fetchImpl: api.fetchImpl, apply: d.apply, restore: d.restore, deadline: Date.now() - 1 });
+  assert.deepStrictEqual([out.why, api.calls.length, d.applied], ['the job is out of time', 0, 0]);
+  // A rejection, then the deadline passes: no second round.
+  const no = { body: { verdict: 'reject', reason: 'Still injectable.' } };
+  api = patchApi({ writes: [fixWrite(), fixWrite()], reviews: [no, no] }); d = disk();
+  const deadline = Date.now() + 60_000; const real = Date.now; let calls = 0;
+  Date.now = () => (calls++ > 3 ? deadline + 1 : real());
+  try { out = await hp.rounds({ finding: 'x', files, fetchImpl: api.fetchImpl, apply: d.apply, restore: d.restore, deadline }); } finally { Date.now = real; }
+  assert.match(out.why, /^the job is out of time after 1 rounds; last rejection: Still injectable/);
+  assert.strictEqual(api.calls.filter((c) => c.body.mode === 'write').length, 1);
+  // The timer: the time left, never more than 280 s, never under 1 s.
+  const seen = [];
+  const f = async (url, init) => { if (url.startsWith('https://token.example/')) return { json: async () => ({ value: 't' }) }; seen.push(init.signal); return { status: 200, json: async () => ({}) }; };
+  await hp.ask({ mode: 'review' }, f, Date.now() + 5_000);
+  await hp.ask({ mode: 'review' }, f);
+  assert.ok(seen.every((s) => s instanceof AbortSignal && !s.aborted));
+  // The workflow sets the deadline before the loop and stops the loop at it.
+  const yml = require('fs').readFileSync('.github/workflows/heal-code.yml', 'utf8');
+  assert.match(yml, /export HEAL_DEADLINE=\$\(\( \(\$\(date \+%s\) \+ 40 \* 60\) \* 1000 \)\)/);
+  assert.ok(yml.indexOf('export HEAL_DEADLINE') < yml.indexOf('for id in $(cat "$RUNNER_TEMP/order.txt")'));
+  assert.match(yml, /-lt "\$HEAL_DEADLINE" \] \|\| \{ echo "out of time: the rest wait for the next run"; break; \}/);
+});

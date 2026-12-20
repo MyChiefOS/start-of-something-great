@@ -35,7 +35,7 @@ jobs:
   fix:
     if: github.repository_id == 1418125608 && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45 # up to 5 findings, each up to about 5 minutes with the models
+    timeout-minutes: 45 # up to 5 findings; HEAL_DEADLINE (40 minutes in) ends the work before this limit
     permissions:
       contents: write # only to push the heal/code-... branch and its heal-tried-... tag
       pull-requests: write
@@ -73,7 +73,9 @@ jobs:
             { if (index(open, " heal/code-" $0 " ")) next; print (($0 in last) ? last[$0] : "0") " " NR " " $0 }' | sort -k1,1 -k2,2n | cut -d' ' -f3 | head -5 > "$RUNNER_TEMP/order.txt"
           [ -s "$RUNNER_TEMP/order.txt" ] || { echo "nothing to fix"; exit 0; }
           gh label create heal --color 0e8a16 --description "The system's own fixes" 2>/dev/null || true
+          export HEAL_DEADLINE=$(( ($(date +%s) + 40 * 60) * 1000 )) # scripts/heal-patch.js cuts every call to it
           for id in $(cat "$RUNNER_TEMP/order.txt"); do
+            [ "$(date +%s%3N)" -lt "$HEAL_DEADLINE" ] || { echo "out of time: the rest wait for the next run"; break; }
             git checkout -q main -- . 2>/dev/null; git checkout -q main 2>/dev/null; git clean -qfd -- . ':!node_modules'
             jq --arg id "$id" '.fixable[] | select(.id == $id)' "$RUNNER_TEMP/findings.json" > "$RUNNER_TEMP/finding.json"
             t="heal-tried-$id-$(date -u +%Y%m%d%H%M%S)"; git tag "$t" && git push -q origin "refs/tags/$t"

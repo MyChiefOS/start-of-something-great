@@ -18,7 +18,10 @@ const { checkPatch, pathAllowed, MAX_FEEDBACK } = require('../oversight/patcher'
 
 const AUDIENCE = 'https://dayonegreat.com/api/patch';
 const ROUNDS = 3;              // the first fix and up to 2 more after the reviewer rejects one
-const BUDGET_MS = 8 * 60_000;  // per finding: no new round starts after this (5 findings in the job's 45 minutes)
+const BUDGET_MS = 8 * 60_000;  // per finding: no new round starts after this
+// The whole job's deadline (epoch ms, set by heal-code.yml 40 minutes after it starts, under its 45-minute limit):
+// no round starts after it, and every call's timer is cut to the time left, so a slow round can't overrun the job.
+const jobDeadline = () => { const d = Number(process.env.HEAL_DEADLINE); return Number.isFinite(d) && d > 0 ? d : Infinity; };
 const MAX_REFUSAL = 500;
 const GITHUB = 'https://api.github.com';
 
@@ -30,12 +33,17 @@ async function idToken(fetchImpl) {
   if (!j.value) throw new Error('no token');
   return j.value;
 }
-async function ask(body, fetchImpl = globalThis.fetch) {
+async function ask(body, fetchImpl = globalThis.fetch, deadline = Infinity) {
+  const left = Math.max(1_000, Math.min(280_000, deadline - Date.now()));
   const r = await fetchImpl(AUDIENCE, { method: 'POST', headers: { authorization: 'Bearer ' + await idToken(fetchImpl), 'content-type': 'application/json' },
-    body: JSON.stringify(body), signal: AbortSignal.timeout(280_000) });
+    body: JSON.stringify(body), signal: AbortSignal.timeout(left) });
   let j = null; try { j = await r.json(); } catch { /* reported */ }
   return { status: r.status, body: j };
 }
+// Character checks, not patterns (Semgrep's regex_dos rule): letters, digits and the given punctuation.
+const ALNUM = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+const safeName = (s, max, extra) => s.length >= 1 && s.length <= max && [...s].every((c) => ALNUM.includes(c) || extra.includes(c));
+const safeRepo = (r) => { const p = String(r).split('/'); return p.length === 2 && safeName(p[0], 100, '-') && safeName(p[1], 100, '._-'); };
 const stop = (why) => { console.log('no patch: ' + why); process.exit(2); };
 
 // The latest refusal of an earlier fix for this finding, from the comments on its closed heal/code-<id> pull requests
@@ -43,7 +51,7 @@ const stop = (why) => { console.log('no patch: ' + why); process.exit(2); };
 // by github-actions[bot]) counts, and the repository owner's "Closed by Claude: ... CodeQL ..." (how #201 and #206 were
 // closed before the gate closed its own). Anything else, or any error, is no refusal: the fix goes ahead as before.
 async function previousRefusal(id, { fetchImpl = globalThis.fetch, repo = process.env.GITHUB_REPOSITORY, token = process.env.GH_TOKEN } = {}) {
-  if (!repo || !token || !/^[A-Za-z0-9._-]{1,80}$/.test(String(id)) || !/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) return null;
+  if (!repo || !token || !safeName(String(id), 80, '._-') || !safeRepo(repo)) return null;
   const owner = repo.split('/')[0];
   const get = async (path) => {
     const r = await fetchImpl(GITHUB + '/repos/' + repo + path, { redirect: 'error',
@@ -83,19 +91,20 @@ function findingText(f, refusal) {
 // Up to ROUNDS writer-then-reviewer rounds. apply(files) puts the patch on disk and returns its diff; restore() takes it
 // off. A rejection goes back to the writer as feedback (the reviewer's reason and the rejected diff) and escalates.
 // Returns { ok, w, p, rv, rounds } or { why } (nothing left on disk).
-async function rounds({ finding, files, escalate = false, fetchImpl = globalThis.fetch, apply, restore, budgetMs = BUDGET_MS, log = () => {} }) {
-  const until = Date.now() + budgetMs;
+async function rounds({ finding, files, escalate = false, fetchImpl = globalThis.fetch, apply, restore, budgetMs = BUDGET_MS, deadline = jobDeadline(), log = () => {} }) {
+  const until = Math.min(Date.now() + budgetMs, deadline);
   let feedback = null; let last = '';
   for (let n = 1; n <= ROUNDS; n++) {
+    if (Date.now() >= deadline) return { why: 'the job is out of time' + (n > 1 ? ' after ' + (n - 1) + ' rounds; last rejection: ' + last : '') };
     if (n > 1 && Date.now() > until) return { why: 'out of time after ' + (n - 1) + ' rounds; last rejection: ' + last };
-    const w = await ask({ mode: 'write', finding, files, ...(feedback ? { feedback } : {}), ...(escalate ? { escalate: true } : {}) }, fetchImpl);
+    const w = await ask({ mode: 'write', finding, files, ...(feedback ? { feedback } : {}), ...(escalate ? { escalate: true } : {}) }, fetchImpl, deadline);
     if (w.status !== 200 || !w.body) return { why: 'writer: ' + w.status + ' ' + JSON.stringify(w.body).slice(0, 200) };
     // The same checks again here (the site already ran them): what reaches the disk is never only the site's word.
     const p = checkPatch(files, w.body);
     if (p.error) return { why: 'writer\'s patch refused: ' + p.error };
     if (p.none) return { why: 'the writer made no change: ' + (p.summary || '') };
     const diff = await apply(p.files);
-    const rv = await ask({ mode: 'review', finding, diff: diff.slice(0, 40_000) }, fetchImpl);
+    const rv = await ask({ mode: 'review', finding, diff: diff.slice(0, 40_000) }, fetchImpl, deadline);
     if (rv.status === 200 && rv.body && rv.body.verdict === 'approve') return { ok: true, w, p, rv, rounds: n };
     await restore(p.files);
     // Only a real rejection is sent back; a reviewer that failed to answer stops the finding as before.
@@ -128,4 +137,4 @@ async function main() {
   console.log('patched ' + p.files.map((x) => x.path).join(', ') + ': ' + p.summary);
 }
 if (require.main === module) main().catch((e) => stop(String(e && e.message || e).slice(0, 200)));
-module.exports = { previousRefusal, findingText, rounds, ROUNDS, MAX_REFUSAL };
+module.exports = { previousRefusal, findingText, rounds, ask, ROUNDS, MAX_REFUSAL };
