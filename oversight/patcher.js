@@ -122,7 +122,15 @@ function applyEdits(given, edits) {
       if (e.start_line < 1 || e.end_line < e.start_line - 1 || e.end_line > lines.length) return { error: 'lines ' + e.start_line + '-' + e.end_line + ' are outside ' + path + ' (1-' + lines.length + ')' };
       if (e.end_line >= floor) return { error: 'edits overlap in ' + path };
       floor = e.start_line;
-      const add = e.replace === '' ? [] : e.replace.replace(/\n$/, '').split('\n');
+      let add = e.replace === '' ? [] : e.replace.replace(/\n$/, '').split('\n');
+      // Keep the file's indentation: the first new line is indented like the first line it replaces (the live patch
+      // in #201 came back one space off, Dec 20); every new line shifts by the same amount.
+      const was = (lines[e.start_line - 1] || '').match(/^[ \t]*/)[0].length;
+      const got = add.length ? add[0].match(/^[ \t]*/)[0].length : was;
+      if (got !== was && e.end_line >= e.start_line) {
+        const d = was - got;
+        add = add.map((l) => (l.trim() === '' ? l : d > 0 ? ' '.repeat(d) + l : l.replace(new RegExp('^ {0,' + -d + '}'), '')));
+      }
       lines.splice(e.start_line - 1, e.end_line - e.start_line + 1, ...add);
     }
     now.set(path, lines.join('\n'));
