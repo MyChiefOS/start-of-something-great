@@ -45,6 +45,7 @@ test('AF4: the workflows merge only through the guard, after the required checks
   assert.doesNotMatch(gate, /--admin/, 'never bypasses the rules on main');
   const verify = fs.readFileSync('.github/workflows/heal-verify.yml', 'utf8');
   assert.match(verify, /startsWith\(github\.event\.head_commit\.message, 'Automatic fix '\)/);
+  assert.match(verify, /curl -s -L --max-redirs 5/, 'the home page redirects (307): the check follows it, or every fix would be rolled back');
   assert.match(verify, /"Automatic fix revert-"\*\) echo .*not reverting again/, 'a failed revert is not reverted again');
   const deps = fs.readFileSync('.github/workflows/heal-deps.yml', 'utf8');
   assert.match(deps, /npm audit fix --package-lock-only --ignore-scripts/, 'lock file only, no install scripts');
@@ -117,6 +118,12 @@ test('AF8: api/patch.js answers only the Heal code workflow on main, once per to
   assert.strictEqual(r.statusCode, 429, 'a token is used once');
   r = res(); await route.handle({ ...req({}), method: 'GET' }, r, run, deps);
   assert.strictEqual(r.statusCode, 405);
+});
+
+test('AF8b: the route loads its keys like every route: token captured, then sitekeys.ensure, then the database', () => {
+  const src = fs.readFileSync('api/patch.js', 'utf8');
+  const a = src.indexOf('sitekeys.tokenCheck(req)'); const b = src.indexOf('await sitekeys.ensure(req)'); const c = src.indexOf('db.configured() ? db.run');
+  assert.ok(a > 0 && a < b && b < c, 'tokenCheck, then ensure, then configured');
 });
 
 test('AF9: the findings: open alerts only, most severe first, protected files reported but never patched', () => {
