@@ -383,5 +383,9 @@
   "wall_post_is_held": {
     "kind": "read-only, one fact",
     "why": "It answers only whether the Wall holds one post now (yes or no), for the trigger that adds a first-posts flag, which runs with the poster's own rights (112). The post's ID is random, and a held post's author already sees it waits; it returns nothing else and changes nothing."
+  },
+  "advisor_take": {
+    "kind": "a counter",
+    "why": "It only counts the AI advisors' calls today and says whether one more fits under the daily cap (114). Anyone posting already triggers it; it reads and returns nothing else, and a false only means the post goes to JEVs without the advisors."
   }
 }

@@ -187,6 +187,8 @@ test.before(async () => {
     await t.unsafe(`insert into app.legal_holds (member_id, reason, placed_by, lifted_at, lifted_by, lift_reason)
       values ('${A.id}', 'A hold for the fixture.', '${A.id}', now(), '${A.id}', 'Lifted for the fixture.')`);
   });
+  // 114: one AI advisor call counted today (the counter names no member; the break-in checks still cover the table).
+  await run({ actor: 'anon' }, (t) => t`select app.advisor_take('exploit_wall')`);
   const other = await signIn(2, 'Other');
   const op = await run(other.ctx, (t) => posts.create(t, { body: 'other post' }));
   await run(A.ctx, (t) => review.report(t, { post: op.id, reason: 'spam', note: 'A reports' }));

@@ -462,3 +462,27 @@ test('Aaron switches it and asks it security questions from the owner controls; 
     global.fetch = realFetch;
   }
 });
+
+// Dec 20: the Exploit Wall LLM gets the identity token the way Second Look does. db/sitekeys.js takes the header off
+// the request before the feed runs (M3), so reading the header there would find nothing in production; the token
+// reaches the advisors only through handle()'s checked oidc, here a function as in production, called once per post.
+test('AD7: a member\'s post reaches the Exploit Wall LLM with the checked identity token, though the header is gone', async () => {
+  const seen = [];
+  const realFetch = global.fetch;
+  global.fetch = gateway(JSON.stringify({ verdict: 'ok', reason: 'An ordinary post.' }), { seen });
+  let checked = 0;
+  try {
+    const r = res();
+    const headers = { host: 'dayonegreat.com', cookie: poster.cookie, origin: ORIGIN, 'content-type': 'application/json',
+      'x-vercel-forwarded-for': '203.0.113.63', 'x-vercel-ip-country': 'US' };
+    await require('../api/feed.js').handle({ method: 'POST', url: '/api/feed', headers, query: {},
+      body: JSON.stringify({ body: 'Meetup on Saturday at the library, all welcome.' }) }, r, run, { oidc: async () => { checked++; return TOKEN; } });
+    assert.ok(r.statusCode < 300, r.statusCode + ' ' + r.body);
+    const wall = seen.find((x) => x.body.model === require('../oversight/advisors').EXPLOIT_WALL_MODEL);
+    assert.ok(wall, 'the Exploit Wall LLM was asked: ' + JSON.stringify(seen.map((x) => x.body.model)));
+    assert.strictEqual(wall.opts.headers.authorization, 'Bearer ' + TOKEN);
+    assert.ok(checked >= 1, 'the token was checked before it was used');
+  } finally {
+    global.fetch = realFetch;
+  }
+});

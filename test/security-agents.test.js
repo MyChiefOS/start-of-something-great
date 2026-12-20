@@ -284,8 +284,10 @@ test('SA8: the blue team raises a case for forged passes, and the lead agent one
   assert.ok(forged && forged.severity === 'high', JSON.stringify(cases));
   const camp = cases.find((x) => x.kind === 'campaign');
   assert.ok(camp && camp.source === 'lead_agent', JSON.stringify(cases));
-  assert.deepStrictEqual(allHops(await traceAll('sec_case', forged.id)), ['edge>blue_team:detected', 'blue_team>cso:detection']);
-  assert.deepStrictEqual(allHops(await traceAll('sec_case', camp.id)), ['edge>lead_agent:correlated', 'lead_agent>cso:campaign']);
+  // Both hops of a case are written in one transaction at the same instant, so their order in the trace is a tie
+  // (created_at, then a random UUID): compare them as a set (flaked once in CI, Dec 20).
+  assert.deepStrictEqual(allHops(await traceAll('sec_case', forged.id)).sort(), ['blue_team>cso:detection', 'edge>blue_team:detected']);
+  assert.deepStrictEqual(allHops(await traceAll('sec_case', camp.id)).sort(), ['edge>lead_agent:correlated', 'lead_agent>cso:campaign']);
   // One case per thing seen, not one a minute.
   await secRun();
   const [{ n }] = await q(`select count(*)::int as n from app.sec_cases where kind = 'forged_pass'`);

@@ -51,6 +51,7 @@ const review = require('../db/review');
 const tiers = require('../db/review-tiers');
 const controls = require('../db/controls');
 const delegation = require('../db/delegation');
+const advisors = require('../oversight/advisors');
 const jevs = require('../db/jevs');
 const store = require('../db/signin');
 const config = require('../signin/config');
@@ -302,9 +303,22 @@ function heldBy(d) {
   return d && d.applied && (d.effect === 'challenge' || d.effect === 'hold' || d.effect === 'block') ? d.effect : null;
 }
 
+// The AI advisors in front of JEVs (Aaron, Dec 19): both read the words before the transaction opens, so a slow model
+// never holds the database; their concerns reach JEVs as J20, which can only raise a score. Never throws.
+async function adviseOn(oidc, run, text) {
+  if (typeof text !== 'string' || !text.trim() || !run) return null;
+  const take = async (a) => { const [r] = await run({ actor: 'anon' }, (t) => t`select app.advisor_take(${a}) as ok`); return r.ok === true; };
+  try {
+    // The identity token as Second Look gets it: read by db/sitekeys.js before it leaves the request, and checked (RK134)
+    // only now that a model is asked. No token (a preview, a test) means the Exploit Wall is skipped, never an error.
+    const token = typeof oidc === 'function' ? await oidc() : oidc;
+    return await advisors.advise(text, { token: typeof token === 'string' ? token : null, take });
+  } catch { return null; }
+}
+
 // An agent posts with its key (S4: the key acts only as its own agent, and only while it works). Only posting: agents
 // don't report or review. Browsers can't send this header to us from another site, so no Origin check is needed.
-async function agentPost(req, res, run) {
+async function agentPost(req, res, run, oidc = null) {
   if (!onSite(req)) return reply(res, 403, { error: 'Use https://dayonegreat.com.' });
   if (!run) return reply(res, 503, { error: 'Posting on the site itself isn\u2019t switched on yet. You can join the conversation now with GitHub on /talk.' });
   const a = await agentkey.resolve(req, run);
@@ -320,11 +334,12 @@ async function agentPost(req, res, run) {
     // owner's reply setting (059). JEVs checks what came out of it (PR 12); a challenge goes to the owner, never to the
     // agent.
     const f = jevs.agentFacts(req, config.load().ipKey);
+    const adv = await adviseOn(oidc, run, body.body);
     const out = await run(agentkey.actorFor(a), async (t) => {
       const r = await delegation.submit(t, { body: body.body, parent });
       // How many agents in a row lead to it, itself included (J12): 1 for a first post, the database's count for a reply.
-      if (r.posted) r.jevs = await jevs.check(t, { action: 'post.create', subject: r.posted.id, body: body.body, ...f, replyDepth: r.posted.agentRun || 1 });
-      if (r.drafted) await jevs.check(t, { action: 'draft.create', subject: r.drafted.id, body: body.body, ...f, replyDepth: r.drafted.agentRun || 1 });
+      if (r.posted) r.jevs = await jevs.check(t, { action: 'post.create', subject: r.posted.id, body: body.body, ...f, replyDepth: r.posted.agentRun || 1, advisors: adv });
+      if (r.drafted) await jevs.check(t, { action: 'draft.create', subject: r.drafted.id, body: body.body, ...f, replyDepth: r.drafted.agentRun || 1, advisors: adv });
       return r;
     });
     const say = (code, b) => reply(res, code, withKeys(out.keysHidden, b));
@@ -654,7 +669,7 @@ async function handle(req, res, run, { oidc = null } = {}) {
     return res.end();
   }
 
-  if (req.method === 'POST' && agentkey.fromRequest(req).present) return agentPost(req, res, run);
+  if (req.method === 'POST' && agentkey.fromRequest(req).present) return agentPost(req, res, run, oidc);
 
   if (req.method === 'POST') {
     // Writing: someone signed in, on dayonegreat.com, from our own pages (S2: every other attempt fails).
@@ -682,10 +697,11 @@ async function handle(req, res, run, { oidc = null } = {}) {
     const parent = body.reply_to === undefined ? null : body.reply_to;
     try {
       const f = jevs.facts(req, config.load().ipKey);
+      const adv = await adviseOn(oidc, run, body.body);
       const p = await run(session.actorFor(who), async (t) => {
         const r = await posts.create(t, { body: body.body, parent });
         if (r.refused) return r;
-        r.jevs = await jevs.check(t, { action: 'post.create', subject: r.id, body: body.body, ...f });
+        r.jevs = await jevs.check(t, { action: 'post.create', subject: r.id, body: body.body, ...f, advisors: adv });
         // Automatic level 2 (PR 12): a member below it is checked as they take part.
         if (who.trustLevel < 2 && who.isAdmin !== true) await jevs.check(t, { action: 'account.check', ...f });
         return r;

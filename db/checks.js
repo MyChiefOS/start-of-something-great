@@ -800,6 +800,7 @@ const DEFINERS = {
   'app.wall_post_held_decide(uuid, text)': { owner: 'dog_owner', callers: 'dog_work' },
   'app.wall_post_held_check()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.wall_post_is_held(uuid)': { owner: 'dog_owner', callers: 'dog_app,dog_delegate' },
+  'app.advisor_take(text)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.route_on_appeal()': { owner: 'dog_owner', callers: '' },
   'app.route_on_incident()': { owner: 'dog_owner', callers: '' },
   'app.route_notice_hold()': { owner: 'dog_owner', callers: '' },

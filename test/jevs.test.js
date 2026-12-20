@@ -32,8 +32,8 @@ const MIGRATION = fs.readFileSync(path.join(root, 'db', 'migrations', '010_jevs.
 
 // ---- Without a database: the questions, the lists, the text checks, the regional list ----
 
-test('JEVs questions: stable IDs J01 to J15, J18 and J19 (J16 and J17 are the GitHub gate\'s), each with a public title and description, scoring 0 to 100', () => {
-  assert.deepStrictEqual(jevs.QUESTIONS.map((q) => q.id), [...Array.from({ length: 15 }, (_, i) => 'J' + String(i + 1).padStart(2, '0')), 'J18', 'J19']);
+test('JEVs questions: stable IDs J01 to J15, J18, J19 and J20 (J16 and J17 are the GitHub gate\'s), each with a public title and description, scoring 0 to 100', () => {
+  assert.deepStrictEqual(jevs.QUESTIONS.map((q) => q.id), [...Array.from({ length: 15 }, (_, i) => 'J' + String(i + 1).padStart(2, '0')), 'J18', 'J19', 'J20']);
   assert.deepStrictEqual(jevs.ASK_ONLY, ['J18', 'J19'], 'the ask-only questions, as app.jevs_decide (032) names them');
   assert.match(fs.readFileSync(path.join(root, 'db', 'migrations', '032_guardrails.sql'), 'utf8'), /where e\.key not in \('J18', 'J19'\)/);
   for (const q of jevs.QUESTIONS) {
@@ -69,7 +69,7 @@ test('JEVs scoring is deterministic: the same signals give the same scores, alwa
   }
   // A few fixed points, so a change to a question's scoring is a visible change to this test.
   const s = (o) => jevs.score('post.create', { account: true, age_hours: 500, best_identity: 2, ...o }, { country: 'US' });
-  assert.deepStrictEqual(s({}), { J01: 0, J02: 0, J03: 0, J04: 0, J05: 0, J06: 0, J10: 0, J13: 0, J07: 0, J08: 0, J09: 0, J12: 0, J18: 0, J19: 0 });
+  assert.deepStrictEqual(s({}), { J01: 0, J02: 0, J03: 0, J04: 0, J05: 0, J06: 0, J10: 0, J13: 0, J07: 0, J08: 0, J09: 0, J12: 0, J18: 0, J19: 0, J20: 0 });
   assert.strictEqual(s({ age_hours: 0 }).J01, 25);
   assert.strictEqual(s({ new_domains: 4, links: 4 }).J07, 100);
   assert.strictEqual(s({ mask_hits: 3 }).J08, 80);
@@ -1399,4 +1399,19 @@ test('031: if the reasons can\'t be read (say the site is deployed before the da
   } finally {
     await q('grant execute on function app.jevs_post_reasons(uuid) to dog_app');
   }
+});
+
+// 114 (Aaron, Dec 19): the AI advisors' daily cap. Each advisor makes at most 3,000 calls a day; past that it is skipped
+// and the post goes to JEVs alone. Counting only: an unknown advisor gets no call, and nothing else can be counted.
+test('AD-cap (114): each advisor is capped at 3,000 calls a day; an unknown advisor gets none', async () => {
+  const take = async (a) => (await run({ actor: 'anon' }, (t) => t`select app.advisor_take(${a}) as ok`))[0].ok;
+  assert.strictEqual(await take('exploit_wall'), true);
+  assert.strictEqual(await take('agent_healer'), true);
+  assert.strictEqual(await take('somebody_else'), false);
+  await q(`alter table app.advisor_calls disable row level security; update app.advisor_calls set n = 2999 where advisor = 'exploit_wall'; alter table app.advisor_calls enable row level security`);
+  assert.strictEqual(await take('exploit_wall'), true, 'the 3,000th call');
+  assert.strictEqual(await take('exploit_wall'), false, 'past the cap');
+  assert.strictEqual(await take('agent_healer'), true, 'the other advisor has its own cap');
+  await assert.rejects(q(`set role dog_public; select app.advisor_take('exploit_wall')`), /permission denied/);
+  await q('reset role');
 });
