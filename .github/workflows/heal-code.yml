@@ -7,6 +7,8 @@
 #      models can't fix yet doesn't hold up the others; every run moves on, and it comes round again.
 #   3. The site writes the patch (Qwen3 Coder Next) and a second model from another vendor reviews it (Mistral Large 3, or Ministral 14B),
 #      through api/patch.js (this workflow's GitHub identity token; no model key in GitHub). scripts/heal-patch.js.
+#      A rejected patch goes back to the writer with the reviewer's reason (up to 3 rounds); a finding whose earlier fix
+#      the Heal gate closed carries that refusal, and any refused finding goes to the stronger writer (Qwen 4 Max).
 #   4. For a Semgrep finding, Semgrep runs again: the finding must be gone.
 #   5. Opens the fix on a heal/code-... branch, labeled "heal", and starts the Heal gate and the checks. The gate runs
 #      every test and merges it when all pass (scripts/autofix-guard.js); Heal verify checks the live site and reverts
@@ -89,7 +91,7 @@ jobs:
             # tried again replaces its own earlier heal/code-... branch (no open PR uses it: those are skipped).
             jq -r '"Fix " + .finding.rule + " in " + .finding.path' "$RUNNER_TEMP/patch.json" > "$RUNNER_TEMP/msg.txt"
             csha=$(node scripts/api-commit.js "$branch" "$(git rev-parse HEAD)" "$RUNNER_TEMP/msg.txt" $(jq -r '.files[]' "$RUNNER_TEMP/patch.json")) || continue
-            jq -r '"Automatic security fix (CHARTER.md section 2, Aaron, Dec 20).\n\n**Weakness:** \(.finding.source) `\(.finding.rule)` (\(.finding.severity)) in `\(.finding.path)`" + (if .finding.line then " at line \(.finding.line)" else "" end) + ".\n\n**Fix** (written by \(.writer)): \(.summary)\n\n**Review** (by \(.reviewer), approved): \(.review)\n\nIt merges itself when the Heal gate (the full suite, the assurance suite) and the required checks pass; Heal verify checks the live site after it deploys and reverts it if not."' "$RUNNER_TEMP/patch.json" > "$RUNNER_TEMP/body.md"
+            jq -r '"Automatic security fix (CHARTER.md section 2, Aaron, Dec 20).\n\n**Weakness:** \(.finding.source) `\(.finding.rule)` (\(.finding.severity)) in `\(.finding.path)`" + (if .finding.line then " at line \(.finding.line)" else "" end) + ".\n\n" + (if .refused_before then "**An earlier fix was refused:** \(.refused_before)\n\n" else "" end) + "**Fix** (written by \(.writer), round \(.rounds // 1) of 3): \(.summary)\n\n**Review** (by \(.reviewer), approved): \(.review)\n\nIt merges itself when the Heal gate (the full suite, the assurance suite) and the required checks pass; Heal verify checks the live site after it deploys and reverts it if not."' "$RUNNER_TEMP/patch.json" > "$RUNNER_TEMP/body.md"
             printf '\n**Commits:**\n- %s %s\n' "${csha:0:7}" "$(cat "$RUNNER_TEMP/msg.txt")" >> "$RUNNER_TEMP/body.md"
             gh pr create --base main --head "$branch" --label heal --title "$(cat "$RUNNER_TEMP/msg.txt")" --body-file "$RUNNER_TEMP/body.md" || { git switch -q main; continue; }
             gh workflow run heal-gate.yml --ref "$branch"

@@ -3,7 +3,8 @@
 //   node scripts/codeql-proof.js <branch> <changed-path>...
 // Compares GitHub's open CodeQL alerts on the fix's branch (its own analysis, which the gate starts) with main's, in
 // the files the fix changed. Passes only if the branch has fewer alerts there than main and none main doesn't have
-// (by rule and file). Exit 0 passes; 1 prints why not.
+// (by rule and file). Exit 0 passes; 1 prints why not, with what is still flagged (rule, line, CodeQL's message): the
+// gate's closing comment carries it, and Heal code's next try at the finding sends it to the writer (scripts/heal-patch.js).
 'use strict';
 
 const API = 'https://api.github.com/repos/' + process.env.GITHUB_REPOSITORY;
@@ -17,7 +18,10 @@ async function alerts(ref) {
     out.push(...j);
     if (j.length < 100) break;
   }
-  return out.map((a) => ({ rule: a.rule && a.rule.id, path: a.most_recent_instance && a.most_recent_instance.location && a.most_recent_instance.location.path }));
+  return out.map((a) => {
+    const i = a.most_recent_instance || {};
+    return { rule: a.rule && a.rule.id, path: i.location && i.location.path, line: i.location && i.location.start_line, message: i.message && i.message.text };
+  });
 }
 
 function judge(main, branch, paths) {
@@ -31,10 +35,21 @@ function judge(main, branch, paths) {
   return null;
 }
 
+// What the fix's branch still has in the changed files, one short line each, at most 400 characters in all.
+function flagged(branch, paths) {
+  const lines = branch.filter((a) => paths.includes(a.path))
+    .map((a) => a.rule + ' at ' + a.path + (a.line ? ':' + a.line : '') + (a.message ? ' (' + String(a.message).replace(/\s+/g, ' ').slice(0, 120) + ')' : ''));
+  return lines.length ? 'still flagged: ' + lines.join('; ').slice(0, 400) : '';
+}
+
 if (require.main === module) {
   const [branch, ...paths] = process.argv.slice(2);
   Promise.all([alerts('refs/heads/main'), alerts('refs/heads/' + branch)])
-    .then(([m, b]) => { const why = judge(m, b, paths); if (why) { console.log('CodeQL proof failed: ' + why); process.exit(1); } console.log('CodeQL proof: fewer alerts, none new'); })
+    .then(([m, b]) => {
+      const why = judge(m, b, paths);
+      if (why) { const more = flagged(b, paths); console.log('CodeQL proof failed: ' + why + (more ? '; ' + more : '')); process.exit(1); }
+      console.log('CodeQL proof: fewer alerts, none new');
+    })
     .catch((e) => { console.log('CodeQL proof failed: ' + String(e.message || e).slice(0, 200)); process.exit(1); });
 }
-module.exports = { judge };
+module.exports = { judge, flagged };
