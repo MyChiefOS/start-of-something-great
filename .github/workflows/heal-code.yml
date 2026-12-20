@@ -102,8 +102,10 @@ jobs:
           git switch -c "$branch"
           git add $(jq -r '.files[]' "$RUNNER_TEMP/patch.json")
           git -c user.name="healer" -c user.email="healer@users.noreply.github.com" commit -m "$(jq -r '"Fix " + .finding.rule + " in " + .finding.path' "$RUNNER_TEMP/patch.json")"
-          git push origin "$branch"
+          # A finding tried again replaces its own earlier heal/code-... branch (no open PR uses it: the pick skips those).
+          git push --force origin "$branch"
           jq -r '"Automatic security fix (CHARTER.md section 2, Aaron, Dec 20).\n\n**Weakness:** \(.finding.source) `\(.finding.rule)` (\(.finding.severity)) in `\(.finding.path)`" + (if .finding.line then " at line \(.finding.line)" else "" end) + ".\n\n**Fix** (written by \(.writer)): \(.summary)\n\n**Review** (by \(.reviewer), approved): \(.review)\n\nIt merges itself when the Heal gate (the full suite, the assurance suite) and the required checks pass; Heal verify checks the live site after it deploys and reverts it if not."' "$RUNNER_TEMP/patch.json" > "$RUNNER_TEMP/body.md"
+          gh label create heal --color 0e8a16 --description "The system's own fixes" 2>/dev/null || true # exists after the first run
           gh pr create --base main --head "$branch" --label heal --title "$(git log -1 --format=%s)" --body-file "$RUNNER_TEMP/body.md"
           gh workflow run heal-gate.yml --ref "$branch"
           gh workflow run checks.yml --ref "$branch"

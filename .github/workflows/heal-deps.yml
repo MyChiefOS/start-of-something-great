@@ -62,6 +62,7 @@ jobs:
             echo "It merges itself when the Heal gate (the full suite, the assurance suite) and the required checks pass;"
             echo "Heal verify checks the live site after it deploys and reverts it if not."
           } > "$RUNNER_TEMP/body.md"
+          gh label create heal --color 0e8a16 --description "The system's own fixes" 2>/dev/null || true # exists after the first run
           gh pr create --base main --head "$branch" --label heal --title "Dependency security update" --body-file "$RUNNER_TEMP/body.md"
           gh workflow run heal-gate.yml --ref "$branch"
           gh workflow run checks.yml --ref "$branch"
