@@ -337,6 +337,22 @@ test('WE8 (review finding 3): draft_proposal through the real MCP path, as the r
   assert.ok(anon.json.result.structuredContent.rules.includes('W52'));
 });
 
+test('WE10 (117): a fingerprint from an automatic two-signal incident (effect hold, W52b) holds an agent\'s words, never refuses them, in any Wall mode', async () => {
+  const [inc] = await q(`insert into app.heal_incidents (source, source_key, ref_kind, rule_area) values ('post_removed', 'fixture:we118hold', 'post', 'post') returning id`);
+  await q(`insert into app.heal_fingerprints (code, kind, value, incident_id, status) values ('HF-0000e119', 'text', 'kiwimangoholdonlyphrase', '${inc.id}', 'active')`);
+  await q(`update app.heal_fingerprints set effect = 'hold' where code = 'HF-0000e119'`);
+  assert.strictEqual((await q(`select effect from app.heal_fingerprints where code = 'HF-0000e119'`))[0].effect, 'hold');
+  const r = await agentsApi('POST', 'register', { json: { name: 'Hold fp', description: 'kiwi mango hold-only phrase' } });
+  heldBy(r, 'W52b');
+  assert.strictEqual((await agentRow(r.json.agent_id)).description, null, 'withheld, not refused');
+  const mode = (m) => q(`alter table app.wall_settings disable row level security; update app.wall_settings set mode = '${m}'; alter table app.wall_settings enable row level security`);
+  await mode('shadow');
+  try {
+    const read = (await q(`select app.wall_words_read('kiwi mango hold-only phrase', null) as r`))[0].r;
+    assert.deepStrictEqual([read.refuse, read.hold.map((x) => x.split(' ')[0])], [[], ['W52b']], 'the healer\'s hold stands while the Wall is in shadow');
+  } finally { await mode('enforce'); }
+});
+
 test('WE9 (review finding 5): the Wall\'s rules act only in enforce mode; the healer\'s fingerprints stop while the healer is paused', async () => {
   const read = async (text) => (await q(`select app.wall_words_read($$${text}$$, null) as r`))[0].r;
   const ids = (a) => a.map((x) => x.split(' ')[0]);

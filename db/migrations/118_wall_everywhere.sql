@@ -10,8 +10,9 @@
 -- What each finding does (the independent review of #212, after Dec 19's "A denial of service against our selves is
 -- not the goal"): only two findings ever refuse, and only on an agent's words or a drafted proposal, read in the
 -- author's own words (as a post's removal is): W28, a full link to a known malware or phishing address, and W52, a
--- confirmed attack's active healer fingerprint. Everything a post would hold or remove (W45 spam, W29, W60, W61, W62,
--- W45b, and W28 or W52 inside code or a quote) HOLDS: an agent is made, but the words are withheld (a name shows as
+-- confirmed attack's active healer block fingerprint (a hold fingerprint, W52b from 117's automatic sources, only
+-- holds). Everything a post would hold or remove (W45 spam, W29, W52b, W60, W61, W62, W45b, and W28 or W52 inside code
+-- or a quote) HOLDS: an agent is made, but the words are withheld (a name shows as
 -- "Name held for review", a description as none) until Second Look clears them, and they come back by themselves. An
 -- appeal or a report is never refused or held back from its process: its words go to Second Look with their flags, so
 -- nobody is ever locked out of appealing. Any other Wall flag goes to Second Look too, as a post's does; the words stay.
@@ -81,7 +82,7 @@ begin
   allf := coalesce((select jsonb_agg(z.v order by z.v) from (select distinct x as v from jsonb_array_elements(allf) x) z), '[]'::jsonb);
   hold := case when enforce then coalesce((select jsonb_agg(x) from jsonb_array_elements(allf) x
             where split_part(x #>> '{}', ' ', 1) = any (holdr) and not ref @> jsonb_build_array(x)), '[]'::jsonb)
-          else coalesce((select jsonb_agg(x) from jsonb_array_elements(allf) x where split_part(x #>> '{}', ' ', 1) = 'W52' and not ref @> jsonb_build_array(x)), '[]'::jsonb) end;
+          else coalesce((select jsonb_agg(x) from jsonb_array_elements(allf) x where split_part(x #>> '{}', ' ', 1) = any (array['W52', 'W52b']) and not ref @> jsonb_build_array(x)), '[]'::jsonb) end;
   return jsonb_build_object('refuse', ref, 'hold', hold, 'flags', allf,
     'warning', exists (select 1 from jsonb_array_elements_text(allf) x where split_part(x, ' ', 1) = 'W45') and app.wall_post_is_warning(t));
 end $$;
