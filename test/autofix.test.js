@@ -84,18 +84,15 @@ test('AF6: what the writer may be sent: the site\'s own source, never workflows,
   assert.strictEqual(patcher.REVIEWER_MODEL.split('/')[0], 'mistral', 'the reviewer is another vendor');
 });
 
-test('AF7: a code fix merges itself only within 3 files and 300 lines of the site\'s source; a revert likewise', () => {
+test('AF7: a code fix or a revert merges itself at any size of the site\'s own source, never touching the checks', () => {
   const code = (files) => g.check({ ...ok, headRefName: 'heal/code-semgrep-ab12cd34ef', files });
   assert.deepStrictEqual(code([{ path: 'api/feed.js', additions: 3, deletions: 1 }]), []);
   assert.deepStrictEqual(g.check({ ...ok, headRefName: 'heal/revert-a39351b', files: [{ path: 'api/feed.js', additions: 1, deletions: 3 }] }), []);
-  assert.match(code([{ path: 'api/feed.js', additions: 200, deletions: 150 }]).join(), /300 lines/);
-  assert.match(code([{ path: 'api/feed.js' }]).join(), /count is missing/);
-  assert.match(code(['a', 'b', 'c', 'd'].map((x) => ({ path: 'api/' + x + '.js', additions: 1, deletions: 0 }))).join(), /more than 3 files/);
-  assert.match(code([{ path: '.github/workflows/checks.yml', additions: 1, deletions: 0 }]).join(), /may not/);
-  assert.match(code([{ path: 'scripts/autofix-guard.js', additions: 1, deletions: 0 }]).join(), /may not/);
-  assert.match(code([{ path: 'db/migrations/117_x.sql', additions: 1, deletions: 0 }]).join(), /may not/);
-  // A non-code fix branch still may not touch code.
-  assert.match(g.check({ ...ok, headRefName: 'heal/20261220-1', files: [{ path: 'api/feed.js', additions: 1, deletions: 0 }] }).join(), /may not/);
+  assert.deepStrictEqual(code(Array.from({ length: 60 }, (_, i) => ({ path: 'api/f' + i + '.js', additions: 900, deletions: 400 }))), [], 'no size cap');
+  for (const path of ['.github/workflows/checks.yml', 'scripts/autofix-guard.js', 'db/migrations/117_x.sql', 'vercel.json']) {
+    assert.match(code([{ path: 'api/feed.js' }, { path }]).join(), /may not/, path);
+  }
+  assert.match(g.check({ ...ok, headRefName: 'heal/20261220-1', files: [{ path: 'api/feed.js' }] }).join(), /may not/, 'a non-code fix branch still may not touch code');
 });
 
 test('AF8: api/patch.js answers only the Heal code workflow on main, once per token, and reaches the models with the site\'s token', async () => {
