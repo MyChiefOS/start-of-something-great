@@ -3,7 +3,8 @@
 // Supabase functions use: signature, issuer, audience, repository, owner, branch, workflow, event, age). Each token is
 // used once and calls are capped a day (app.patch_take, migration 116). The models are reached through the Vercel AI
 // Gateway with this deployment's own Vercel identity token, so GitHub holds no model key (Aaron, Dec 20, 2026: "use
-// Qwen or Mistrial ... I needed to to be automated"). Body: {"mode":"write"|"review", "finding", "files"|"diff"}.
+// Qwen or Mistrial ... I needed to to be automated"). Body: {"mode":"write"|"review", "finding", "files"|"diff"}; a write
+// may add "feedback" (the earlier fix and why it was refused, a string) and "escalate" (true: the stronger writer).
 'use strict';
 
 const db = require('../db');
@@ -49,6 +50,9 @@ async function handle(req, res, run, { verify = null, gatewayToken = null, fetch
   if (!run) return reply(res, 503, { error: 'database not configured' });
   const body = await readJson(req);
   if (!body || !['write', 'review'].includes(body.mode)) return reply(res, 400, { error: 'bad request' });
+  // Checked before a call is counted: escalate is a boolean, feedback a bounded string, and both only for a write.
+  if (body.escalate !== undefined && (typeof body.escalate !== 'boolean' || body.mode !== 'write')) return reply(res, 400, { error: 'bad escalate' });
+  if (body.feedback !== undefined && (typeof body.feedback !== 'string' || body.feedback.length > patcher.MAX_FEEDBACK || body.mode !== 'write')) return reply(res, 400, { error: 'bad feedback' });
   let ok = false;
   try { [{ ok }] = await run({ actor: 'anon' }, (t) => t`select app.patch_take(${String(claims.jti)}, ${body.mode}) as ok`); } catch { ok = false; }
   if (!ok) return reply(res, 429, { error: 'token already used or the daily cap is reached' });
