@@ -5,7 +5,7 @@
 #      security rules. A dismissed alert, or a "nosemgrep" comment a person wrote, is an accepted risk and is skipped.
 #   2. Takes the finding tried least recently (never-tried first, then most severe), not already being fixed: one the
 #      models can't fix yet doesn't hold up the others; every run moves on, and it comes round again.
-#   3. The site writes the patch (Qwen3 Coder Next) and a second model from another vendor reviews it (Mistral Large 4),
+#   3. The site writes the patch (Qwen3 Coder Next) and a second model from another vendor reviews it (Mistral Large 3, or Ministral 14B),
 #      through api/patch.js (this workflow's GitHub identity token; no model key in GitHub). scripts/heal-patch.js.
 #   4. For a Semgrep finding, Semgrep runs again: the finding must be gone.
 #   5. Opens the fix on a heal/code-... branch, labeled "heal", and starts the Heal gate and the checks. The gate runs

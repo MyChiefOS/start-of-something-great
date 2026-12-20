@@ -2,7 +2,7 @@
 //   node scripts/heal-patch.js <finding.json>
 // Asks GitHub for a fresh identity token per call (each is used once), sends the finding and the file it names to the
 // writer (Qwen3 Coder Next), writes back only what oversight/patcher.js's checks allow, then sends the finding and the
-// resulting diff to the reviewer (Mistral Large 4). Exit 0 with the files changed only when the reviewer approves;
+// resulting diff to the reviewer (Mistral Large 3, or Ministral 14B). Exit 0 with the files changed only when the reviewer approves;
 // exit 2 (nothing changed on disk) for any refusal, so the workflow opens no pull request.
 'use strict';
 const fs = require('fs');

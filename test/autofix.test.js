@@ -112,7 +112,7 @@ test('AF8: api/patch.js answers only the Heal code workflow on main, once per to
   r = res(); const q = req({ mode: 'review', finding: 'semgrep x in api/feed.js', diff: '- a\n+ b' }); await route.handle(q, r, run, deps);
   assert.strictEqual(r.statusCode, 200, r.body);
   assert.strictEqual(JSON.parse(r.body).verdict, 'approve');
-  assert.deepStrictEqual([asked.url, asked.auth, asked.model], ['https://ai-gateway.vercel.sh/v1/chat/completions', 'Bearer ' + 's'.repeat(40), 'mistral/mistral-large-4']);
+  assert.deepStrictEqual([asked.url, asked.auth, asked.model], ['https://ai-gateway.vercel.sh/v1/chat/completions', 'Bearer ' + 's'.repeat(40), 'mistral/mistral-large-3']);
   assert.strictEqual(q.headers['x-vercel-oidc-token'], undefined, 'the site\'s token is taken off the request');
   r = res(); await route.handle(req({ mode: 'review', finding: 'x', diff: 'd' }), r, run, deps);
   assert.strictEqual(r.statusCode, 429, 'a token is used once');
@@ -194,4 +194,15 @@ test('AF12: line-range edits (no copying tricky text), loose text matching, and 
   assert.ok(out.files && out.files[0].content.includes('[x]'), JSON.stringify(out));
   assert.match(seen[1].at(-1).content, /refused: an edit's text is not in api\/feed\.js/);
   assert.match(seen[0][1].content, /\n3\| function f\(x\)/, 'the writer sees line numbers');
+});
+
+test('AF13: the reviewer falls back to Ministral 14B when the gateway refuses its model (403 live, Dec 20)', async () => {
+  const asked = [];
+  const fetchImpl = async (u, init) => { const m = JSON.parse(init.body).model; asked.push(m);
+    if (m === patcher.REVIEWER_MODEL) return { status: 403, json: async () => ({}) };
+    return { status: 200, json: async () => ({ choices: [{ message: { content: '{"verdict":"approve","reason":"Removes it."}' } }] }) }; };
+  const r = await patcher.review({ finding: 'codeql js/bad-tag-filter in tools/design/build.js', diff: '- a\n+ b' }, { token: 't'.repeat(40), fetchImpl });
+  assert.deepStrictEqual(asked, ['mistral/mistral-large-3', 'mistral/ministral-14b']);
+  assert.deepStrictEqual([r.verdict, r.model], ['approve', 'mistral/ministral-14b']);
+  assert.strictEqual(patcher.REVIEWER_FALLBACK.split('/')[0], 'mistral', 'still another vendor than the writer');
 });
