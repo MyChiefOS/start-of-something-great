@@ -4,7 +4,8 @@
 // two models from two vendors through the Vercel AI Gateway:
 //   writer    Qwen3 Coder Next (Alibaba): returns exact edits (text to find once, its replacement), in strict JSON;
 //             returning whole files timed out on large ones (Dec 20).
-//   reviewer  Mistral Large 4 (Mistral): reads the finding and the resulting diff and approves or rejects it.
+//   reviewer  Mistral Large 3 (Mistral; Ministral 14B if the gateway refuses it): reads the finding and the diff and
+//             approves or rejects it. Mistral Large 4, in public preview, was refused (403) on the first live run (Dec 20).
 // The writer never grades its own work. Everything they return is checked here: only the files it was given, sizes,
 // no new dependencies, network calls, process spawning or dynamic code. Whatever passes still goes through the Heal
 // gate (the full suite, the assurance suite, the scanners, the finding gone) before it merges (heal-code.yml).
@@ -18,7 +19,8 @@ const { maskSecrets } = require('../api/_secrets');
 const { gatewayCall, GATEWAY } = require('./retry');
 
 const WRITER_MODEL = 'alibaba/qwen3-coder-next';
-const REVIEWER_MODEL = 'mistral/mistral-large-4';
+const REVIEWER_MODEL = 'mistral/mistral-large-3';
+const REVIEWER_FALLBACK = 'mistral/ministral-14b'; // the account's other reviewers' model, known to answer here
 const TIMEOUT_MS = 120_000; // per attempt; the whole write stays inside the route's 300 s (vercel.json)
 const MAX_FILES = 3;
 const MAX_FILE = 60_000;      // characters per file sent or returned
@@ -178,11 +180,15 @@ async function write(b, { token, fetchImpl = globalThis.fetch, attempts = 3, bud
 async function review(b, { token, fetchImpl = globalThis.fetch }) {
   if (!b || typeof b.finding !== 'string' || b.finding.length > MAX_FINDING || typeof b.diff !== 'string' || !b.diff || b.diff.length > MAX_DIFF) return { error: 'bad input' };
   const w = wrap('FINDING:\n' + b.finding + '\n\nDIFF:\n' + b.diff);
-  const got = await call(REVIEWER_MODEL, REVIEWER, 'The finding and diff are between ' + w.begin + ' and ' + w.end + '.\n\n' + w.block, { token, fetchImpl });
+  const user = 'The finding and diff are between ' + w.begin + ' and ' + w.end + '.\n\n' + w.block;
+  let model = REVIEWER_MODEL;
+  let got = await call(model, REVIEWER, user, { token, fetchImpl });
+  // A model the account can't use (403) or the gateway doesn't know (404): the fallback, still another vendor's.
+  if (got.error === 'status 403' || got.error === 'status 404') { model = REVIEWER_FALLBACK; got = await call(model, REVIEWER, user, { token, fetchImpl }); }
   if (got.error) return { error: got.error };
   const o = json(got.content);
   if (!o || !['approve', 'reject'].includes(o.verdict)) return { error: 'bad answer' };
-  return { verdict: o.verdict, reason: String(o.reason || '').slice(0, 300), model: REVIEWER_MODEL };
+  return { verdict: o.verdict, reason: String(o.reason || '').slice(0, 300), model };
 }
 
-module.exports = { write, review, checkInput, checkPatch, applyEdits, pathAllowed, WRITER_MODEL, REVIEWER_MODEL, MAX_FILES };
+module.exports = { write, review, checkInput, checkPatch, applyEdits, pathAllowed, WRITER_MODEL, REVIEWER_MODEL, REVIEWER_FALLBACK, MAX_FILES };
