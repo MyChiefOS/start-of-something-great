@@ -165,3 +165,33 @@ test('AF11: the writer returns exact edits (whole files timed out live, Dec 20);
   const two = patcher.checkPatch(given, { edits: [{ path: 'api/feed.js', find: 'function f(x)', replace: 'function f(y)' }, { path: 'api/feed.js', find: "'select ' + x", replace: "'select ' + y" }] });
   assert.match(two.files[0].content, /function f\(y\) \{ return db\.q\('select ' \+ y\)/);
 });
+
+test('AF12: line-range edits (no copying tricky text), loose text matching, and a retry that tells the writer why', async () => {
+  // The live failure (Dec 20): a line full of backslashes and quotes; a line range needs none of it copied.
+  const build = fs.readFileSync('tools/design/build.js', 'utf8');
+  const lines = build.split('\n');
+  const i = lines.findIndex((l) => l.includes("tail.match(/<script [^>]*><\\/script>/g)"));
+  assert.ok(i > 0, 'the line CodeQL flagged');
+  const given = [{ path: 'tools/design/build.js', content: build }];
+  const fixedLine = "const scripts = was.scripts || (tail.match(/<script\\b[^>]*>\\s*<\\/script\\s*>/gi) || ['<script src=\"/nav.js\" defer></script>']);";
+  const p = patcher.checkPatch(given, { edits: [{ path: 'tools/design/build.js', start_line: i + 1, end_line: i + 1, replace: fixedLine }], summary: 'Tag filter.' });
+  assert.ok(!p.error, p.error);
+  assert.strictEqual(p.files[0].content.split('\n')[i], fixedLine);
+  assert.strictEqual(p.files[0].content.split('\n').length, lines.length, 'nothing else moved');
+  assert.match(patcher.checkPatch(given, { edits: [{ path: 'tools/design/build.js', start_line: 0, end_line: 1, replace: '' }] }).error, /outside/);
+  assert.match(patcher.checkPatch(given, { edits: [{ path: 'tools/design/build.js', start_line: 3, end_line: 6, replace: 'a' }, { path: 'tools/design/build.js', start_line: 5, end_line: 7, replace: 'b' }] }).error, /overlap/);
+  // Loose matching: indentation and trailing spaces differ, still one place.
+  const src = [{ path: 'api/feed.js', content: SRC }];
+  const loose = patcher.checkPatch(src, { edits: [{ path: 'api/feed.js', find: "   function f(x) { return db.q('select ' + x); }   ", replace: 'function f(x) { return db.q(`select $1`, [x]); }' }] });
+  assert.ok(!loose.error, loose.error);
+  // The retry: a refused answer goes back with its reason; the second answer passes.
+  const answers = [JSON.stringify({ edits: [{ path: 'api/feed.js', find: 'nowhere', replace: 'x' }] }),
+    JSON.stringify({ edits: [{ path: 'api/feed.js', start_line: 3, end_line: 3, replace: 'function f(x) { return db.q(`select $1`, [x]); }' }], summary: 'Parameterized.' })];
+  const seen = [];
+  const fetchImpl = async (u, init) => { seen.push(JSON.parse(init.body).messages); return { status: 200, json: async () => ({ choices: [{ message: { content: answers[seen.length - 1] } }] }) }; };
+  const out = await patcher.write({ finding: 'codeql js/sql-injection in api/feed.js', files: src }, { token: 't'.repeat(40), fetchImpl });
+  assert.strictEqual(out.attempts, 2);
+  assert.ok(out.files && out.files[0].content.includes('[x]'), JSON.stringify(out));
+  assert.match(seen[1].at(-1).content, /refused: an edit's text is not in api\/feed\.js/);
+  assert.match(seen[0][1].content, /\n3\| function f\(x\)/, 'the writer sees line numbers');
+});
