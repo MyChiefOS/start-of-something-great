@@ -95,7 +95,7 @@ function main() {
     held_out_wrong_clears: wrong, held_out_clears: cleared,
     sources: ['UCI YouTube Spam Collection (CC BY 4.0), videos 01-03 for training, 04-05 held out', 'UCI SMS Spam Collection (CC BY 4.0)'] };
   model.trained.held_out_cleared_share_of_ordinary = Math.round(model.trained.held_out_cleared_share_of_ordinary * 1e4) / 1e4;
-  fs.writeFileSync(tmp, JSON.stringify(model));
+  fs.writeFileSync(tmp, JSON.stringify(model), { flag: 'wx' });
   if (keep === null) { /* first run */ }
   console.log(JSON.stringify(model.trained, null, 1), 'threshold', model.threshold);
 }
