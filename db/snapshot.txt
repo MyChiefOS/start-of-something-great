@@ -384,6 +384,9 @@ constraint app.heal_appeals heal_appeals_member_id_fkey FOREIGN KEY (member_id) 
 constraint app.heal_appeals heal_appeals_pkey PRIMARY KEY (id)
 constraint app.heal_appeals heal_appeals_reason_check CHECK (((char_length(reason) >= 3) AND (char_length(reason) <= 500)))
 constraint app.heal_appeals heal_appeals_status_check CHECK ((status = ANY (ARRAY['open'::text, 'second_look'::text, 'review'::text, 'upheld'::text, 'kept'::text])))
+constraint app.heal_auto_checks heal_auto_checks_kind_check CHECK ((kind = ANY (ARRAY['post'::text, 'task'::text, 'submission'::text, 'dispute'::text, 'evidence'::text])))
+constraint app.heal_auto_checks heal_auto_checks_kind_ref_key UNIQUE (kind, ref)
+constraint app.heal_auto_checks heal_auto_checks_pkey PRIMARY KEY (id)
 constraint app.heal_corpus heal_corpus_kind_check CHECK ((kind = ANY (ARRAY['post'::text, 'submission'::text, 'task'::text])))
 constraint app.heal_corpus heal_corpus_kind_ref_key UNIQUE (kind, ref)
 constraint app.heal_corpus heal_corpus_low_check CHECK ((char_length(low) <= 6000))
@@ -1859,6 +1862,8 @@ default app.gh_posts.id = app.uuid_v7()
 default app.heal_appeals.created_at = now()
 default app.heal_appeals.id = app.uuid_v7()
 default app.heal_appeals.status = 'open'::text
+default app.heal_auto_checks.checked_at = now()
+default app.heal_auto_checks.id = app.uuid_v7()
 default app.heal_corpus.id = app.uuid_v7()
 default app.heal_corpus_tokens.id = app.uuid_v7()
 default app.heal_decoys.id = app.uuid_v7()
@@ -1879,6 +1884,7 @@ default app.heal_log.detail = '{}'::jsonb
 default app.heal_log.id = app.uuid_v7()
 default app.heal_refusals.created_at = now()
 default app.heal_refusals.id = app.uuid_v7()
+default app.heal_settings.auto_at = (now() - '7 days'::interval)
 default app.heal_settings.base_posts_per_hour = 20
 default app.heal_settings.id = app.uuid_v7()
 default app.heal_settings.incident_budget_ms = 10000
@@ -2653,8 +2659,9 @@ function app.heal_appeal(p_code text, p_reason text) owner=dog_heal execute=dog_
 function app.heal_appeal_decide(p_appeal uuid, p_decision text) owner=dog_heal execute=dog_heal,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=fd99564d5b3f82ad0bca49d2a6f9c40e
 function app.heal_appeal_facts(p_ref uuid) owner=dog_heal execute=dog_heal,dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=88e0931b2b72bb90e76952562c510255
 function app.heal_appeals_run() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=9af19400ef729460eea8c5e5ab7d2888
-function app.heal_auto_intake() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=094330e923ac67f202fc014220115899
-function app.heal_auto_retract() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=a2897a95874878e23a3b0fdec06cadf9
+function app.heal_auto_intake() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=247e3262363aaa78fa25ab2dfce420b6
+function app.heal_auto_retract() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=fec97f00bb27db38bbb84fd60b074c3c
+function app.heal_auto_spans(p_kind text, p_ref uuid, p_own text, p_det text[]) owner=dog_heal execute=dog_heal language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=86843cc4bdde6fb8a19e9f2da73117d8
 function app.heal_canary() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=f22ca7b088fa459b9ed7ca424ba2619d
 function app.heal_confirmed(p_kind text, p_ref uuid) owner=dog_heal execute=dog_heal,dog_work language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=407521384de163337e5af815dfd1681e
 function app.heal_corpus_add(p_kind text, p_ref uuid, p_member uuid, p_agent uuid, p_text text, p_at timestamp with time zone) owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=891630de96333e9e2e40e1ec330b43d6
@@ -2663,7 +2670,7 @@ function app.heal_corpus_refresh() owner=dog_heal execute=dog_heal language=plpg
 function app.heal_counts(p_fp uuid, p_member uuid) owner=dog_heal execute=dog_heal language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=e095c4b54f335b6da6c8704294370e42
 function app.heal_deadline() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=dafe97a3e29073932e6b5606f441d1e6
 function app.heal_decision_text(p_kind text, p_ref uuid) owner=dog_heal execute=dog_heal language=sql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=8182434b765bb7928ac217aa36cdbfa8
-function app.heal_det_rules(p_kind text, p_ref uuid, p_own text) owner=dog_heal execute=dog_heal language=sql volatile=s definer=true config=search_path=pg_catalog returns=text[] body_md5=e1361403a5d681dc4f01247d83f160e5
+function app.heal_det_rules(p_kind text, p_ref uuid, p_own text) owner=dog_heal execute=dog_heal language=sql volatile=s definer=true config=search_path=pg_catalog returns=text[] body_md5=87da36140121b5d72396b724776d9328
 function app.heal_export(p_n integer) owner=dog_heal execute=dog_heal,dog_ghsync language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=64b1fe9106b6e6dd35feba933dd359bd
 function app.heal_export_mark(p jsonb) owner=dog_heal execute=dog_heal,dog_ghsync language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=10a16a17dbee3de7b05817e85118bc28
 function app.heal_fingerprint(p_incident uuid) owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=22a84c5779ec9f496d47e3e65fc9e5d7
@@ -2671,10 +2678,12 @@ function app.heal_flags(p_text text) owner=dog_heal execute=dog_heal,dog_owner l
 function app.heal_flags_for(p_text text, p_member uuid) owner=dog_heal execute=dog_heal,dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=5bba4c61fce116fdfba0a5caa80c19a9
 function app.heal_fold(p text) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=cc046b5c9facab7688d9ccf44193979e
 function app.heal_fp_anchor(p_fp uuid) owner=dog_heal execute=dog_heal,dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=uuid body_md5=4fe678e16be9b446e4861a6cd9da60f1
-function app.heal_fp_effect() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=8a8c7cf3890b6a6921a1d09bf5612918
+function app.heal_fp_effect() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=d6f1f12458c1d820807b6210c448ade9
 function app.heal_gate(p_fp uuid) owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=b78574bf7d0d3de4819ce62b7ecbb16c
 function app.heal_hit(p_kind text, p_value text, p_norm text, p_urls text[], p_hosts text[], p_shas text[]) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=72cab303beba17d931dd2140dc1d2ccf
-function app.heal_honest(p_kind text, p_ref uuid, p_member uuid) owner=dog_heal execute=dog_heal language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=8cd9760e2c8b687c4496b5527a01144e
+function app.heal_hold_release(p_fp uuid) owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=e8ec43ff19fd94ccc4b1ffbeca52bcf7
+function app.heal_holds_ended() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=b97b6a3febfb4dac19e0e7354cc3b3c5
+function app.heal_honest(p_kind text, p_ref uuid, p_member uuid) owner=dog_heal execute=dog_heal language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=2d7be20a9ae45c3e46a39956c00da5e0
 function app.heal_hosts(p_low text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=text[] body_md5=8b27be5fbf814626ebea21d93921b006
 function app.heal_incident(p_source text, p_key text, p_ref_kind text, p_ref uuid, p_member uuid, p_agent uuid, p_rule text, p_spans jsonb, p_processed text) owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=uuid body_md5=59d86fa63daa8f6cbddde75be13de61b
 function app.heal_incident_facts(p_ref uuid) owner=dog_heal execute=dog_heal,dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=b210fd8a0272240270962fe2146a01a0
@@ -2698,24 +2707,24 @@ function app.heal_post_sample() owner=dog_heal execute=dog_heal language=plpgsql
 function app.heal_queue() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=10363c79f2482a351766a14cc062d4d0
 function app.heal_refusal_facts(p_ref uuid) owner=dog_heal execute=dog_heal,dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=b83b0f4975c62ba3dfc19cf4bc13d490
 function app.heal_refusal_note(p_body text) owner=dog_heal execute=dog_heal,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=a72c16e9b888894c148779ce6529a262
-function app.heal_related(p_fp uuid) owner=dog_heal execute=dog_heal language=sql volatile=s definer=true config=search_path=pg_catalog returns=SETOF uuid body_md5=4134aedf4fddf6ee575a642ddd3f8685
+function app.heal_related(p_fp uuid) owner=dog_heal execute=dog_heal language=sql volatile=s definer=true config=search_path=pg_catalog returns=SETOF uuid body_md5=3aa8fc2ef2da28347440f945d97a2d70
 function app.heal_restore(p_fp uuid, p_member uuid) owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=1c2c7e68d1e144e684a0d64e8f44933d
 function app.heal_retract() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=ebf0064f80b0b02aead7412290d59913
 function app.heal_retract_incident(p_incident uuid) owner=dog_heal execute=dog_heal,dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=803967136a17bcc4b65176151138c721
 function app.heal_rollback(p_fp uuid, p_why text, p_status text) owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=23e073ff47d78ddcd41599665c09888c
 function app.heal_route_take() owner=dog_heal execute=dog_heal,dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=f38f116e4f5ca57aaf26c0786561d212
 function app.heal_rule_of(p_flags jsonb) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=deaad3a8beb046d28698b2bb4f68a77f
-function app.heal_run() owner=dog_heal execute=dog_heal,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=52efb7c9bb531256ba7b0b528d9065bb
-function app.heal_scope_members(p_kind text, p_value text) owner=dog_heal execute=dog_heal language=sql volatile=s definer=true config=search_path=pg_catalog returns=SETOF uuid body_md5=b29c04a26d80f8845f66c7a7be674cd8
+function app.heal_run() owner=dog_heal execute=dog_heal,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=2608c7585e579bb4f5c24379d5b298b6
+function app.heal_scope_members(p_kind text, p_value text) owner=dog_heal execute=dog_heal language=sql volatile=s definer=true config=search_path=pg_catalog returns=SETOF uuid body_md5=fe0e2759467ca4b228e34cbc9cbd0088
 function app.heal_settled_earlier(p_fp uuid, p_member uuid) owner=dog_heal execute=dog_heal language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=01ed5d4c3560769dd7f1a9ac382fea18
 function app.heal_shas(p_low text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=text[] body_md5=4d7e8d192aded7c382187b0186463954
 function app.heal_spans(p_text text, p_whole boolean) owner=dog_heal execute=dog_heal language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=56365454b82ad17896ed420f5f9e35e0
 function app.heal_stale_check() owner=dog_heal execute=dog_heal,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=5b03f39316857c51d0ff6f405c3b9196
 function app.heal_status() owner=dog_heal execute=dog_heal,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=6b52ced268200b11217403a5fae7ea0a
 function app.heal_sweep(p_fp uuid) owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=d526e7e3647c5018a91ad75aafd47b97
-function app.heal_tighten() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=c56e84aeda7c20d9add52045654dd6ec
-function app.heal_trusted(p_member uuid) owner=dog_heal execute=dog_heal language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=b07d4fef1166f3ffeb7389891e85226b
-function app.heal_upgrade_holds() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=58e95d0afcb4fd3c4e61bb5be626b95c
+function app.heal_tighten() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=4631fb37f0006103c7e72b5a49bbc12a
+function app.heal_trusted(p_member uuid) owner=dog_heal execute=dog_heal language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=4ea5c812238b64a81b29c65ed35f884c
+function app.heal_upgrade_holds() owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=b73d108802ea41ef472b2931be263b18
 function app.heal_uphold(p_appeal uuid, p_by text) owner=dog_heal execute=dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=b7fcbccc30079edea99bc3ca0cf92fc6
 function app.heal_urls(p_low text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=text[] body_md5=770d34a05e72199009b58e99f6fd5227
 function app.heal_valid_host(p text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=a164600ba72ad452a8f2f1aaf3b26e89
@@ -3111,7 +3120,7 @@ function app.thread(p_root uuid, p_limit integer) owner=dog_public execute=dog_p
 function app.threat_link(p_src uuid, p_dst uuid, p_kind text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=void body_md5=4f748a75be66bc21a24435ea0168d34b
 function app.threat_memory_rebuild() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=integer body_md5=cf62360f672a88872419ff4a828af0e7
 function app.threat_node(p_kind text, p_key text, p_member uuid, p_agent uuid) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=uuid body_md5=b8ee32c03d959493c36089ecd392ba98
-function app.threat_on_fingerprint() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=926f1d366d84fefbc7f5680a31a2c29f
+function app.threat_on_fingerprint() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=16b224e25b2e0939b8ea4a2b31a7cb55
 function app.threat_on_refusal() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=e13685702fa75ade7375a1b4cff37a0a
 function app.threat_on_wall() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=4439e955fd15816c6f28c2059d8af50e
 function app.threat_purge() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=integer body_md5=683ea4be9d7f26c79835314533447b08
@@ -3153,10 +3162,10 @@ function app.wall_links_record(p jsonb) owner=dog_owner execute=dog_owner,dog_gh
 function app.wall_links_wanted(p_n integer) owner=dog_owner execute=dog_owner,dog_ghsync language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=TABLE(id uuid, url text) body_md5=c03e783908891f9d26adc1e2863905cd
 function app.wall_log(p_limit integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=308eb9dbb31ca741c29a844c477da571
 function app.wall_metadata_address(p_lower text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=d44431450f5444b896ff74cc7c1a0ec9
-function app.wall_post_flags(p_text text, p_member uuid, p_agent uuid) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=8b3c27b76468047de47eb4e3f96edb83
+function app.wall_post_flags(p_text text, p_member uuid, p_agent uuid) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=8b3c27b76468047de47eb4e3f96edb83
 function app.wall_post_gate() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=22057c7686caeb89c48e5ed79d336138
 function app.wall_post_held_check() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=e49d8d68f09de53a5ee07c57f8731a7e
-function app.wall_post_held_decide(p_post uuid, p_decision text) owner=dog_owner execute=dog_owner,dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=b5339ce5a315546e1bc5d2e9548cc63c
+function app.wall_post_held_decide(p_post uuid, p_decision text) owner=dog_owner execute=dog_owner,dog_work,dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=b5339ce5a315546e1bc5d2e9548cc63c
 function app.wall_post_is_held(p_post uuid) owner=dog_owner execute=dog_owner,dog_app,dog_delegate language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=806db1477fe82d7dfc5b65389ff2b6bc
 function app.wall_post_is_warning(p_text text) owner=dog_owner execute=dog_owner language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=e24c9934d3bffa09bfce2e0bf4af55e9
 function app.wall_post_log() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=efebbb0ec496dd8355428fd13dce20ac
@@ -3592,10 +3601,13 @@ grant app.containments.member_id dog_app INSERT
 grant app.containments.member_id dog_erase SELECT
 grant app.containments.reason dog_app INSERT
 grant app.containments.usual_x100 dog_app INSERT
-grant app.cso_items dog_heal SELECT
 grant app.cso_items dog_work INSERT
 grant app.cso_items dog_work SELECT
 grant app.cso_items dog_work UPDATE
+grant app.cso_items.decided_at dog_heal SELECT
+grant app.cso_items.kind dog_heal SELECT
+grant app.cso_items.ref dog_heal SELECT
+grant app.cso_items.verdict dog_heal SELECT
 grant app.deletion_reviews dog_app SELECT
 grant app.deletion_reviews dog_erase DELETE
 grant app.deletion_reviews dog_erase SELECT
@@ -3705,6 +3717,10 @@ grant app.heal_appeals dog_heal DELETE
 grant app.heal_appeals dog_heal INSERT
 grant app.heal_appeals dog_heal SELECT
 grant app.heal_appeals dog_heal UPDATE
+grant app.heal_auto_checks dog_heal DELETE
+grant app.heal_auto_checks dog_heal INSERT
+grant app.heal_auto_checks dog_heal SELECT
+grant app.heal_auto_checks dog_heal UPDATE
 grant app.heal_corpus dog_heal DELETE
 grant app.heal_corpus dog_heal INSERT
 grant app.heal_corpus dog_heal SELECT
@@ -4393,11 +4409,16 @@ grant app.sandbox_test_items dog_rt_pen_tester SELECT
 grant app.sec_agents dog_work SELECT
 grant app.sec_audits dog_work SELECT
 grant app.sec_cases dog_work SELECT
-grant app.sec_findings dog_heal SELECT
 grant app.sec_findings dog_work SELECT
+grant app.sec_findings.component dog_heal SELECT
+grant app.sec_findings.item_kind dog_heal SELECT
+grant app.sec_findings.item_ref dog_heal SELECT
 grant app.sec_patterns dog_work SELECT
-grant app.sec_pen_runs dog_heal SELECT
 grant app.sec_pen_runs dog_work SELECT
+grant app.sec_pen_runs.created_at dog_heal SELECT
+grant app.sec_pen_runs.item_kind dog_heal SELECT
+grant app.sec_pen_runs.item_ref dog_heal SELECT
+grant app.sec_pen_runs.outcome dog_heal SELECT
 grant app.sec_runs dog_work SELECT
 grant app.sessions dog_app DELETE
 grant app.sessions dog_erase DELETE
@@ -4444,11 +4465,15 @@ grant app.sl_decisions dog_jevs INSERT
 grant app.sl_decisions dog_jevs SELECT
 grant app.sl_decisions.published dog_jevs UPDATE
 grant app.sl_items dog_heal INSERT
-grant app.sl_items dog_heal SELECT
 grant app.sl_items dog_work DELETE
 grant app.sl_items dog_work INSERT
 grant app.sl_items dog_work SELECT
 grant app.sl_items dog_work UPDATE
+grant app.sl_items.decided_at dog_heal SELECT
+grant app.sl_items.decision dog_heal SELECT
+grant app.sl_items.id dog_heal SELECT
+grant app.sl_items.kind dog_heal SELECT
+grant app.sl_items.ref dog_heal SELECT
 grant app.sl_outcomes dog_app SELECT
 grant app.sl_outcomes dog_jevs INSERT
 grant app.sl_outcomes dog_jevs SELECT
@@ -4530,6 +4555,8 @@ grant app.wall_failopens dog_work INSERT
 grant app.wall_failopens dog_work SELECT
 grant app.wall_failopens dog_work UPDATE
 grant app.wall_link_runs dog_work SELECT
+grant app.wall_post_held.decided_at dog_heal SELECT
+grant app.wall_post_held.post_id dog_heal SELECT
 grant app.wall_post_rules dog_heal SELECT
 grant app.wall_post_rules dog_work SELECT
 grant app.wall_removed_tasks dog_work DELETE
@@ -4633,9 +4660,11 @@ grant app.work_claims dog_work DELETE
 grant app.work_claims dog_work INSERT
 grant app.work_claims dog_work SELECT
 grant app.work_claims dog_work UPDATE
-grant app.work_dispute_evidence dog_heal SELECT
 grant app.work_dispute_evidence dog_work INSERT
 grant app.work_dispute_evidence dog_work SELECT
+grant app.work_dispute_evidence.id dog_heal SELECT
+grant app.work_dispute_evidence.member_id dog_heal SELECT
+grant app.work_dispute_evidence.note dog_heal SELECT
 grant app.work_disputes dog_heal SELECT
 grant app.work_disputes dog_work INSERT
 grant app.work_disputes dog_work SELECT
@@ -4883,6 +4912,7 @@ policy app.gh_erasures gh_erasures_jevs cmd=* permissive=true to=dog_jevs using=
 policy app.gh_post_domains gh_post_domains_jevs cmd=* permissive=true to=dog_jevs using=true check=true
 policy app.gh_posts gh_posts_jevs cmd=* permissive=true to=dog_jevs using=true check=true
 policy app.heal_appeals heal_appeals_heal cmd=* permissive=true to=dog_heal using=true check=true
+policy app.heal_auto_checks heal_auto_checks_heal cmd=* permissive=true to=dog_heal using=true check=true
 policy app.heal_corpus heal_corpus_heal cmd=* permissive=true to=dog_heal using=true check=true
 policy app.heal_corpus_tokens heal_corpus_tokens_heal cmd=* permissive=true to=dog_heal using=true check=true
 policy app.heal_decoys heal_decoys_heal cmd=* permissive=true to=dog_heal using=true check=true
@@ -5245,6 +5275,7 @@ policy app.wall_failopens wall_failopens_owner cmd=* permissive=true to=dog_owne
 policy app.wall_failopens wall_failopens_work cmd=* permissive=true to=dog_work using=true check=true
 policy app.wall_link_runs wall_link_runs_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.wall_link_runs wall_link_runs_work cmd=r permissive=true to=dog_work using=true check=
+policy app.wall_post_held wall_post_held_heal cmd=r permissive=true to=dog_heal using=true check=
 policy app.wall_post_held wall_post_held_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.wall_post_removed wall_post_removed_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.wall_post_rules wall_post_rules_heal cmd=r permissive=true to=dog_heal using=true check=
@@ -5411,7 +5442,7 @@ trigger app.gh_decisions enabled=A CREATE TRIGGER gh_decisions_guard BEFORE UPDA
 trigger app.gh_decisions enabled=A CREATE TRIGGER gh_decisions_log AFTER INSERT ON app.gh_decisions FOR EACH ROW EXECUTE FUNCTION app.log_queue_decision()
 trigger app.heal_appeals enabled=O CREATE TRIGGER route_on_appeal AFTER INSERT OR UPDATE OF status ON app.heal_appeals FOR EACH ROW EXECUTE FUNCTION app.route_on_appeal()
 trigger app.heal_fingerprints enabled=O CREATE TRIGGER heal_fp_effect BEFORE INSERT OR UPDATE ON app.heal_fingerprints FOR EACH ROW EXECUTE FUNCTION app.heal_fp_effect()
-trigger app.heal_fingerprints enabled=O CREATE TRIGGER threat_on_fingerprint AFTER INSERT OR UPDATE OF status ON app.heal_fingerprints FOR EACH ROW EXECUTE FUNCTION app.threat_on_fingerprint()
+trigger app.heal_fingerprints enabled=O CREATE TRIGGER threat_on_fingerprint AFTER INSERT OR UPDATE OF status, effect ON app.heal_fingerprints FOR EACH ROW EXECUTE FUNCTION app.threat_on_fingerprint()
 trigger app.heal_incidents enabled=O CREATE TRIGGER heal_incident_forget BEFORE UPDATE ON app.heal_incidents FOR EACH ROW EXECUTE FUNCTION app.heal_incident_forget()
 trigger app.heal_incidents enabled=O CREATE TRIGGER route_on_incident AFTER UPDATE OF processed ON app.heal_incidents FOR EACH ROW EXECUTE FUNCTION app.route_on_incident()
 trigger app.heal_incidents enabled=O CREATE TRIGGER route_on_incident_new AFTER INSERT ON app.heal_incidents FOR EACH ROW EXECUTE FUNCTION app.route_on_incident_new()

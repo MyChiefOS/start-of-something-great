@@ -275,6 +275,9 @@ const DEFINERS = {
   'app.heal_fp_effect()': { owner: 'dog_heal', callers: '' },
   'app.heal_item(text, uuid)': { owner: 'dog_heal', callers: '' },
   'app.heal_det_rules(text, uuid, text)': { owner: 'dog_heal', callers: '' },
+  'app.heal_auto_spans(text, uuid, text, text[])': { owner: 'dog_heal', callers: '' },
+  'app.heal_hold_release(uuid)': { owner: 'dog_heal', callers: '' },
+  'app.heal_holds_ended()': { owner: 'dog_heal', callers: '' },
   'app.heal_layers(text, uuid)': { owner: 'dog_heal', callers: '' },
   'app.heal_auto_intake()': { owner: 'dog_heal', callers: '' },
   'app.heal_auto_retract()': { owner: 'dog_heal', callers: '' },
@@ -795,7 +798,7 @@ const DEFINERS = {
   'app.route_on_tl()': { owner: 'dog_owner', callers: '' },
   // 099, the Wall on posts: its gate and log (triggers on posts), the flags it reads, the restore after a false-positive
   // verdict (a trigger on wall_reviews), and the author's own refusal, which the site reads.
-  'app.wall_post_flags(text, uuid, uuid)': { owner: 'dog_owner', callers: '' },
+  'app.wall_post_flags(text, uuid, uuid)': { owner: 'dog_owner', callers: 'dog_heal' }, // 117: the healer's release of a W52b-held post
   'app.wall_post_gate()': { owner: 'dog_owner', callers: '' },
   'app.wall_post_log()': { owner: 'dog_owner', callers: '' },
   'app.wall_post_restore()': { owner: 'dog_owner', callers: '' },
@@ -806,7 +809,7 @@ const DEFINERS = {
   'app.oversight_note_retry(text)': { owner: 'dog_work', callers: ['dog_app', ''] },
   // 099, the third review: a post the Wall held, released or removed on Second Look's answer (dog_work's
   // sl_item_decide calls it), and the timer's daily alert on holds over 24 hours.
-  'app.wall_post_held_decide(uuid, text)': { owner: 'dog_owner', callers: 'dog_work' },
+  'app.wall_post_held_decide(uuid, text)': { owner: 'dog_owner', callers: 'dog_heal,dog_work' }, // 117: and the healer, when a hold ends
   'app.wall_post_held_check()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.wall_post_is_held(uuid)': { owner: 'dog_owner', callers: 'dog_app,dog_delegate' },
   'app.advisor_take(text)': { owner: 'dog_owner', callers: 'dog_app' },
