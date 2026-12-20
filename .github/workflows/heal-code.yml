@@ -3,7 +3,8 @@
 # Every hour, after each CodeQL run on main, or by hand:
 #   1. Lists the open weaknesses (scripts/heal-findings.js): GitHub's open CodeQL alerts and Semgrep's registry
 #      security rules. A dismissed alert, or a "nosemgrep" comment a person wrote, is an accepted risk and is skipped.
-#   2. Takes the most severe one not already being fixed; one the models couldn't fix is tried again next hour.
+#   2. Takes the finding tried least recently (never-tried first, then most severe), not already being fixed: one the
+#      models can't fix yet doesn't hold up the others; every run moves on, and it comes round again.
 #   3. The site writes the patch (Qwen3 Coder Next) and a second model from another vendor reviews it (Mistral Large 4),
 #      through api/patch.js (this workflow's GitHub identity token; no model key in GitHub). scripts/heal-patch.js.
 #   4. For a Semgrep finding, Semgrep runs again: the finding must be gone.
@@ -34,7 +35,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      contents: write # only to push the heal/code-... branch
+      contents: write # only to push the heal/code-... branch and its heal-tried-... tag
       pull-requests: write
       actions: write # only to start the Heal gate and the checks on it
       security-events: read # the open CodeQL alerts
@@ -57,19 +58,22 @@ jobs:
           node scripts/heal-findings.js "$RUNNER_TEMP/codeql.json" "$RUNNER_TEMP/semgrep.json" > "$RUNNER_TEMP/findings.json"
           echo "fixable: $(jq '.fixable | length' "$RUNNER_TEMP/findings.json"); not fixable automatically: $(jq '.not_fixable | length' "$RUNNER_TEMP/findings.json")"
           jq -r '.not_fixable[] | "::warning::not patched automatically (protected file): \(.rule) in \(.path)"' "$RUNNER_TEMP/findings.json"
-      - name: Pick the most severe one not already being fixed
+      - name: Pick the one tried least recently (never-tried first, then most severe), not already being fixed
         id: pick
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           open=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --label heal --json headRefName --jq '[.[].headRefName] | join(" ")')
-          id=""
-          for f in $(jq -r '.fixable[].id' "$RUNNER_TEMP/findings.json"); do
-            case " $open " in *"heal/code-$f "*) continue ;; esac
-            id=$f; break
-          done
+          # Each try leaves a tag heal-tried-<id>-<UTC time>; the latest per finding says when it was last tried.
+          git ls-remote --tags origin 'heal-tried-*' | sed 's|.*refs/tags/heal-tried-||' > "$RUNNER_TEMP/tried.txt" || true
+          id=$(jq -r '.fixable[].id' "$RUNNER_TEMP/findings.json" | awk -v open=" $open " -v f="$RUNNER_TEMP/tried.txt" '
+            BEGIN { while ((getline l < f) > 0) { n = split(l, p, "-"); t = p[n]; k = substr(l, 1, length(l) - length(t) - 1); if (t > last[k]) last[k] = t } }
+            { if (index(open, " heal/code-" $0 " ")) next; print (($0 in last) ? last[$0] : "0") " " NR " " $0 }' | sort -k1,1 -k2,2n | head -1 | cut -d' ' -f3)
           echo "id=$id" >> "$GITHUB_OUTPUT"
-          [ -n "$id" ] && jq --arg id "$id" '.fixable[] | select(.id == $id)' "$RUNNER_TEMP/findings.json" > "$RUNNER_TEMP/finding.json" || echo "nothing new to fix"
+          if [ -n "$id" ]; then
+            jq --arg id "$id" '.fixable[] | select(.id == $id)' "$RUNNER_TEMP/findings.json" > "$RUNNER_TEMP/finding.json"
+            t="heal-tried-$id-$(date -u +%Y%m%d%H%M%S)"; git tag "$t" && git push origin "refs/tags/$t"
+          else echo "nothing to fix"; fi
       - name: Write and review the patch
         id: patch
         if: steps.pick.outputs.id != ''
