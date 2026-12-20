@@ -459,6 +459,10 @@
     {
       "version": "115_agents_act",
       "sha256": "676e589c403b921a6c5c0419bcf846e7af9214bbc5bc614c3fbb9346af62ec4e"
+    },
+    {
+      "version": "116_patch_calls",
+      "sha256": "73f566ddf26062f6ba5f6d5f00c7778626d4f443a45e0a071d3d286ea3797507"
     }
   ]
 }

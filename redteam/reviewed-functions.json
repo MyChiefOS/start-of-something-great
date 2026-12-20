@@ -387,5 +387,9 @@
   "advisor_take": {
     "kind": "a counter",
     "why": "It only counts the AI advisors' calls today and says whether one more fits under the daily cap (114). Anyone posting already triggers it; it reads and returns nothing else, and a false only means the post goes to JEVs without the advisors."
+  },
+  "patch_take": {
+    "kind": "a counter",
+    "why": "It records a GitHub token's ID once and says whether one more patch call fits under the daily cap of 300 (116). Only api/patch.js calls it, after GitHub's signature and the Heal code workflow on main are proven; it returns only true or false."
   }
 }

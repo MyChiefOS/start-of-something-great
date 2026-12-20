@@ -1,0 +1,79 @@
+# The check after an automatic fix deploys, and its rollback (Aaron, Dec 20: fixes "100% automated and promoted to
+# production"). On every push to main whose commit is an automatic fix (the Heal gate's merge, "Automatic fix ..."):
+# waits for its production deployment, then checks the live site (the home page, /api/status, /api/ready) three times.
+# If the deployment fails or the site doesn't answer, it reverts that commit on a heal/revert-... branch as a pull
+# request labeled "heal"; the Heal gate tests and merges the revert like any fix. A failed revert is not reverted
+# again: this run fails, and GitHub alerts.
+name: Heal verify
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository_id == 1418125608 && startsWith(github.event.head_commit.message, 'Automatic fix ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # only to push the heal/revert-... branch
+      pull-requests: write
+      actions: write # only to start the Heal gate and the checks on it
+      deployments: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 2
+      - name: Wait for the production deployment
+        id: deploy
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          state=none
+          for i in $(seq 1 40); do
+            id=$(gh api "repos/$GITHUB_REPOSITORY/deployments?sha=$GITHUB_SHA&environment=Production" --jq '.[0].id // empty')
+            if [ -n "$id" ]; then
+              state=$(gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" --jq '.[0].state // "pending"')
+              case "$state" in success|failure|error) break ;; esac
+            fi
+            sleep 30
+          done
+          echo "deployment: $state"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+      - name: Check the live site
+        id: live
+        if: steps.deploy.outputs.state == 'success'
+        run: |
+          ok=1
+          for path in / /api/status /api/ready; do
+            good=0
+            for t in 1 2 3; do
+              code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "https://dayonegreat.com$path") || code=000
+              if [ "$code" = 200 ]; then good=1; break; fi
+              sleep 20
+            done
+            echo "$path: $code"
+            [ "$good" = 1 ] || ok=0
+          done
+          echo "ok=$ok" >> "$GITHUB_OUTPUT"
+      - name: Revert the fix (it broke the deployment or the live site)
+        if: steps.deploy.outputs.state != 'success' || steps.live.outputs.ok != '1'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          case "$MSG" in "Automatic fix revert-"*) echo "::error::an automatic revert failed its own check; not reverting again"; exit 1 ;; esac
+          short=$(git rev-parse --short HEAD)
+          branch="heal/revert-$short"
+          git switch -c "$branch"
+          git -c user.name="healer" -c user.email="healer@users.noreply.github.com" revert --no-edit HEAD
+          git push origin "$branch"
+          printf 'Automatic rollback of %s: deployment %s, live check %s.\n\nIt merges itself when the Heal gate and the required checks pass (CHARTER.md section 2, Aaron, Dec 20).\n' \
+            "$short" "${{ steps.deploy.outputs.state }}" "${{ steps.live.outputs.ok || 'not run' }}" > "$RUNNER_TEMP/body.md"
+          gh pr create --base main --head "$branch" --label heal --title "Revert automatic fix $short" --body-file "$RUNNER_TEMP/body.md"
+          gh workflow run heal-gate.yml --ref "$branch"
+          gh workflow run checks.yml --ref "$branch"
+          echo "::warning::reverted $short"

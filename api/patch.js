@@ -1,0 +1,70 @@
+// POST /api/patch: the automatic patch writer and reviewer (oversight/patcher.js), for one caller only: the Heal code
+// workflow (.github/workflows/heal-code.yml) on main, proven by its GitHub identity token (the same verifier the
+// Supabase functions use: signature, issuer, audience, repository, owner, branch, workflow, event, age). Each token is
+// used once and calls are capped a day (app.patch_take, migration 116). The models are reached through the Vercel AI
+// Gateway with this deployment's own Vercel identity token, so GitHub holds no model key (Aaron, Dec 20, 2026: "use
+// Qwen or Mistrial ... I needed to to be automated"). Body: {"mode":"write"|"review", "finding", "files"|"diff"}.
+'use strict';
+
+const db = require('../db');
+const sitekeys = require('../db/sitekeys');
+const patcher = require('../oversight/patcher');
+
+const AUDIENCE = 'https://dayonegreat.com/api/patch';
+const WORKFLOW = '.github/workflows/heal-code.yml';
+const EVENTS = ['schedule', 'workflow_dispatch', 'workflow_run'];
+const MAX_BODY = 200_000;
+
+function reply(res, code, body) {
+  res.statusCode = code;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(body));
+}
+async function readJson(req) {
+  if (String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') return null;
+  let s;
+  if (req.body !== undefined && req.body !== null) s = Buffer.isBuffer(req.body) || typeof req.body === 'string' ? String(req.body) : JSON.stringify(req.body);
+  else {
+    let size = 0; const chunks = [];
+    for await (const ch of req) { size += ch.length; if (size > MAX_BODY) return null; chunks.push(ch); }
+    s = Buffer.concat(chunks).toString('utf8');
+  }
+  if (Buffer.byteLength(s) > MAX_BODY) return null;
+  try { const x = JSON.parse(s); return x && typeof x === 'object' && !Array.isArray(x) ? x : null; } catch { return null; }
+}
+
+async function handle(req, res, run, { verify = null, gatewayToken = null, fetchImpl = globalThis.fetch } = {}) {
+  // The site's own Vercel token is read (checked) for the gateway, then taken off the request (M3).
+  const site = gatewayToken ? gatewayToken() : sitekeys.verifiedToken(req);
+  sitekeys.takeToken(req);
+  if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return reply(res, 405, { error: 'POST only' }); }
+  const auth = String(req.headers.authorization || '');
+  const gh = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+  let claims;
+  try {
+    const check = verify || (await import('../supabase/functions/_shared/github-oidc.mjs')).verify;
+    claims = await check(gh, { audience: AUDIENCE, workflow: WORKFLOW, events: EVENTS });
+  } catch { return reply(res, 401, { error: 'not the Heal code workflow on main' }); }
+  if (!run) return reply(res, 503, { error: 'database not configured' });
+  const body = await readJson(req);
+  if (!body || !['write', 'review'].includes(body.mode)) return reply(res, 400, { error: 'bad request' });
+  let ok = false;
+  try { [{ ok }] = await run({ actor: 'anon' }, (t) => t`select app.patch_take(${String(claims.jti)}, ${body.mode}) as ok`); } catch { ok = false; }
+  if (!ok) return reply(res, 429, { error: 'token already used or the daily cap is reached' });
+  const token = await site;
+  if (!token) return reply(res, 503, { error: 'the site\'s identity token is not available' });
+  const out = body.mode === 'write' ? await patcher.write(body, { token, fetchImpl }) : await patcher.review(body, { token, fetchImpl });
+  return reply(res, out.error ? 422 : 200, out);
+}
+
+module.exports = async (req, res) => {
+  try {
+    await handle(req, res, db.configured() ? db.run : null);
+  } catch {
+    if (!res.headersSent) reply(res, 500, { error: 'Something went wrong.' });
+  }
+};
+module.exports.handle = handle;
+module.exports.AUDIENCE = AUDIENCE;
+module.exports = require('../db').entry(module.exports);

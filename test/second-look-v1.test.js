@@ -155,7 +155,12 @@ test("the identity token goes only to Vercel's own AI Gateway, at one fixed addr
     assert.ok(!/peekToken/.test(src2), f + ' reads the raw token');
     if (/verifiedToken|tokenCheck/.test(src2)) uses.push(f);
   }
-  assert.deepStrictEqual(uses.sort(), ['cron.js', 'feed.js', 'ready.js']);
+  // Dec 20: the automatic patch writer (api/patch.js -> oversight/patcher.js) too, to the same address, never redirected.
+  assert.deepStrictEqual(uses.sort(), ['cron.js', 'feed.js', 'patch.js', 'ready.js']);
+  const pt = fs.readFileSync(path.join(__dirname, '..', 'oversight', 'patcher.js'), 'utf8');
+  assert.strictEqual(pt.match(/'https:\/\//g), null, 'no address of its own (only the shared GATEWAY)');
+  assert.match(pt, /gatewayCall\(fetchImpl, GATEWAY, post\(token, body\)/);
+  assert.match(pt, /method: 'POST', redirect: 'error'/);
 });
 
 // ---- Against a database ----
