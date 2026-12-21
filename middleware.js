@@ -12,13 +12,14 @@ export const config = { runtime: 'nodejs', matcher: ['/((?!.*\\.(?:css|js|mjs|pn
 const LIST = '/api/work/wall_edge';
 // Refreshed in the background (083 review): a request never waits for it; until the first answer the list is empty
 // and every rule but the country only logs.
-let list = { at: 0, addresses: [], since: null };
+let list = { at: 0, addresses: [], scoreAddresses: [], since: null };
 function refresh(origin) {
   if (Date.now() - list.at < 600000) return;
   list.at = Date.now();
   waitUntil(fetch(origin + LIST, { headers: { 'x-wall-internal': '1' }, signal: AbortSignal.timeout(3000) })
     .then((r) => (r.status === 200 ? r.json() : null))
-    .then((b) => { if (b && Array.isArray(b.addresses)) list = { at: list.at, addresses: b.addresses.slice(0, 100000).map(String), since: b.firewall_since || null }; })
+    .then((b) => { if (b && Array.isArray(b.addresses)) list = { at: list.at, addresses: b.addresses.slice(0, 100000).map(String),
+      scoreAddresses: Array.isArray(b.score_addresses) ? b.score_addresses.slice(0, 20000).map(String) : [], since: b.firewall_since || null }; })
     .catch(() => { /* keep the last list */ }));
 }
 
@@ -76,7 +77,7 @@ export default async function middleware(request) {
       ip: ipAddress(request) || '', country: (geolocation(request) || {}).country || '', headers,
       body: reqBody.toString('utf8'), bodyBytes: reqBody, contentType: request.headers.get('content-type') || '' };
     refresh(url.origin);
-    const d = firewall.decide(req, { badAddresses: list.addresses, since: list.since });
+    const d = firewall.decide(req, { badAddresses: list.addresses, scoreAddresses: list.scoreAddresses, since: list.since });
     if (d.action === 'allow') return pass(request, why);
     // One line per hit for the runtime log and the digest: the rule, what kind, and whether it was enforced. No address
     // or path is written out (people's data stays out of logs).

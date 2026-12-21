@@ -414,5 +414,6 @@ test('WOP13: spam selling followers or likes is removed at once; honest posts ne
 test('WOP14: only precise injection rules and likely spam hold a post; the broad phrase rule W07b only flags (it caught an honest golden line)', async () => {
   const rows = await q(`select rule from app.wall_post_rules where effect = 'hold' order by rule`);
   // 117: W52b, a fingerprint from the healer's automatic two-signal incidents, holds too (it never removes).
-  assert.deepStrictEqual(rows.map((x) => x.rule), ['W29', 'W45b', 'W52b', 'W60', 'W61', 'W62']);
+  // 123: W63, a link Google Web Risk lists, and W63b, a link whose check was still running, hold too (never remove).
+  assert.deepStrictEqual(rows.map((x) => x.rule), ['W29', 'W45b', 'W52b', 'W60', 'W61', 'W62', 'W63', 'W63b']);
 });

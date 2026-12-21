@@ -1482,6 +1482,26 @@ constraint app.watchtower_settings watchtower_settings_spam_floor_check CHECK ((
 constraint app.watchtower_settings watchtower_settings_spam_multiplier_check CHECK (((spam_multiplier >= 1) AND (spam_multiplier <= 100)))
 constraint app.watchtower_settings watchtower_settings_swarm_agents_per_day_check CHECK (((swarm_agents_per_day >= 2) AND (swarm_agents_per_day <= 1000)))
 constraint app.watchtower_settings watchtower_settings_wall_flags_per_day_check CHECK (((wall_flags_per_day >= 1) AND (wall_flags_per_day <= 1000)))
+constraint app.webrisk_actor_calls webrisk_actor_calls_actor_check CHECK (((char_length(actor) = 64) AND (actor ~ '^[0-9a-f]{64}$'::text)))
+constraint app.webrisk_actor_calls webrisk_actor_calls_calls_check CHECK (((calls >= 0) AND (calls <= 200)))
+constraint app.webrisk_actor_calls webrisk_actor_calls_day_actor_key UNIQUE (day, actor)
+constraint app.webrisk_actor_calls webrisk_actor_calls_pkey PRIMARY KEY (id)
+constraint app.webrisk_cache webrisk_cache_key_check CHECK (((char_length(key) >= 10) AND (char_length(key) <= 2000)))
+constraint app.webrisk_cache webrisk_cache_key_key UNIQUE (key)
+constraint app.webrisk_cache webrisk_cache_pkey PRIMARY KEY (id)
+constraint app.webrisk_cache webrisk_cache_threat_check CHECK ((threat = ANY (ARRAY['MALWARE'::text, 'SOCIAL_ENGINEERING'::text, 'UNWANTED_SOFTWARE'::text])))
+constraint app.webrisk_cache webrisk_cache_verdict_check CHECK ((verdict = ANY (ARRAY['pending'::text, 'listed'::text, 'clean'::text, 'unchecked'::text])))
+constraint app.webrisk_calls webrisk_calls_cached_check CHECK (((cached >= 0) AND (cached <= 100000000)))
+constraint app.webrisk_calls webrisk_calls_calls_check CHECK (((calls >= 0) AND (calls <= 50000)))
+constraint app.webrisk_calls webrisk_calls_capped_check CHECK (((capped >= 0) AND (capped <= 100000000)))
+constraint app.webrisk_calls webrisk_calls_clean_check CHECK (((clean >= 0) AND (clean <= 50000)))
+constraint app.webrisk_calls webrisk_calls_errors_check CHECK (((errors >= 0) AND (errors <= 50000)))
+constraint app.webrisk_calls webrisk_calls_listed_check CHECK (((listed >= 0) AND (listed <= 50000)))
+constraint app.webrisk_calls webrisk_calls_month_check CHECK ((EXTRACT(day FROM month) = (1)::numeric))
+constraint app.webrisk_calls webrisk_calls_month_key UNIQUE (month)
+constraint app.webrisk_calls webrisk_calls_not_checked_check CHECK (((not_checked >= 0) AND (not_checked <= 50000)))
+constraint app.webrisk_calls webrisk_calls_over_budget_check CHECK (((over_budget >= 0) AND (over_budget <= 100000000)))
+constraint app.webrisk_calls webrisk_calls_pkey PRIMARY KEY (id)
 constraint app.wiki_entries wiki_entries_cwe_check CHECK (((char_length(cwe) <= 9) AND (cwe ~ '^CWE-[0-9]{1,5}$'::text)))
 constraint app.wiki_entries wiki_entries_ident_check CHECK (((char_length(ident) <= 24) AND (ident ~ '^(CVE-[0-9]{4}-[0-9]{4,7}|CWE-[0-9]{1,5}|API[0-9]{1,2}:20[0-9]{2}|V[0-9]{1,2}(\.[0-9]{1,2}){0,2})$'::text)))
 constraint app.wiki_entries wiki_entries_pkey PRIMARY KEY (id)
@@ -1499,7 +1519,7 @@ constraint app.wiki_indicators wiki_indicators_check CHECK ( CASE kind WHEN 'ip'
 constraint app.wiki_indicators wiki_indicators_kind_check CHECK ((kind = ANY (ARRAY['ip'::text, 'cidr'::text, 'cidr6'::text, 'domain'::text, 'url'::text, 'sha256'::text, 'injection'::text, 'injection_flag'::text])))
 constraint app.wiki_indicators wiki_indicators_pkey PRIMARY KEY (id)
 constraint app.wiki_indicators wiki_indicators_ref_check CHECK (((char_length(ref) <= 60) AND (ref ~ '^[A-Za-z0-9 ._:/-]*$'::text)))
-constraint app.wiki_indicators wiki_indicators_source_check CHECK ((source = ANY (ARRAY['feodo'::text, 'spamhaus'::text, 'certpl'::text, 'phishtank'::text, 'et'::text, 'cins'::text, 'eset'::text, 'urlhaus'::text, 'threatfox'::text, 'malwarebazaar'::text, 'reference'::text])))
+constraint app.wiki_indicators wiki_indicators_source_check CHECK ((source = ANY (ARRAY['feodo'::text, 'spamhaus'::text, 'certpl'::text, 'phishtank'::text, 'et'::text, 'cins'::text, 'eset'::text, 'urlhaus'::text, 'threatfox'::text, 'malwarebazaar'::text, 'abuseipdb'::text, 'reference'::text])))
 constraint app.wiki_indicators wiki_indicators_value_check CHECK (((char_length(value) >= 6) AND (char_length(value) <= 500)))
 constraint app.wiki_indicators wiki_indicators_version_id_fkey FOREIGN KEY (version_id) REFERENCES app.wiki_versions(id) ON DELETE CASCADE
 constraint app.wiki_indicators wiki_indicators_version_id_kind_value_key UNIQUE (version_id, kind, value)
@@ -2438,6 +2458,19 @@ default app.watchtower_settings.spam_floor = 20
 default app.watchtower_settings.spam_multiplier = 5
 default app.watchtower_settings.swarm_agents_per_day = 5
 default app.watchtower_settings.wall_flags_per_day = 3
+default app.webrisk_actor_calls.calls = 0
+default app.webrisk_actor_calls.id = app.uuid_v7()
+default app.webrisk_cache.checked_at = now()
+default app.webrisk_cache.id = app.uuid_v7()
+default app.webrisk_calls.cached = 0
+default app.webrisk_calls.calls = 0
+default app.webrisk_calls.capped = 0
+default app.webrisk_calls.clean = 0
+default app.webrisk_calls.errors = 0
+default app.webrisk_calls.id = app.uuid_v7()
+default app.webrisk_calls.listed = 0
+default app.webrisk_calls.not_checked = 0
+default app.webrisk_calls.over_budget = 0
 default app.wiki_entries.id = app.uuid_v7()
 default app.wiki_entries.kev = false
 default app.wiki_feed_counts.checked_at = now()
@@ -3247,22 +3280,22 @@ function app.wall_code_flags(p_path text, p_added text, p_task text) owner=dog_o
 function app.wall_decide(p_flags jsonb) owner=dog_owner execute=dog_owner,dog_work language=sql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=9405808c547e78a11a906a2b21bf6800
 function app.wall_decisions_append_only() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=trigger body_md5=fa85897676c14290138e725a173530c0
 function app.wall_deobfuscate(p_text text) owner=dog_owner execute=dog_owner language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=fd91a742776670676383df53ccf83a69
-function app.wall_edge_addresses() owner=dog_work execute=dog_work,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=a1533fa13e8b108ec2e6a1af44a0aa23
+function app.wall_edge_addresses() owner=dog_work execute=dog_work,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=e27000a272915329d70080b7b901715f
 function app.wall_failopen_claim(p_n integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(id uuid, kind text, body text) body_md5=d5a0cbcf69404c812e202b64923ec1a3
 function app.wall_failopen_note(p_why text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=f850dca853c2b09a2a1fcdf7136d702c
 function app.wall_failopen_queue() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=b6aa3121b3c5d71dc0e7b7c02930a1a8
 function app.wall_failopen_record(p_id uuid, p_finding text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=f27a1a57f764f0aa1bd87363621df531
 function app.wall_files_flags(p_task uuid, p_files jsonb) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=e1780776a4759ad14160ca07d057c51c
 function app.wall_gate() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=ab0e4176b368141d1184eb1090e64cf4
-function app.wall_intel_flags(p_text text, p_path text) owner=dog_owner execute=dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=49a805e4cd663b60102db15d9a73cd34
-function app.wall_intel_flags_wiki(p_text text, p_path text) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=a812a7488c12e88f6ccd5538c2ab68ff
-function app.wall_link_check(p_url text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=eb9f367e83f382382c64adf7e851170e
+function app.wall_intel_flags(p_text text, p_path text) owner=dog_owner execute=dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=fb74ca11aa4bc41d4ece130cf38de13a
+function app.wall_intel_flags_wiki(p_text text, p_path text) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=9d464f165feb49c1a22566fa8a980710
+function app.wall_link_check(p_url text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=18a28e0e43f500c3171767e8b6672e08
 function app.wall_link_waiting(p_sub uuid) owner=dog_owner execute=dog_owner,dog_work language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=660eba67ebc390b3dc5c2522ccabc8f3
 function app.wall_links_record(p jsonb) owner=dog_owner execute=dog_owner,dog_ghsync language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=9c8570820b3ad186f3d970de92c4ed08
 function app.wall_links_wanted(p_n integer) owner=dog_owner execute=dog_owner,dog_ghsync language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=TABLE(id uuid, url text) body_md5=c03e783908891f9d26adc1e2863905cd
 function app.wall_log(p_limit integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=308eb9dbb31ca741c29a844c477da571
 function app.wall_metadata_address(p_lower text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=d44431450f5444b896ff74cc7c1a0ec9
-function app.wall_post_flags(p_text text, p_member uuid, p_agent uuid) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=8b3c27b76468047de47eb4e3f96edb83
+function app.wall_post_flags(p_text text, p_member uuid, p_agent uuid) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=3b710eddd4aca6b292d91132c963eb91
 function app.wall_post_gate() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=22057c7686caeb89c48e5ed79d336138
 function app.wall_post_held_check() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=e49d8d68f09de53a5ee07c57f8731a7e
 function app.wall_post_held_decide(p_post uuid, p_decision text) owner=dog_owner execute=dog_owner,dog_work,dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=b5339ce5a315546e1bc5d2e9548cc63c
@@ -3304,10 +3337,15 @@ function app.watch_signin(p_country text, p_net text) owner=dog_signin execute=d
 function app.watch_sweep() owner=dog_signin execute=dog_signin,dog_app,dog_timers language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=030e19df150261b17cda2fdf097e911a
 function app.watch_travel(p_session_hash text, p_place text, p_km integer, p_prev text) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=d2f9afbaa33f2700dbb23bfd7e48df05
 function app.watchtower_run() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=8bea3f779f7377da85c2a68a7c4f9258
+function app.webrisk_flags(p_text text) owner=dog_owner execute=dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=e3fda80d6bd907e4cdb9a143ac73fc5c
+function app.webrisk_pending(p_keys jsonb) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=2ae906144c7d76caed2d73c7123cc1dd
+function app.webrisk_plan(p_text text, p_actor text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=5f16803fdbd217529ddc8206c1aacd2a
+function app.webrisk_record(p jsonb) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=ce25a9047321036a25b03f05aedb9bf3
+function app.webrisk_urls(p_text text, p_max integer) owner=dog_owner execute=dog_owner language=sql volatile=i definer=false config=search_path=pg_catalog returns=TABLE(key text, url text) body_md5=de1e0962ec6e827929c4db465131f5c0
 function app.wiki_bad_package(p_eco text, p_name text, p_version text) owner=dog_owner execute=dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=2cfbb62c3f326c698a9ca0a078befa29
 function app.wiki_cidr6_ok(p text) owner=dog_owner execute=dog_owner,dog_work language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=25360c9f8eb7f3eae515f6b1a59f497a
 function app.wiki_claim() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=aa9565857dcb6203581225c98aad770a
-function app.wiki_feed_floor_check() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=28cbc853e4315e81435f27b252f2b88d
+function app.wiki_feed_floor_check() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=eab8dccd4d861505f8329f2f99db69dd
 function app.wiki_health_check() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=8baffe5ccc2857f2812c12ffdac47483
 function app.wiki_held_sources() owner=dog_work execute=dog_work,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=text[] body_md5=bb4281c7c724f5649a09e9850cf21749
 function app.wiki_never_block(p_domain text) owner=dog_owner execute=dog_owner,dog_work,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=c2a6100214bc7c94fcb68c494454cdda
@@ -3315,7 +3353,7 @@ function app.wiki_never_block_cidr(p_cidr text) owner=dog_owner execute=dog_owne
 function app.wiki_never_block_cidr6(p text) owner=dog_owner execute=dog_owner,dog_work language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=6641214103011b10754d3689f43a0110
 function app.wiki_never_block_ip(p_ip text) owner=dog_owner execute=dog_owner,dog_work language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=dd0b406de306ca1abb2100b6a50d0083
 function app.wiki_public_suffix(p_domain text) owner=dog_owner execute=dog_owner,dog_work,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=e159ab3c8658610d10c385fa3b26c2c2
-function app.wiki_record(p_claim text, p jsonb) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=bbc761c4b29bbcba9b78a22725df5ca1
+function app.wiki_record(p_claim text, p jsonb) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=12cbfa2d68b692dcfad9cf8f237ec58f
 function app.wiki_rollback() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=uuid body_md5=ef895019259a01e76c52b4e6a3b21ea4
 function app.wiki_summary() owner=dog_work execute=dog_work,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=675ff3bb358ccff18eab17784302d266
 function app.work_action_rules() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=trigger body_md5=ebd6567db52fea13ab337b1ae7748ce0
@@ -5451,6 +5489,9 @@ policy app.watch_settings watch_settings_select cmd=r permissive=true to=dog_app
 policy app.watch_settings watch_settings_signin_select cmd=r permissive=true to=dog_signin using=true check=
 policy app.watchtower_settings watchtower_settings_owner cmd=r permissive=true to=dog_owner using=true check=
 policy app.watchtower_settings watchtower_settings_work cmd=* permissive=true to=dog_work using=true check=true
+policy app.webrisk_actor_calls webrisk_actor_calls_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.webrisk_cache webrisk_cache_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.webrisk_calls webrisk_calls_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.wiki_entries wiki_entries_owner cmd=r permissive=true to=dog_owner using=true check=
 policy app.wiki_entries wiki_entries_work cmd=* permissive=true to=dog_work using=true check=true
 policy app.wiki_feed_counts wiki_feed_counts_owner cmd=* permissive=true to=dog_owner using=true check=true

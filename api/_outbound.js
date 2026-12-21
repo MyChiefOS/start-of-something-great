@@ -14,6 +14,12 @@
 //   nksagchwpyljvjiwolmp.supabase.co   our Supabase project: the key broker, the component functions, dog-pay
 //   api.osv.dev                        the dependency check (db/workjobs.js osvFlags)
 //   vercel.com                         Vercel's Blob API: the audit log's private copy (oversight/auditcopy.js, 108 AL13)
+//   webrisk.googleapis.com             Google Web Risk's Lookup API, the links in posts and work (wiki/webrisk.js, 123)
+//   api.abuseipdb.com                  AbuseIPDB's blacklist, once a day into the security wiki (wiki/sync.js, 123)
+//   services.nvd.nist.gov, www.cisa.gov, feodotracker.abuse.ch, www.spamhaus.org, hole.cert.pl, data.phishtank.com,
+//   rules.emergingthreats.net, cinsscore.com, urlhaus-api.abuse.ch, threatfox-api.abuse.ch, mb-api.abuse.ch
+//                                      the security wiki's other sources (wiki/sync.js; 123: they raised off-list alerts
+//                                      on every run; test/threat-services.test.js keeps this list in step with sync.js)
 //   and the hosts of SIEM_URL and MODEL_BACKUP_URL, when Aaron sets them (https only).
 // Left off on purpose: Amazon's email and notification hosts (email is off, Aaron Oct 30: the outbound allowlist leaves
 // Amazon's email host off) and X's (X sign-in is off): used, they still work, and they alert.
@@ -24,7 +30,9 @@
 'use strict';
 
 const HOSTS = ['dayonegreat.com', 'api.github.com', 'github.com', 'raw.githubusercontent.com', 'ai-gateway.vercel.sh', 'oidc.vercel.com',
-  'nksagchwpyljvjiwolmp.supabase.co', 'api.osv.dev', 'vercel.com'];
+  'nksagchwpyljvjiwolmp.supabase.co', 'api.osv.dev', 'vercel.com', 'webrisk.googleapis.com', 'api.abuseipdb.com',
+  'services.nvd.nist.gov', 'www.cisa.gov', 'feodotracker.abuse.ch', 'www.spamhaus.org', 'hole.cert.pl', 'data.phishtank.com', 'rules.emergingthreats.net',
+  'cinsscore.com', 'urlhaus-api.abuse.ch', 'threatfox-api.abuse.ch', 'mb-api.abuse.ch'];
 const SETTINGS = ['SIEM_URL', 'MODEL_BACKUP_URL'];
 const WARN_EVERY_MS = 3600 * 1000;
 const MAX_NAMES = 20;

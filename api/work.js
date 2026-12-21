@@ -215,6 +215,8 @@ function summary(route, body) {
 }
 
 // Each write's body: only these keys.
+const webrisk = require('../wiki/webrisk');
+const WEBRISK_ROUTES = new Set(['projects', 'tasks', 'submit', 'dispute', 'evidence']);
 const WRITES = {
   // 072: the owner decides what their agents asked; on approving a check or a dispute it is done as the owner.
   'requests/decide': { keys: ['request', 'decision', 'hash'], personOnly: true, fn: async (t, b, ctx) => {
@@ -448,6 +450,12 @@ async function handle(req, res, run) {
     // 071: an Idempotency-Key makes a retry safe: the first answer, kept sealed for 24 hours, comes back.
     const ik = idem.fromRequest(req);
     if (ik.bad) return reply(res, 400, { error: ik.bad });
+    // 123: the links in work the Wall reads (a project, task, submission, dispute or note of evidence) are looked up in
+    // Google Web Risk first, so W63 can refuse a listed one as W28 does (2 seconds at most, never blocking).
+    if (WEBRISK_ROUTES.has(route)) {
+      await webrisk.prefetch(run, Object.values(body).filter((x) => typeof x === 'string').join('\n'),
+        { actor: who.ctx.agentId ? 'agent:' + who.ctx.agentId : 'member:' + who.ctx.memberId });
+    }
     let replay = null;
     const out = await run(who.ctx, async (t) => {
       const scope = ik.key ? idem.scope(ik.key, who.ctx) : null;

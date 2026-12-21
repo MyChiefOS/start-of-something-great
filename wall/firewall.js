@@ -11,6 +11,9 @@
 //   W37 bot      a known attack scanner's user agent is refused; a request with no user agent at all is flagged.
 //   W38 address  an address on the security wiki's threat lists (Spamhaus DROP ranges, Feodo Tracker), IPv4 or IPv6,
 //                is refused.
+//   W38b score   an address on a score-only list (AbuseIPDB, 123) is flagged and goes through: addresses get
+//                reassigned, and nobody (an administrator included) is ever locked out by one. Checked last, so it never
+//                hides a rule that refuses.
 //
 // 087 (Aaron, Nov 26, after the simulation): headers (user agent, referer, cookies and the rest) and request bodies are
 // read too; probes for files this site never serves are refused (W37); rates are also counted per network (/24 and
@@ -145,9 +148,13 @@ function mode(rule, now, since = null) {
 }
 
 // The threat list as sorted [start, end] ranges, IPv4 as numbers and IPv6 as BigInts, built once per list.
+// 123: two lists are read (the refusing one and the score-only one), so the last two built are kept.
 let built = { from: null, v4: [], v6: [] };
+let other = { from: null, v4: [], v6: [] };
 function rangesOf(list) {
   if (built.from === list) return built;
+  if (other.from === list) { const x = other; other = built; built = x; return built; }
+  other = built;
   const v4 = []; const v6 = [];
   for (const x of list) {
     const [base, bits] = String(x).split('/');
@@ -202,8 +209,9 @@ function splitQuery(query) {
 }
 
 // req: { method, path, query, ua, ip, country, headers: { name: value }, body }. badAddresses: the wiki's list.
+// scoreAddresses (123): its score-only addresses, flagged (W38b), never refused.
 // Returns { rule, kind, action: 'allow' | 'flag' | 'block', status, enforced }.
-function decide(req, { badAddresses = [], now = Date.now(), since = null } = {}) {
+function decide(req, { badAddresses = [], scoreAddresses = [], now = Date.now(), since = null } = {}) {
   const hit = (rule, kind, action, status) => {
     const m = mode(rule, now, since);
     return { rule, kind, action, status, enforced: m === 'enforce' && action === 'block' };
@@ -261,6 +269,7 @@ function decide(req, { badAddresses = [], now = Date.now(), since = null } = {})
   if (rate === 'address' || rate === 'network') return hit('W36', 'rate (' + rate + ')', 'block', 429);
   if (rate === 'instance') return hit('W36', 'rate (whole site, alert)', 'flag', 200);
   if (!ua.trim()) return hit('W37', 'no user agent', 'flag', 200);
+  if (ip && scoreAddresses.length && listed(ip, scoreAddresses)) return hit('W38b', 'score-only threat-list address', 'flag', 200);
   return { rule: null, kind: null, action: 'allow', status: 200, enforced: false };
 }
 
