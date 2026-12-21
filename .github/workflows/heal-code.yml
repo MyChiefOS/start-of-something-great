@@ -1,6 +1,10 @@
 # Weaknesses fixed in code, automatically (Aaron, Dec 20, 2026: "once a weakness is found related to a risk that I did
 # not [accept]. I want it fixed. That mean I want a patch coded and deployed automated ... use Qwen or Mistrial").
 # Every hour, after each CodeQL run on main, or by hand:
+#   0. Sweeps the open fix pull requests first (scripts/heal-queue.js; Dec 21, #203 to #215 piled up): a failed one is
+#      closed with its reason, a cancelled or flaked gate run gets one more, and any with no progress for 24 hours is
+#      closed. No second pull request for a finding with one open, nor for another alert with the same rule in the
+#      same file (#214 and #215).
 #   1. Lists the open weaknesses (scripts/heal-findings.js): GitHub's open CodeQL alerts and Semgrep's registry
 #      security rules. A dismissed alert, or a "nosemgrep" comment a person wrote, is an accepted risk and is skipped.
 #   2. Takes the finding tried least recently (never-tried first, then most severe), not already being fixed: one the
@@ -49,6 +53,10 @@ jobs:
           node-version: '22'
       - name: Install locked dependencies (no install scripts)
         run: npm ci --ignore-scripts
+      - name: Sweep the open fix pull requests (close the failed and the stalled; one more run on a flake)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/heal-queue.js sweep > "$RUNNER_TEMP/open.json"
       - name: List the open weaknesses
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -65,12 +73,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set +e
-          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --label heal --json headRefName --jq '[.[].headRefName] | join(" ")')
           # Each try leaves a tag heal-tried-<id>-<UTC time>; never-tried first, then the one tried longest ago.
           git ls-remote --tags origin 'heal-tried-*' | sed 's|.*refs/tags/heal-tried-||' > "$RUNNER_TEMP/tried.txt"
-          jq -r '.fixable[].id' "$RUNNER_TEMP/findings.json" | awk -v open=" $open " -v f="$RUNNER_TEMP/tried.txt" '
+          # Not a finding with an open fix, nor the same rule in the same file as one (scripts/heal-queue.js filter).
+          node scripts/heal-queue.js filter "$RUNNER_TEMP/findings.json" "$RUNNER_TEMP/open.json" | awk -v f="$RUNNER_TEMP/tried.txt" '
             BEGIN { while ((getline l < f) > 0) { n = split(l, p, "-"); t = p[n]; k = substr(l, 1, length(l) - length(t) - 1); if (t > last[k]) last[k] = t } }
-            { if (index(open, " heal/code-" $0 " ")) next; print (($0 in last) ? last[$0] : "0") " " NR " " $0 }' | sort -k1,1 -k2,2n | cut -d' ' -f3 | head -5 > "$RUNNER_TEMP/order.txt"
+            { print (($0 in last) ? last[$0] : "0") " " NR " " $0 }' | sort -k1,1 -k2,2n | cut -d' ' -f3 | head -5 > "$RUNNER_TEMP/order.txt"
           [ -s "$RUNNER_TEMP/order.txt" ] || { echo "nothing to fix"; exit 0; }
           gh label create heal --color 0e8a16 --description "The system's own fixes" 2>/dev/null || true
           export HEAL_DEADLINE=$(( ($(date +%s) + 40 * 60) * 1000 )) # scripts/heal-patch.js cuts every call to it

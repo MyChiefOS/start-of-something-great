@@ -1,10 +1,15 @@
 # The healer's patch gate for code (096; Aaron, Nov 27: "We need automated patch testing to ensure the patch does not
 # break anything"). On a healer pull request (branch heal/..., or labelled "heal"): the full suite, the assurance suite,
-# the honest-corpus check and the incident's regression tests. If any fails, the pull request is put back to draft, so
-# it can't be marked ready until all pass. When every check passes, the system's own fix merges itself (Aaron, Dec 20:
+# the honest-corpus check and the incident's regression tests. When every check passes, the system's own fix merges itself (Aaron, Dec 20:
 # "Patching and Fixes should be 100% automated and promoted to production"): only a heal/ branch this repository's
 # workflows opened, changing only the files a fix may change (scripts/autofix-guard.js), after the required "checks"
 # job passed on the same commit. Heal verify (heal-verify.yml) checks the live site after it deploys and reverts it if not.
+# Any failure closes the fix (Dec 21: #203 to #215 piled up open, because only a refused CodeQL proof closed one): the
+# comment starts "Closed by the Heal gate:" and names the failing test or check and its error, under 500 characters, so
+# Heal code's next try sends it to the writer (scripts/heal-verdict.js). An infrastructure flake (a runner shutdown, a
+# network error, a package mirror that refused) gets one more run instead: of the gate, or of the checks or CodeQL it
+# waits on. A fix GitHub refuses to merge after every check passed is held and said once; Heal code's hourly sweep
+# (scripts/heal-queue.js) closes any heal PR with no progress for 24 hours, and cancelled or timed-out gate runs.
 name: Heal gate
 
 on:
@@ -17,20 +22,21 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: heal-gate-${{ github.ref }}
+  group: heal-gate-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
-  gate:
+  # The fix's own code runs here, and this job's token can only read (Dec 21 review): a fix whose test writes to
+  # $GITHUB_ENV or rewrites a script can't reach a token, because the job that holds one never runs the fix's files.
+  test:
     permissions:
-      contents: write # only to merge a fix that passed every check
-      pull-requests: write
-      actions: write # only to start the checks on the fix's branch
-      checks: read
-      security-events: read # only to compare the fix's CodeQL alerts with main's
-    if: startsWith(github.head_ref, 'heal/') || contains(github.event.pull_request.labels.*.name, 'heal') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'heal/'))
+      contents: read
+    outputs:
+      steps: ${{ toJSON(steps) }} # the decide job reads each step's outcome (scripts/heal-verdict.js)
+      sha: ${{ steps.tested.outputs.sha }}
+    if: github.repository_id == 1418125608 && (startsWith(github.head_ref, 'heal/') || contains(github.event.pull_request.labels.*.name, 'heal') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'heal/')))
     runs-on: ubuntu-24.04
-    timeout-minutes: 120 # the tests, up to 40 minutes for the required checks, up to 30 for CodeQL on a code fix
+    timeout-minutes: 90
     services:
       postgres:
         image: postgres:17.6@sha256:00bc86618629af00d2937fdc5a5d63db3ff8450acf52f0636ec813c7f4902929
@@ -41,6 +47,9 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 15
     env:
       TEST_DATABASE_URL: postgres://postgres@localhost:5432/postgres
+    defaults:
+      run:
+        shell: bash # -eo pipefail: a step whose output goes through tee still fails when its command fails
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -50,10 +59,13 @@ jobs:
         with:
           node-version: '22'
       - name: Install locked dependencies (no install scripts)
-        run: npm ci --ignore-scripts
+        id: install
+        run: npm ci --ignore-scripts 2>&1 | tee "$RUNNER_TEMP/install.log"
       # The same PostgreSQL 17 client as checks.yml (the restore tests need pg_dump 17 against the 17 database).
       - name: Install the Postgres 17 tools (the restore test's pg_dump must be as new as the server)
+        id: pgtools
         run: |
+          exec > >(tee "$RUNNER_TEMP/pgtools.log") 2>&1
           sudo install -d /usr/share/postgresql-common/pgdg
           sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
           # The key is pinned (N5): a changed download, whatever the reason, stops the job instead of installing from it.
@@ -61,78 +73,164 @@ jobs:
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
           sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
           echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+      - name: The commit under test
+        id: tested
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Full suite
         id: full
         # As checks.yml runs it: one file at a time (each builds its own database; roles are shared by the server).
-        run: node --test --test-concurrency=1 test/*.test.js
+        run: node --test --test-concurrency=1 test/*.test.js 2>&1 | tee "$RUNNER_TEMP/full.log"
       - name: Assurance suite (the Wall, the firewall, hidden characters, the break-in and red-team tests, the healer)
         id: assurance
         if: always()
-        run: node --test --test-concurrency=1 test/full-wall.test.js test/firewall.test.js test/hidden-unicode.test.js test/breakin.test.js test/redteam*.test.js test/self-heal.test.js
+        run: node --test --test-concurrency=1 test/full-wall.test.js test/firewall.test.js test/hidden-unicode.test.js test/breakin.test.js test/redteam*.test.js test/self-heal.test.js 2>&1 | tee "$RUNNER_TEMP/assurance.log"
       - name: Honest corpus (every draft rule against the golden set)
         id: corpus
         if: always()
-        run: node heal/corpus-check.js heal/drafts
+        run: node heal/corpus-check.js heal/drafts 2>&1 | tee "$RUNNER_TEMP/corpus.log"
       - name: The incidents' regression tests
         id: regression
         if: always()
         run: |
+          exec > >(tee "$RUNNER_TEMP/regression.log") 2>&1
           if ls test/heal/*.test.js >/dev/null 2>&1; then node --test --test-concurrency=1 test/heal/*.test.js; else echo "no regression tests"; fi
-      - name: Not ready until every check passes
-        if: failure()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR: ${{ github.event.pull_request.number }}
-          BRANCH: ${{ github.head_ref || github.ref_name }}
-        run: |
-          n="${PR:-$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --json number --jq '.[0].number')}"
-          if [ -n "$n" ] && [ "$(gh pr view "$n" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false ]; then
-            gh pr ready "$n" --undo --repo "$GITHUB_REPOSITORY"
-          fi
+      # The logs the decide job's verdict reads. This job writes them; it never reads a token.
+      - name: Keep the logs
+        if: always()
+        run: mkdir -p "$RUNNER_TEMP/logs" && cp "$RUNNER_TEMP"/*.log "$RUNNER_TEMP/logs/" 2>/dev/null || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: heal-gate-logs
+          path: ${{ runner.temp }}/logs
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Holds the write token, and runs only main's scripts: it never checks out or runs the fix's code.
+  decide:
+    needs: test
+    if: always() && (needs.test.result == 'success' || needs.test.result == 'failure')
+    permissions:
+      contents: write # only to merge a fix that passed every check
+      pull-requests: write
+      actions: write # only to start the checks on the fix's branch
+      checks: read
+      security-events: read # only to compare the fix's CodeQL alerts with main's
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90 # up to 40 minutes for the required checks, up to 30 for CodeQL on a code fix
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main # main's scripts, never the fix's
+          persist-credentials: false
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          name: heal-gate-logs
+          path: ${{ runner.temp }}
       - name: Merge the fix (every check passed)
-        if: success()
+        id: merge
+        if: needs.test.result == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.number }}
           BRANCH: ${{ github.head_ref || github.ref_name }}
+          TESTED_SHA: ${{ needs.test.outputs.sha }}
         run: |
+          enc() { jq -rn --arg s "$1" '$s | @uri'; } # a branch name in a query (it may hold & or ?)
           n="${PR:-$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --json number --jq '.[0].number')}"
           if [ -z "$n" ]; then echo "no pull request for $BRANCH"; exit 0; fi
           gh pr view "$n" --repo "$GITHUB_REPOSITORY" --json headRefName,headRefOid,headRepository,author,files,baseRefName,isCrossRepository,state > "$RUNNER_TEMP/pr.json"
           if [ "$(jq -r .state "$RUNNER_TEMP/pr.json")" != OPEN ]; then echo "not open"; exit 0; fi
           if ! node scripts/autofix-guard.js "$RUNNER_TEMP/pr.json"; then echo "left for a person"; exit 0; fi
           sha=$(jq -r .headRefOid "$RUNNER_TEMP/pr.json")
-          # The tests above ran on this checkout: the commit merged must be the one tested.
-          if [ "$sha" != "$(git rev-parse HEAD)" ]; then echo "the branch moved since this gate ran; the next run decides"; exit 0; fi
+          # The commit merged must be the one the test job ran (this checkout is main).
+          if [ "$sha" != "$TESTED_SHA" ]; then echo "the branch moved since this gate ran; the next run decides"; exit 0; fi
           if jq -e '.files[] | select(.path == "package.json")' "$RUNNER_TEMP/pr.json" > /dev/null; then
-            git fetch -q --depth=1 origin main && git show FETCH_HEAD:package.json > "$RUNNER_TEMP/before.json"
-            node -e "process.exit(require('./scripts/autofix-guard').manifestOk(require('fs').readFileSync(process.argv[1],'utf8'),require('fs').readFileSync('package.json','utf8'))?0:1)" "$RUNNER_TEMP/before.json" \
+            git show HEAD:package.json > "$RUNNER_TEMP/before.json"
+            gh api "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$sha" -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/after.json"
+            node -e "process.exit(require('./scripts/autofix-guard').manifestOk(require('fs').readFileSync(process.argv[1],'utf8'),require('fs').readFileSync(process.argv[2],'utf8'))?0:1)" "$RUNNER_TEMP/before.json" "$RUNNER_TEMP/after.json" \
               || { echo "package.json changed beyond its dependency versions: left for a person"; exit 0; }
           fi
           # main requires the "checks" job on this commit. Start it if it hasn't run (a workflow-opened PR starts nothing).
+          # What failed, for the last step (scripts/heal-verdict.js): merge-kind and merge.log.
+          fail() { echo "$1" > "$RUNNER_TEMP/merge-kind"; [ -z "$2" ] || printf '%s\n' "$2" >> "$RUNNER_TEMP/merge.log"; echo "$1: $2"; exit 1; }
+          : > "$RUNNER_TEMP/merge.log"
           state() { gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?check_name=checks" --jq '[.check_runs[] | .status + ":" + (.conclusion // "")] | sort | last // "none"'; }
           if [ "$(state)" = none ]; then gh workflow run checks.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"; fi
           for i in $(seq 1 80); do
-            s=$(state); case "$s" in completed:success) break ;; completed:*) echo "checks: $s"; exit 1 ;; esac; sleep 30
+            s=$(state); case "$s" in completed:success) break ;; completed:*)
+              # The checks' own log (a check run's id is its job's id): a flake on their first attempt runs them once more.
+              job=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?check_name=checks" --jq '[.check_runs[]] | sort_by(.started_at) | last | .id')
+              gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" > "$RUNNER_TEMP/merge.log" 2>&1 || true
+              attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job" --jq '.run_attempt'); run=$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job" --jq '.run_id')
+              if [ "$attempt" = 1 ] && [ "$(node scripts/heal-verdict.js log checks "$RUNNER_TEMP/merge.log" | jq -r .flake)" = true ]; then
+                echo "checks failed on infrastructure: running them once more"; gh run rerun "$run" --failed --repo "$GITHUB_REPOSITORY"; sleep 60; continue
+              fi
+              if [ "$attempt" = 1 ]; then fail checks ""; else fail checks-retried ""; fi ;; esac; sleep 30
           done
-          [ "$(state)" = completed:success ] || { echo "checks did not finish in 40 minutes"; exit 1; }
+          [ "$(state)" = completed:success ] || fail timeout "checks did not finish in 40 minutes"
           # A code fix (heal/code-..., heal/revert-...): CodeQL on its own branch must show the finding gone and nothing
           # new in the files it changed (#201 passed every test but CodeQL still found its weakness, Dec 20).
           case "$BRANCH" in heal/code-*|heal/revert-*)
             gh workflow run codeql.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"; sleep 20
             for i in $(seq 1 60); do
-              c=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/codeql.yml/runs?branch=$BRANCH&event=workflow_dispatch&head_sha=$sha&per_page=1" --jq '.workflow_runs[0] | .status + ":" + (.conclusion // "")')
-              case "$c" in completed:success) break ;; completed:*) echo "CodeQL on the fix: $c"; exit 1 ;; esac; sleep 30
+              c=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/codeql.yml/runs?branch=$(enc "$BRANCH")&event=workflow_dispatch&head_sha=$sha&per_page=1" --jq '.workflow_runs[0] | .status + ":" + (.conclusion // "") + ":" + (.id | tostring) + ":" + (.run_attempt | tostring)')
+              case "$c" in completed:success:*) break ;; completed:*:*:1)
+                # CodeQL's own run failed (not a finding: the proof below judges those): once more.
+                echo "CodeQL's run ended $(echo "$c" | cut -d: -f2): running it once more"; gh run rerun "$(echo "$c" | cut -d: -f3)" --failed --repo "$GITHUB_REPOSITORY"; sleep 60; continue ;;
+              completed:*) fail codeql "CodeQL's run on the fix failed twice ($(echo "$c" | cut -d: -f1-2))" ;; esac; sleep 30
             done
-            [ "$c" = completed:success ] || { echo "CodeQL did not finish in 30 minutes"; exit 1; }
-            # A fix CodeQL still flags is closed (not left open), so Heal code tries the finding again in its rotation.
+            case "$c" in completed:success:*) ;; *) fail timeout "CodeQL did not finish in 30 minutes" ;; esac
+            # A fix CodeQL still flags is closed by the last step (not left open), so Heal code tries the finding again.
             if ! node scripts/codeql-proof.js "$BRANCH" $(jq -r '.files[].path' "$RUNNER_TEMP/pr.json") > "$RUNNER_TEMP/proof.txt"; then
-              cat "$RUNNER_TEMP/proof.txt"
-              gh pr close "$n" --repo "$GITHUB_REPOSITORY" --comment "Closed by the Heal gate: $(cat "$RUNNER_TEMP/proof.txt"). The finding goes back into Heal code's rotation."
-              exit 1
+              fail proof "$(cat "$RUNNER_TEMP/proof.txt")"
             fi
             ;;
           esac
-          gh pr merge "$n" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$sha" --delete-branch \
-            --subject "$(jq -r '.headRefName' "$RUNNER_TEMP/pr.json" | sed 's|^heal/|Automatic fix |') (#$n)"
+          # GitHub's own endpoint, not gh pr merge: gh refuses first with a message that names no rule (#213, Dec 20),
+          # while the API answers with the rule that blocked it. Whatever it says goes in the hold comment.
+          title="$(jq -r '.headRefName' "$RUNNER_TEMP/pr.json" | sed 's|^heal/|Automatic fix |') (#$n)"
+          jq -n --arg sha "$sha" --arg t "$title" '{merge_method:"squash", sha:$sha, commit_title:$t}' > "$RUNNER_TEMP/merge-body.json"
+          if ! gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$n/merge" --input "$RUNNER_TEMP/merge-body.json" > "$RUNNER_TEMP/merge.log" 2>&1; then
+            cat "$RUNNER_TEMP/merge.log"; fail merge ""
+          fi
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" > /dev/null 2>&1 || true
           echo "merged #$n at $sha"
+      # Any failure above: close the fix with what failed, or run the gate once more on a flake (scripts/heal-verdict.js).
+      # A cancelled run never reaches here (a newer run replaced it, or the runner stopped): Heal code's sweep sees those.
+      - name: Close the fix on a failure; run the gate once more on a flake
+        if: always() && (needs.test.result == 'failure' || steps.merge.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          TESTED_SHA: ${{ needs.test.outputs.sha }}
+          STEPS_TEST: ${{ needs.test.outputs.steps }}
+          STEPS_DECIDE: ${{ toJSON(steps) }}
+        run: |
+          # Both jobs' steps, in one object: install to regression from the test job, merge from this one.
+          STEPS=$(jq -cn --argjson a "${STEPS_TEST:-{\}}" --argjson b "${STEPS_DECIDE:-{\}}" '$a * $b'); export STEPS
+          n="${PR:-$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --json number --jq '.[0].number')}"
+          [ -n "$n" ] || { echo "no pull request for $BRANCH"; exit 0; }
+          [ "$(gh pr view "$n" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" = OPEN ] || { echo "not open"; exit 0; }
+          # Only the system's own fix (a heal/ branch of this repository that its workflows opened) is ever closed: a
+          # person's pull request labelled "heal" is put back to draft, as before, and left to them.
+          who=$(gh pr view "$n" --repo "$GITHUB_REPOSITORY" --json author,headRefName,isCrossRepository --jq '[.author.login, .headRefName, (.isCrossRepository | tostring)] | join(" ")')
+          case "$who" in "app/github-actions heal/"*" false"|"github-actions[bot] heal/"*" false"|"github-actions heal/"*" false") ;;
+            *) echo "not the system's own fix ($who): back to draft, not closed"; gh pr ready "$n" --undo --repo "$GITHUB_REPOSITORY" || true; exit 0 ;; esac
+          # Its own runs on this commit: a flake gets one more, a second one closes.
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/heal-gate.yml/runs?event=workflow_dispatch&head_sha=$TESTED_SHA&per_page=10" --jq '.total_count')
+          RUNS="$runs" node scripts/heal-verdict.js gate > "$RUNNER_TEMP/verdict.json"
+          cat "$RUNNER_TEMP/verdict.json"
+          case "$(jq -r .action "$RUNNER_TEMP/verdict.json")" in
+            close) gh pr close "$n" --repo "$GITHUB_REPOSITORY" --comment "$(jq -r .comment "$RUNNER_TEMP/verdict.json")" ;;
+            rerun) gh workflow run heal-gate.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"; echo "a flake: the gate runs once more" ;;
+            hold) gh pr comment "$n" --repo "$GITHUB_REPOSITORY" --body "The Heal gate passed every check, but $(jq -r .reason "$RUNNER_TEMP/verdict.json" | cut -c1-400). Held: Heal code closes it if nothing moves in 24 hours." ;;
+          esac
