@@ -487,6 +487,10 @@
     {
       "version": "122_notice_signal",
       "sha256": "70263899fdc4e5023f0d03299522f7bc7c6b499e3865b06f45171caa1eb91eee"
+    },
+    {
+      "version": "123_threat_services",
+      "sha256": "026a8d728d87bdd8b734e3280902a4c77262002295a8759af0589086cb62c42a"
     }
   ]
 }

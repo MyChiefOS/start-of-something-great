@@ -191,6 +191,10 @@ test.before(async () => {
   await run({ actor: 'anon' }, (t) => t`select app.advisor_take('exploit_wall')`);
   // 116: one patch-writer call recorded (a token ID, no member).
   await run({ actor: 'anon' }, (t) => t`select app.patch_take('fixture-jti', 'write')`);
+  // 123: one Google Web Risk lookup planned and answered (a link, this month's counts and a hashed actor's day; no
+  // member column).
+  await run({ actor: 'anon' }, (t) => t`select app.webrisk_plan('see https://fixture.example.com/page', 'member:fixture')`);
+  await run({ actor: 'anon' }, (t) => t`select app.webrisk_record('[{"key": "https://fixture.example.com/page", "result": "clean"}]'::jsonb)`);
   const other = await signIn(2, 'Other');
   const op = await run(other.ctx, (t) => posts.create(t, { body: 'other post' }));
   await run(A.ctx, (t) => review.report(t, { post: op.id, reason: 'spam', note: 'A reports' }));

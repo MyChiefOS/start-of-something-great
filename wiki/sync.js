@@ -34,6 +34,15 @@ const CIDR = /^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1?
 const URLHAUS = 'https://urlhaus-api.abuse.ch/v1/urls/recent/limit/1000/';
 const THREATFOX = 'https://threatfox-api.abuse.ch/api/v1/';
 const MALWAREBAZAAR = 'https://mb-api.abuse.ch/api/v1/';
+// 123 (Aaron, Dec 20: "Go set the free ones up: Google Web Risk, and AbuseIPDB"): AbuseIPDB's blacklist, read only when
+// the site has ABUSEIPDB_API_KEY (Aaron sets it in Vercel; never seen, printed or logged here). Its free plan allows 5
+// blacklist calls a day and 10,000 addresses, and ignores confidenceMinimum (the list is then the score-100 one; the
+// parameter is still sent, and validated by AbuseIPDB). Read once a day like Spamhaus (before noon UTC, or on the first
+// run whose active version holds none of it): at most 2 calls a day, under the 5. IPv4 only: the wiki's addresses are
+// IPv4, and its IPv6 entries are ranges, which a single listed address isn't. Stored as ip indicators, scores only, like
+// CINS Army and Emerging Threats (addresses get reassigned; nobody is locked out by one): W28b in text, W38b at the door.
+const ABUSEIPDB = 'https://api.abuseipdb.com/api/v2/blacklist?confidenceMinimum=90&limit=10000&ipVersion=4';
+const ABUSEIPDB_MAX = 10000;
 // 087: an IPv6 range's shape (hex, colons, a prefix length); the database checks it's a real network and drops any
 // it may never block.
 const CIDR6 = /^[0-9a-f:]{2,39}\/(19|[2-5][0-9]|6[0-4])$/;
@@ -117,7 +126,7 @@ function indicatorOf(kind, value, source, ref) {
 }
 
 // The threat feeds. Each one that fails is skipped (and counted as 0); the others still record.
-async function feeds({ fetchImpl = fetch, key = process.env.ABUSECH_AUTH_KEY, now = Date.now, deadline: until, held = null } = {}) {
+async function feeds({ fetchImpl = fetch, key = process.env.ABUSECH_AUTH_KEY, abuseipdbKey = process.env.ABUSEIPDB_API_KEY, now = Date.now, deadline: until, held = null } = {}) {
   // Nov 26 (Vercel's limit, checked): the timer's function may run 300 s at most, and the reviewers run after the wiki
   // in the same call. So the feeds share one deadline: each download's timeout is cut to the time left, and a feed with
   // no time left is carried over from the last version like any failed feed (never a half-written wiki).
@@ -125,7 +134,8 @@ async function feeds({ fetchImpl = fetch, key = process.env.ABUSECH_AUTH_KEY, no
   const budget = (ms) => { const left = deadline - now(); if (left < 1000) throw new Error('out of time'); return AbortSignal.timeout(Math.min(ms, left)); };
   const out = [];
   const newest = {};
-  const counts = { feodo: 0, spamhaus: 0, certpl: 0, phishtank: 0, et: 0, cins: 0, eset: 0, urlhaus: 0, threatfox: 0, malwarebazaar: 0, keyed_sources: key ? 'on' : 'off' };
+  const counts = { feodo: 0, spamhaus: 0, certpl: 0, phishtank: 0, et: 0, cins: 0, eset: 0, urlhaus: 0, threatfox: 0, malwarebazaar: 0, keyed_sources: key ? 'on' : 'off',
+    abuseipdb: abuseipdbKey ? 0 : 'off' };
   const carry = [];
   const groups = {};
   // 082 review: each feed's answer is capped at 8 MB before it is parsed, and each feed at a fixed count, so the whole
@@ -225,6 +235,24 @@ async function feeds({ fetchImpl = fetch, key = process.env.ABUSECH_AUTH_KEY, no
       }
     } catch { carry.push('spamhaus'); }
   } else carry.push('spamhaus');
+  // 123: AbuseIPDB, once a day, only with its key. Without the key it reports 'off' and nothing is read or carried (a
+  // removed key empties it on the next version). A failure (an error, a 429 past the daily limit, a timeout) keeps the
+  // last copy, like every other list. The key goes in AbuseIPDB's Key header, never in the address.
+  if (abuseipdbKey) {
+    if (due('abuseipdb')) {
+      try {
+        const r = await fetchImpl(ABUSEIPDB, { signal: budget(30000), headers: { Key: abuseipdbKey, accept: 'application/json', 'user-agent': 'dayonegreat-security-wiki' } });
+        if (r.status !== 200) throw new Error('abuseipdb ' + r.status);
+        const t = await r.text();
+        if (t.length > 4000000) throw new Error('abuseipdb too large');
+        const b = JSON.parse(t);
+        const list = b && Array.isArray(b.data) ? b.data : null;
+        if (!list) throw new Error('abuseipdb no data');
+        for (const it of list.slice(0, ABUSEIPDB_MAX)) group('abuseipdb', 'ip', it && it.ipAddress);
+        if (!counts.abuseipdb) carry.push('abuseipdb');
+      } catch { counts.abuseipdb = 0; carry.push('abuseipdb'); }
+    } else carry.push('abuseipdb');
+  }
   if (key) {
     const headers = { 'Auth-Key': key, accept: 'application/json' };
     try {
@@ -249,7 +277,7 @@ async function feeds({ fetchImpl = fetch, key = process.env.ABUSECH_AUTH_KEY, no
 }
 
 // Reads NVD and builds one run's payload. fetchImpl and now for tests.
-async function gather({ fetchImpl = fetch, now = Date.now, key, nvdKey: nvdKeyOpt, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)), deadline = now() + GATHER_BUDGET_MS, held = null } = {}) {
+async function gather({ fetchImpl = fetch, now = Date.now, key, abuseipdbKey, nvdKey: nvdKeyOpt, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)), deadline = now() + GATHER_BUDGET_MS, held = null } = {}) {
   const budget = (ms) => { const left = deadline - now(); if (left < 1000) throw new Error('out of time'); return AbortSignal.timeout(Math.min(ms, left)); };
   const end = new Date(now());
   const start = new Date(end.getTime() - 3 * DAY);
@@ -302,7 +330,7 @@ async function gather({ fetchImpl = fetch, now = Date.now, key, nvdKey: nvdKeyOp
   const sources = { nvd: entries.filter((e) => e.source === 'nvd').length, kev: entries.filter((e) => e.kev).length, cwe: 0, owasp_api: 0, asvs: 0, npm_packages: packages.length };
   for (const e of REFERENCE.entries) sources[e.source]++;
   // 082: the threat feeds and the wiki's own injection patterns, for the Wall.
-  const f = await feeds({ fetchImpl, key: key === undefined ? process.env.ABUSECH_AUTH_KEY : key, now, held, deadline: Math.min(deadline - 10000, now() + FEEDS_BUDGET_MS) });
+  const f = await feeds({ fetchImpl, key: key === undefined ? process.env.ABUSECH_AUTH_KEY : key, abuseipdbKey, now, held, deadline: Math.min(deadline - 10000, now() + FEEDS_BUDGET_MS) });
   const indicators = f.indicators;
   for (const p of REFERENCE.injection || []) { const x = indicatorOf('injection', p, 'reference', 'wiki'); if (x) indicators.push(x); }
   for (const p of REFERENCE.injection_flag || []) { const x = indicatorOf('injection_flag', p, 'reference', 'wiki'); if (x) indicators.push(x); }
@@ -353,4 +381,4 @@ async function run(runTx, { fetchImpl, now } = {}) {
   }
 }
 
-module.exports = { GATHER_BUDGET_MS, FEEDS_BUDGET_MS, run, gather, entryOf, packagesOf, indicatorOf, feeds, sharedHost, SHARED, yaraPin, YARA_RELEASE };
+module.exports = { ABUSEIPDB, ABUSEIPDB_MAX, GATHER_BUDGET_MS, FEEDS_BUDGET_MS, run, gather, entryOf, packagesOf, indicatorOf, feeds, sharedHost, SHARED, yaraPin, YARA_RELEASE };

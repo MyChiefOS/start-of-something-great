@@ -51,6 +51,8 @@ const review = require('../db/review');
 const tiers = require('../db/review-tiers');
 const controls = require('../db/controls');
 const delegation = require('../db/delegation');
+// 123: Google Web Risk's lookups for the links in a post, before it is written (off without WEB_RISK_API_KEY).
+const webrisk = require('../wiki/webrisk');
 const advisors = require('../oversight/advisors');
 const jevs = require('../db/jevs');
 const store = require('../db/signin');
@@ -337,7 +339,13 @@ async function agentPost(req, res, run, oidc = null) {
     // owner's reply setting (059). JEVs checks what came out of it (PR 12); a challenge goes to the owner, never to the
     // agent.
     const f = jevs.agentFacts(req, config.load().ipKey);
-    const adv = await adviseOn(oidc, run, body.body);
+    // 123: the links are looked up alongside the advisors, so W63 can hold the post (2 seconds at most, never blocking),
+    // but only once the owner's rules let the agent post or draft: an agent set to "off" costs no lookup. Each agent
+    // has its own daily lookup budget in the database.
+    const mode = await run(agentkey.actorFor(a), (t) => t`select post_mode, reply_mode from app.agent_rules where agent_id = app.current_agent() order by version desc limit 1`)
+      .then((r) => (r[0] ? (parent === null ? r[0].post_mode : r[0].reply_mode) : 'off'), () => 'unknown');
+    const [adv] = await Promise.all([adviseOn(oidc, run, body.body),
+      mode === 'off' ? null : webrisk.prefetch(run, body.body, { actor: 'agent:' + a.agentId })]);
     const out = await run(agentkey.actorFor(a), async (t) => {
       const r = await delegation.submit(t, { body: body.body, parent });
       // How many agents in a row lead to it, itself included (J12): 1 for a first post, the database's count for a reply.
@@ -708,7 +716,9 @@ async function handle(req, res, run, { oidc = null } = {}) {
     const parent = body.reply_to === undefined ? null : body.reply_to;
     try {
       const f = jevs.facts(req, config.load().ipKey);
-      const adv = await adviseOn(oidc, run, body.body);
+      // 123: the links are looked up alongside the advisors, so W63 can hold the post (2 seconds at most, never blocking);
+      // each member has their own daily lookup budget in the database.
+      const [adv] = await Promise.all([adviseOn(oidc, run, body.body), webrisk.prefetch(run, body.body, { actor: 'member:' + who.memberId })]);
       const p = await run(session.actorFor(who), async (t) => {
         const r = await posts.create(t, { body: body.body, parent });
         if (r.refused) return r;

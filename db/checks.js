@@ -816,6 +816,14 @@ const DEFINERS = {
   'app.wall_post_held_check()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.wall_post_is_held(uuid)': { owner: 'dog_owner', callers: 'dog_app,dog_delegate' },
   'app.advisor_take(text)': { owner: 'dog_owner', callers: 'dog_app' },
+  // 123: Google Web Risk's lookups: the links in a text and W63 (read inside the Wall's own functions), the site's
+  // plan (claim and count, capped at 200 a day for each member or agent and 50,000 a month), its wait on a link another
+  // request is looking up, and its record of each lookup.
+  'app.webrisk_urls(text, integer)': { owner: 'dog_owner', callers: '' },
+  'app.webrisk_flags(text)': { owner: 'dog_owner', callers: '' },
+  'app.webrisk_plan(text, text)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.webrisk_pending(jsonb)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.webrisk_record(jsonb)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.patch_take(text, text)': { owner: 'dog_owner', callers: 'dog_app' }, // 116: the patch writer's tokens and cap
   // 118, the Wall everywhere: what the Wall reads in words outside posts and work, a finding recorded for Second Look,
   // the triggers on agents' words, appeals' and reports' notes and Second Look's answers, a drafted proposal's check,
