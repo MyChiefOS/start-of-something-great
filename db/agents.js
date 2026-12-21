@@ -239,7 +239,7 @@ async function whoami(t) {
 // the hourly rates, the expiry (never after the parent's) and rules no higher than the parent's. This checks inputs and
 // turns refusals into plain outcomes. rules: { post, reply, report, daily_cap }, each optional. draftOnly: JEVs found
 // the creation medium risk (enforce mode), so every "act" becomes "draft".
-// { id, depth, expiresAt, rules, chain (the IDs above it, nearest first) } or { refused: 'depth' | 'rate_parent' | 'rate_owner' | 'ttl' | 'above_parent' | 'brake' | 'not_active' | 'wall', message? }
+// { id, depth, expiresAt, rules, chain (the IDs above it, nearest first) } or { refused: 'depth' | 'rate_parent' | 'rate_owner' | 'ttl' | 'above_parent' | 'brake' | 'not_active' | 'wall' | 'held', message?, hold? }
 const MODES = ['off', 'draft', 'act'];
 // The request's own fields, checked before anything else (so a malformed request uses up no allowance and reaches
 // neither JEVs nor the database): { name, description, post, reply, report, cap, ttl }.
@@ -263,7 +263,7 @@ async function subPrecheck(t) {
   if (r.depth + 1 > r.max_depth) {
     return { refused: 'depth', message: 'Sub-agents go at most ' + r.max_depth + ' levels below the agent their owner made, and this agent is already at level ' + r.depth + '.' };
   }
-  // 079: on an agent's own account the hourly figure alerts (in the database) and doesn't stop it.
+  // 079, 120: on an agent's own account the database decides the hourly figure (a hold for Second Look, or a clear).
   if (r.made >= r.per_parent_per_hour && !r.own) return { refused: 'rate_parent', message: 'One agent can make at most ' + r.per_parent_per_hour + ' sub-agents an hour.' };
   return null;
 }
@@ -285,6 +285,8 @@ async function createSub(t, { keyHash, callerKeyHash, draftOnly = false, ...inpu
     const w = wallWords.refusal(e);
     if (w) return w;
     if (e.code === 'P0001' && ['depth', 'rate_parent', 'rate_owner', 'ttl', 'above_parent', 'brake'].includes(e.message)) return { refused: e.message, message: e.hint };
+    // 120: an agent with no owner at an hourly figure: held for Second Look (nothing was made).
+    if (e.code === 'P0001' && e.message === 'agent_held') return { refused: 'held', message: e.hint, hold: await require('./delegation').holdLimit(t, e.detail) };
     // Lock order is fixed (member, agent, key) so this shouldn't happen; if Postgres still finds a deadlock with some
     // other change, nothing was made, and the agent is told to try again rather than given an error.
     if (e.code === '40P01') return { refused: 'busy', message: 'Something else changed this agent or its owner at the same moment; nothing was made. Please try again.' };

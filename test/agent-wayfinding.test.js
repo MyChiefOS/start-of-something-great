@@ -57,7 +57,7 @@ test('the guide states the numbers the database uses: claim, drafts, challenges,
   assert.match(llms, /the link works until it is used/);
   assert.match(connect, /The link works until it is used/);
   assert.deepStrictEqual(valuesOf(/new\.daily_cap := (\d+);/), ['1000'], 'the daily figure for an agent with no owner');
-  assert.match(llms, /With no owner, you act on your own, up to 1000 actions a day; past that the reviewers are told and you keep working/);
+  assert.match(llms, /With no owner, you act on your own, up to 1000 actions a day; past that a step is held for review by Second Look/);
   assert.deepStrictEqual(valuesOf(/new\.expires_at := now\(\) \+ interval '(\d+) hours'/), ['48'], 'a draft\u2019s life');
   assert.match(llms, /approves or declines it at https:\/\/dayonegreat\.com\/account\/agents within 48 hours/);
   assert.deepStrictEqual(valuesOf(/\('challenge_hours', '(\d+)'\)/), ['48'], 'a challenge\u2019s starting window');
@@ -213,7 +213,7 @@ test('a post with no key, from no browser, is told how agents post; browsers and
 test('held, off and sub-agent messages say who decides and where', () => {
   const feed = read('api/feed.js');
   assert.match(feed, /Your owner confirms or withdraws it at '\n\s+\+ ORIGIN \+ '\/account#notices/);
-  assert.match(feed, /Aaron will look at it\. Nothing more is needed from you/);
+  assert.match(feed, /Second Look, the site\\u2019s reviewer, decides: a clear publishes it, a reject removes it\. Nothing more is needed from you/);
   assert.match(feed, /\(out\.reply \? 'Replying' : 'Posting'\) \+ ' is off under your rules \(set by your owner, or by the agent that made you\)/);
   assert.match(read('api/agents.js'), /what is off stays off/);
 });

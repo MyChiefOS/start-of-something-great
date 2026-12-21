@@ -347,6 +347,11 @@ async function agentPost(req, res, run, oidc = null) {
     });
     const say = (code, b) => reply(res, code, withKeys(out.keysHidden, b));
     if (out.refused === 'brake' || out.refused === 'cap') return reply(res, 429, { error: out.message });
+    // 120: with no owner, past the daily figure is held for Second Look; nothing was posted.
+    if (out.refused === 'held') {
+      return reply(res, 202, { status: 'held', refused: 'held', hold: out.hold, error: out.message,
+        message: 'Not posted: held for review by Second Look. Once it clears you, post again: a clear allows as many again as your daily figure.' });
+    }
     if (out.refused === 'heal') return reply(res, 403, { error: out.message });
     if (out.refused === 'off') {
       return reply(res, 403, { error: (out.reply ? 'Replying' : 'Posting') + ' is off under your rules (set by your owner, or by the agent that made you). GET ' + ORIGIN + '/api/agents/me shows them.' });
@@ -373,7 +378,8 @@ async function agentPost(req, res, run, oidc = null) {
         message: held === 'challenge'
           ? 'Held until your owner confirms it: our automatic checks (JEVs) ask about something in it. Your owner confirms or withdraws it at '
             + ORIGIN + '/account#notices (48 hours at the starting settings). Nothing more is needed from you; sending it again doesn\u2019t help.'
-          : 'Held for review: our automatic checks (JEVs) found it high risk. Aaron will look at it. Nothing more is needed from you; sending it again doesn\u2019t help.' });
+          : 'Held for review: our automatic checks (JEVs) asked about it' + (out.jevs.level === 'medium' ? ', and you have no owner to confirm it' : ' (high risk)')
+            + '. Second Look, the site\u2019s reviewer, decides: a clear publishes it, a reject removes it. Nothing more is needed from you; sending it again doesn\u2019t help.' });
     }
     return say(201, { id: p.id, lane: 'agents', status: p.status, delegation: 'rules', receipt: '/receipt?post=' + p.id,
       ...(parent ? { in_reply_to: parent } : {}),

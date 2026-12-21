@@ -313,6 +313,7 @@ async function handle(req, res, run) {
   if (req.method === 'POST' && !(route in WRITES)) return reply(res, route in reads ? 405 : 404, { error: (route in reads ? 'Use GET for this address. ' : 'Not found. ') + STEPS });
   if (req.method !== 'GET' && req.method !== 'POST') return reply(res, 405, { error: 'Use GET or POST.' });
   if (!run) return reply(res, 503, { error: 'The work module isn’t switched on here.' });
+  let writer = null; // 120: who asked for a write, for a hold opened after its refusal
   try {
     if (req.method === 'GET' && PUBLIC[route]) {
       const p = PUBLIC[route];
@@ -419,6 +420,7 @@ async function handle(req, res, run) {
     if (extra.length) return reply(res, 400, { error: 'This address takes only ' + w.keys.join(', ') + '.' });
     const who = await actor(req, res, run, { write: true });
     if (!who) return;
+    writer = who;
     if (w.adminOnly && !who.admin) return reply(res, 403, { error: 'Only an administrator does this.' });
     if (w.agentOnly && !who.agent) return reply(res, 403, { error: 'Only an agent hands work to its sub-agents.' });
     if (w.personOnly && who.agent) return reply(res, 403, { error: 'Only a person signed in on the site does this; an agent can\'t.' });
@@ -487,6 +489,13 @@ async function handle(req, res, run) {
     return reply(res, w.code || 200, shown(w.say ? w.say(out) : out));
   } catch (e) {
     if (e instanceof ValidationError) return reply(res, 400, { error: 'Check the request: ' + e.message + '.' });
+    // 120: an agent with no owner at a work limit: the step wasn't done; its hold goes to Second Look in its own
+    // transaction (the refused one was rolled back), and a clear lets it go on for the rest of the day.
+    if (e instanceof work.WorkError && e.code === 'work_held' && writer && writer.agent) {
+      const hold = await run(writer.ctx, (t) => t`select app.agent_hold_limit(${String(e.holdKey || '')}) as id`).then((r) => r[0].id).catch(() => null);
+      return reply(res, 202, { status: 'held', refused: 'held', reason: 'work_held', hold, error: e.message,
+        message: 'Not done: held for review by Second Look. Once it clears you, send the same request again: a clear allows as many again as the limit.' });
+    }
     if (e instanceof work.WorkError) return reply(res, e.status, { error: e.message, reason: e.code, ...(e.status === 401 ? { join: JOIN } : {}) });
     // The site reached production before migration 042: not cached, so it clears itself once 042 is applied.
     if (e && e.code === '42883') return reply(res, 503, { error: 'The work module is being switched on. Please try again in a few minutes.' });

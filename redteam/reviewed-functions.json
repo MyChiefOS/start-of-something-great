@@ -395,5 +395,9 @@
   "wall_words_now": {
     "kind": "read-only, this transaction",
     "why": "118: returns only the Agentic Wall findings written by the calling transaction itself (txid_current()): their kinds, rule IDs and effects, never the words or anyone else’s findings. Any actor may ask about its own request."
+  },
+  "agent_holds_now": {
+    "kind": "read-only, this transaction",
+    "why": "120: returns only the agent holds opened by the calling transaction itself (txid_current()): their IDs, the step held and its level, never anyone else’s holds. Any actor may ask about its own request."
   }
 }

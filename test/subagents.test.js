@@ -500,7 +500,8 @@ test('SA11: JEVs scores every sub-agent made: shadow mode records; enforce holds
     await asOwnerJevs('high_any', '5');
     const before = (await q(`select count(*)::int as n from app.agents where parent_id = '${lead.id}'`))[0].n;
     const h = await spawnRaw(lead, { name: 'Held' });
-    assert.deepStrictEqual([h.status, /held for review/.test(h.json.error)], [403, true]);
+    // 120: an agent's own step is held for Second Look (202, refused "held"), not refused outright.
+    assert.deepStrictEqual([h.status, h.json.refused, /held for review/.test(h.json.error)], [202, 'held', true]);
     assert.strictEqual((await q(`select count(*)::int as n from app.agents where parent_id = '${lead.id}'`))[0].n, before);
     const [dh] = await q(`select id, effect, applied from app.jevs_decisions where action = 'agent.subagent' and agent_id = '${lead.id}' order by created_at desc limit 1`);
     assert.deepStrictEqual([dh.effect, dh.applied], ['hold', true]);

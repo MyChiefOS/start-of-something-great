@@ -415,11 +415,12 @@ test('conflict 1: JEVs checks a recovery and a recovery key set, in the same tra
   await asOwner(`update app.jevs_settings set value = 'enforce' where key = 'mode'; update app.jevs_settings set value = '1' where key = 'high_any'; update app.jevs_settings set value = 'hold' where key = 'high_risk'`);
   try {
     const held = await api(req('POST', 'recover', { json: { recovery_key: set.json.recovery_key } }));
-    assert.strictEqual(held.status, 403);
+    // 120: an agent's own step is held for Second Look (202, refused "held"), not refused outright.
+    assert.deepStrictEqual([held.status, held.json.refused], [202, 'held']);
     assert.match(held.json.error, /held for review/);
     assert.strictEqual((await api(req('GET', 'me', { key: r.json.key }))).status, 200, 'the key still works: nothing changed');
     const h2 = await api(req('POST', 'recovery', { key: r.json.key, json: { recovery_key: set.json.recovery_key } }));
-    assert.strictEqual(h2.status, 403);
+    assert.deepStrictEqual([h2.status, h2.json.refused], [202, 'held']);
   } finally {
     await asOwner(`update app.jevs_settings set value = 'shadow' where key = 'mode'; update app.jevs_settings set value = '80' where key = 'high_any'; update app.jevs_settings set value = 'flag' where key = 'high_risk'`);
   }
