@@ -52,6 +52,52 @@ penetration tester's "reproduced" is evidence the CSO acts on. The exploit resea
 Second Look decides holds. The healer keeps turning confirmed attacks into fingerprints. Each acts within its own
 database role (H0b), so a compromised reviewer can't widen its own powers.
 
+## Activation: who runs, and when (Aaron, Dec 21, 2026)
+
+Aaron: "JEV should be yes/no rating etc. The other LLM models agents should be used when they address a weakness or
+are called up. They should not be firing with out a need they should be dormant. the healer is a different story and
+needs to be active. The CSO has to look at a lot and decide using the CSO world class skill set."
+
+An agent that runs with nothing to answer costs money, produces noise, and teaches nobody anything. Most of the 73
+notices in the week of Dec 15 came from agents firing on items that needed no judgment. So activation is part of the
+design, not an operational detail:
+
+| Layer | State | When it runs | Why |
+|---|---|---|---|
+| **JEVs** | Always on, and run liberally | Every account and action, as often as is useful | Deterministic rules in code: scores, percentages and yes/no ratings, with the thresholds we set deciding what each one means. Aaron, Dec 21: "JEVs is cheap thousand of calls cost almost nothing." So JEVs is never rationed — more of it is better, and it is a fit release gate because it is repeatable, not because it is sparing |
+| **The Wall** | Always on | Every post | Deterministic patterns. Decides T1 and T2. Active in its own right, not a filter in front of a model |
+| **The healer** | Always on | Hourly and on every confirmed attack | It is the one agent whose job is continuous: the golden canary set through the live rules every hour, reworded attacks caught as they appear, confirmed attacks turned into fingerprints. A healer that sleeps is a system that stops learning |
+| **The CSO** | Always on | Every item triage sends it | It has the wide view and the full skill set, and it decides. It is also what wakes the others |
+| **Every other model agent** | **Dormant** | Only when it addresses a found weakness, or the CSO calls it up | The exploit researcher, the penetration tester (both of them), quality assurance, the solution architect, the classifier, the blue team, the Exploit Wall's model advisor, Second Look and Third Look. None of them polls. The deterministic pen tester already worked this way ("on the CSO's request"); this makes it the rule rather than the exception |
+
+**What "a found weakness" means.** A deterministic layer found something it cannot settle by itself: the Wall held an
+item, JEVs answered no on a question that needs judgment, an invariant broke, a canary failed, or a check found a
+vulnerability in our code. That is a need. The absence of one is not.
+
+**What this is not.** It is not a cost measure dressed as a design. A dormant agent is a quiet one, and quiet makes
+the alerts that do arrive mean something. It also removes the case the Dec 20 finding named — items passing through
+many agents without any of them being the one that should have stopped it, because each was running on everything and
+none was running on this.
+
+**The always-on layers work together, and they are what does the waking.** Aaron, Dec 21: "These group should be
+working together but in an intelligent way." JEVs and the Wall are not two filters in series, each firing alone and
+passing what is left along. Together they are the routing intelligence of the system: cheap, deterministic, running
+on everything, and deciding from their combined signal whether any judgment is needed at all and, if so, which agent
+to wake. A JEVs score below threshold with no Wall flag wakes nothing, and that is the common case. A score over
+threshold, a Wall hold, a broken invariant or the same subject appearing in both is a need, and it wakes the one
+agent that addresses it — not all of them. The CSO sees what they route to it and decides. This is why dormancy costs
+nothing in coverage: the coverage lives in the layers that never sleep and are almost free to run.
+
+**Thresholds are a decision, not a measurement.** A JEVs score is evidence; the threshold is where we have decided
+evidence becomes action. Moving a threshold is a change to the system's behavior and is recorded like any other.
+
+**Where a brake belongs.** A judgment brake sized against a count — "correct at most N of them" — is a hedge against
+the rule being wrong. It is right on a rule whose answer is uncertain and wrong on one whose answer is not. A
+member's level is the second kind: it is granted by a named path or it is not, and that is settled without judgment.
+See harness/FACTS.md, Dec 21: app.member_levels_correct refuses at a cap of 10 while 16 members are above their
+granted level, so it corrects nothing, every night. The answer there is to establish whether the rule is right, and
+then either correct the members or fix the rule — not to resize the hedge.
+
 ## What reaches Aaron
 
 Only these, and each once:

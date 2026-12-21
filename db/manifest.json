@@ -491,6 +491,10 @@
     {
       "version": "123_threat_services",
       "sha256": "026a8d728d87bdd8b734e3280902a4c77262002295a8759af0589086cb62c42a"
+    },
+    {
+      "version": "124_role_files",
+      "sha256": "a2d31c21e5114c3d796e3737f61cd8ea4b0b6f69402296ed068fc0736fc140f7"
     }
   ]
 }
