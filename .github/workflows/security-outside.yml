@@ -1,0 +1,112 @@
+# Outside-in security check (Aaron, Dec 20, 2026: use Postman to enhance security, the free part first). Runs the
+# Postman collection in security/postman/ with Newman against production: unsigned requests to public addresses only,
+# no key, token, cookie or secret anywhere. It checks that protected routes refuse a request with no sign-in, that the
+# reviewer functions answer with main's source digest, the security headers, CORS, error answers, 405s and oversized
+# bodies (security/postman/README.md).
+#
+# On pull requests and when started by hand it only reports (the run's summary and a warning): production can be flaky
+# for reasons that have nothing to do with the pull request, so it never blocks a merge. On the hourly schedule a
+# failure fails the run and alerts on the "JEVs alerts" issue, at most once a day (the same path as github-facts.yml).
+# Newman is installed at an exact version, with no install scripts, outside the repository, so its dependencies never
+# enter package-lock.json (RISKS.md RK182: its own dependencies carry known advisories; it only reads our own collection).
+name: Outside-in security
+
+on:
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '29 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-outside-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  outside:
+    if: github.event_name != 'schedule' || github.repository_id == 1418125608
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      failed: ${{ steps.run.outputs.failed }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+
+      - name: Install Newman 6.2.3 (exact version, no install scripts, outside the repository)
+        run: npm install --prefix "$RUNNER_TEMP/newman" --ignore-scripts --no-audit --no-fund --no-save newman@6.2.3
+
+      - name: Run the collection against production
+        id: run
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -uo pipefail
+          node scripts/postman-vars.js > "$RUNNER_TEMP/env.json"
+          rc=0
+          "$RUNNER_TEMP/newman/node_modules/.bin/newman" run security/postman/dayonegreat-security.postman_collection.json \
+            -e "$RUNNER_TEMP/env.json" --reporters cli,json --reporter-json-export "$RUNNER_TEMP/result.json" \
+            --timeout-request 30000 --delay-request 100 --color off --disable-unicode || rc=$?
+          node -e '
+            const fs = require("fs");
+            let r = null;
+            try { r = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).run; } catch (e) { r = null; }
+            const clean = (s) => String(s).replace(/[^A-Za-z0-9 .,:;()\/?=&_\x27-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+            const lines = ["## Outside-in security (Newman)", ""];
+            let failed = "";
+            if (!r) { lines.push("Newman gave no readable result."); failed = "Newman gave no readable result"; }
+            else {
+              const a = r.stats.assertions, q = r.stats.requests;
+              lines.push((a.total - a.failed) + " of " + a.total + " checks passed, over " + q.total + " requests (" + q.failed + " requests failed to complete).", "");
+              const f = r.failures.map((x) => clean(x.source && x.source.name) + ": " + clean(x.error && (x.error.test || x.error.message)));
+              for (const l of f) lines.push("- " + l);
+              failed = [...new Set(f)].slice(0, 20).join(" | ");
+            }
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "failed=" + failed + "\n");
+          ' "$RUNNER_TEMP/result.json"
+          if [ "$rc" = 0 ]; then echo "Every check passed."; exit 0; fi
+          if [ "$EVENT" = schedule ]; then exit 1; fi
+          echo "::warning title=Outside-in security (report only here)::Some checks failed against production; see the run's summary. Only the hourly run fails on them."
+          exit 0
+
+  alert:
+    needs: [outside]
+    if: always() && github.event_name == 'schedule' && needs.outside.result == 'failure' && github.repository_id == 1418125608 && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write # only to add the alert to the "JEVs alerts" issue
+    steps:
+      - name: Alert when the hourly run fails (the "JEVs alerts" issue, at most once a day)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          FAILED: ${{ needs.outside.outputs.failed }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          gh api "repos/$REPO/labels/jevs-alert" > /dev/null 2>&1 || \
+            gh api "repos/$REPO/labels" -f name=jevs-alert -f color=b60205 -f description='JEVs flagged a post for review' > /dev/null
+          issue=$(gh api "repos/$REPO/issues?labels=jevs-alert&state=open&per_page=1" --jq '.[0].number // empty')
+          [ -n "$issue" ] || issue=$(gh api "repos/$REPO/issues" -f title='JEVs alerts' -f body='JEVs adds a comment here for every post it flags, every run that fails, and any database drift.' -f 'labels[]=jevs-alert' --jq .number)
+          since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          recent=$(gh api "repos/$REPO/issues/$issue/comments?since=$since&per_page=100" --jq '[.[] | select(.body | startswith("Outside-in security:"))] | length' || echo 0)
+          if [ "${recent:-0}" != 0 ]; then echo "Already alerted in the last 24 hours."; exit 0; fi
+          {
+            echo "Outside-in security: the hourly check of production failed. It only reports; nothing was changed or stopped. Later failures today aren't posted again."
+            echo
+            echo "Failed: ${FAILED:-the run ended before Newman reported}"
+            echo
+            echo "Run: $RUN_URL"
+          } > alert.txt
+          gh api "repos/$REPO/issues/$issue/comments" -F body=@alert.txt > /dev/null
+          echo "alert added"
