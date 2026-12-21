@@ -64,8 +64,8 @@ design, not an operational detail:
 
 | Layer | State | When it runs | Why |
 |---|---|---|---|
-| **JEVs** | Always on | Every account and action | Deterministic rules in code. It answers **yes or no** to each standard risk question — not a score, not a percentage, not a confidence. A level is granted by a path or it is not. Free, repeatable, and a fit release gate for exactly that reason |
-| **The Wall** | Always on | Every post | Deterministic patterns. Decides T1 and T2 |
+| **JEVs** | Always on, and run liberally | Every account and action, as often as is useful | Deterministic rules in code: scores, percentages and yes/no ratings, with the thresholds we set deciding what each one means. Aaron, Dec 21: "JEVs is cheap thousand of calls cost almost nothing." So JEVs is never rationed — more of it is better, and it is a fit release gate because it is repeatable, not because it is sparing |
+| **The Wall** | Always on | Every post | Deterministic patterns. Decides T1 and T2. Active in its own right, not a filter in front of a model |
 | **The healer** | Always on | Hourly and on every confirmed attack | It is the one agent whose job is continuous: the golden canary set through the live rules every hour, reworded attacks caught as they appear, confirmed attacks turned into fingerprints. A healer that sleeps is a system that stops learning |
 | **The CSO** | Always on | Every item triage sends it | It has the wide view and the full skill set, and it decides. It is also what wakes the others |
 | **Every other model agent** | **Dormant** | Only when it addresses a found weakness, or the CSO calls it up | The exploit researcher, the penetration tester (both of them), quality assurance, the solution architect, the classifier, the blue team, the Exploit Wall's model advisor, Second Look and Third Look. None of them polls. The deterministic pen tester already worked this way ("on the CSO's request"); this makes it the rule rather than the exception |
@@ -79,12 +79,24 @@ the alerts that do arrive mean something. It also removes the case the Dec 20 fi
 many agents without any of them being the one that should have stopped it, because each was running on everything and
 none was running on this.
 
-**Yes/no, and what follows from it.** Because JEVs answers yes or no, a correction it implies is deterministic and
-per-subject: a member's level is allowed by a named path or it is not. A judgment brake sized against a count — "fix
-at most N of them" — belongs on a fallible rule, not on a deterministic one. Where such a brake exists on a yes/no
-layer today it is a hedge against the rule being wrong, and the answer is to make the rule right, not to size the
-hedge. See harness/FACTS.md, Dec 21: app.member_levels_correct refuses at a cap of 10 while 16 members are above
-their granted level, so it corrects nothing.
+**The always-on layers work together, and they are what does the waking.** Aaron, Dec 21: "These group should be
+working together but in an intelligent way." JEVs and the Wall are not two filters in series, each firing alone and
+passing what is left along. Together they are the routing intelligence of the system: cheap, deterministic, running
+on everything, and deciding from their combined signal whether any judgment is needed at all and, if so, which agent
+to wake. A JEVs score below threshold with no Wall flag wakes nothing, and that is the common case. A score over
+threshold, a Wall hold, a broken invariant or the same subject appearing in both is a need, and it wakes the one
+agent that addresses it — not all of them. The CSO sees what they route to it and decides. This is why dormancy costs
+nothing in coverage: the coverage lives in the layers that never sleep and are almost free to run.
+
+**Thresholds are a decision, not a measurement.** A JEVs score is evidence; the threshold is where we have decided
+evidence becomes action. Moving a threshold is a change to the system's behavior and is recorded like any other.
+
+**Where a brake belongs.** A judgment brake sized against a count — "correct at most N of them" — is a hedge against
+the rule being wrong. It is right on a rule whose answer is uncertain and wrong on one whose answer is not. A
+member's level is the second kind: it is granted by a named path or it is not, and that is settled without judgment.
+See harness/FACTS.md, Dec 21: app.member_levels_correct refuses at a cap of 10 while 16 members are above their
+granted level, so it corrects nothing, every night. The answer there is to establish whether the rule is right, and
+then either correct the members or fix the rule — not to resize the hedge.
 
 ## What reaches Aaron
 
