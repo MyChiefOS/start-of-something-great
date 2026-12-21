@@ -141,8 +141,12 @@ export async function witness({ dir, site = L.SITE, fetchImpl = globalThis.fetch
     state.rehashed = size;
     if (!good || note.size > good.size) {
       state.good = { size: note.size, root: L.b64(note.root), seen_at: state.last_run };
-      fs.writeFileSync(file('checkpoint'), cp.checkpoint.note);
-      result.wrote = true;
+      // Only write the checkpoint note if it is a valid, trusted format
+      const checkpointData = L.stringifyCheckpoint(note);
+      if (typeof checkpointData === 'string' && checkpointData.length <= MAX_CHECKPOINT) {
+        fs.writeFileSync(file('checkpoint'), checkpointData);
+        result.wrote = true;
+      }
     }
     // Each proposal decision against GitHub's own record (the issue's label events). GitHub unreachable or rate limited:
     // checked next run. A record that has no such label: an alarm.
