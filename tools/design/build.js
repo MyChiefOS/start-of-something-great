@@ -28,7 +28,7 @@ for (const [a, b] of PATCHES[target] || []) {
 // What the page carried before the rebuild (PR #100's tip, c5018bb) that the design's static copy can't: the ids other
 // pages link to (/team#levels, /connect#add), the exact addresses of its links (/join?here=1) and the scripts it ran.
 // Read once from git into before.json, which is committed, so a rebuild needs no history (CI checks out one commit).
-const plain = (h) => h.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+const plain = (h) => h.replace(/<script[^]*?<\/script>|<style[^]*?<\/style>|<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 const BEFORE_FILE = path.join(__dirname, 'before.json');
 const BEFORE = fs.existsSync(BEFORE_FILE) ? JSON.parse(fs.readFileSync(BEFORE_FILE, 'utf8')) : {};
 if (!BEFORE[target]) {
