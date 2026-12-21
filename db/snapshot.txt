@@ -2526,7 +2526,7 @@ function app.agent_hold_register(p_agent uuid, p_account uuid) owner=dog_owner e
 function app.agent_hold_settle(p_id uuid, p_decision text, p_by text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=318f0f6213ce7c5915310bde2b19bdb4
 function app.agent_hold_sl_decided() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=6aaa8fceb9a69695c3899ef1acda9e85
 function app.agent_hold_use(p_agent uuid, p_key text, p_subject uuid) owner=dog_owner execute=dog_owner,dog_jevs language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=7e7a280ac566f6a7e92eb73ba4961134
-function app.agent_holds_check() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=6ac4ca8ab7dc0c3c68c22eb40dc6da5d
+function app.agent_holds_check() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=f11b19538f923305492c38253e34274d
 function app.agent_holds_now() owner=dog_owner execute=dog_owner,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=8bdc808a2e36b39a5df9c75993cf0ee0
 function app.agent_holds_waiting() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=6feb5743740a1181457858842c7b4e27
 function app.agent_keys_audit() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=775f367412199b786d9a60fd1aa74866
@@ -3357,7 +3357,7 @@ function app.work_request_use(p_id uuid, p_route text, p_hash text) owner=dog_wo
 function app.work_requests_mine() owner=dog_work execute=dog_work,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=c35ac21966bce274435849823adfed3c
 function app.work_reverse(p_sub uuid, p_by text, p_reason text) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=857b094deafa75ca8ab986d65072cc79
 function app.work_reviewers_settle() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=400c37a2790a51555a8f15ad4d71fa1b
-function app.work_risks(p_sub uuid, p_poster uuid, p_size smallint) owner=dog_work execute=dog_work language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=74828076d4a481af983f1815da305416
+function app.work_risks(p_sub uuid, p_poster uuid, p_size smallint) owner=dog_work execute=dog_work language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=b136b75205df80abe460f99124580b91
 function app.work_roadmap_milestones() owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=205a1dea65a1a66f967930bd576987c2
 function app.work_room(p_code text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=12ca59b69fdecae5262f13a9d58c3aba
 function app.work_rooms_list() owner=dog_work execute=dog_work,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=85d8813bb323e8c1589979c1280776c3

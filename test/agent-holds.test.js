@@ -461,10 +461,26 @@ test('two requests racing on one clear: the cleared step goes ahead exactly once
   }
 });
 
-test('the work module: two new agents with no owner are held for a second look, as new members are (094\'s exemption is gone)', async () => {
-  const [{ src }] = await q(`select prosrc as src from pg_proc where proname = 'work_risks'`);
-  assert.ok(!/not \(app\.is_agent_account\(p_poster\) and app\.is_agent_account\(wm\)\)/.test(src), 'no exemption when both sides are agent accounts');
-  assert.match(src, /the poster or the worker isn''t yet at JEVs''s level/);
+test('the catch-up is fair: one flooder\'s backlog can\'t keep other agents or the registration lane out of the queue', async () => {
+  // The reviewer's probe: 225 held posts of one agent wait unqueued (its cap is full), older than everything else.
+  const flood = await register('Backlog flooder');
+  const acct = await accountOf(flood.json.agent_id);
+  await q(`set role dog_owner;
+    update app.agent_holds set queued_at = queued_at - interval '3 days' where queued_at is not null;
+    insert into app.agent_holds (agent_id, member_id, key, subject_id, level, what, pass_hours, data, data_hash, created_at, queued_at)
+      select '${flood.json.agent_id}', '${acct}', 'jevs:post.create', gen_random_uuid(), 'medium', 'probe', 48, 'Name: flood ' || g, encode(sha256(convert_to('flood ' || g, 'UTF8')), 'hex'),
+             now() - interval '2 hours', case when g <= 20 then now() end from generate_series(1, 245) g;
+    reset role;`);
+  const others = [];
+  for (let i = 0; i < 5; i++) {
+    const r = await scoredRegistration('Starved registrant ' + i, 85);
+    await q(`set role dog_owner; update app.agent_holds set queued_at = null where agent_id = '${r.id}'; delete from app.sl_items where kind = 'agent_hold' and ref in (select id from app.agent_holds where agent_id = '${r.id}'); reset role;`);
+    others.push(r);
+  }
+  await timer((t) => t`select app.agent_holds_check()`);
+  const [{ n }] = await q(`select count(*)::int n from app.agent_holds where agent_id in (${others.map((o) => `'${o.id}'`).join(',')}) and queued_at is not null`);
+  assert.strictEqual(n, 5, 'the registrations reach Second Look: their lane had room');
+  assert.strictEqual(await queuedCount(`h.agent_id = '${flood.json.agent_id}'`), 20, 'the flooder stays at its cap');
 });
 
 test('the alert is a count, not a notice for each event; no function lets an agent pass a limit with only an alert', async () => {

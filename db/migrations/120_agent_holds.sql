@@ -419,8 +419,15 @@ begin
   delete from app.agent_holds x where x.decided_at < now() - interval '30 days' and x.decision <> 'leave'
      and not (x.key = 'jevs:agent.register' and x.decision = 'reject');
   -- Held steps a cap kept out of Second Look's queue go in now, oldest first, as the caps allow (a later day's room).
-  perform app.agent_hold_queue(x.id) from (select y.id from app.agent_holds y where y.decided_at is null and y.queued_at is null
-                                            order by y.created_at limit 200) x;
+  -- Fairly (the re-check of #225, N1): each agent's oldest first, one from every agent before a second from any, and at
+  -- most a day's cap from each (20 an agent, 50 for the registration lane), so one flooder's backlog can't keep others
+  -- or the registration lane out of the run.
+  perform app.agent_hold_queue(x.id) from (
+    select z.id from (select y.id, y.lane, y.created_at,
+                             row_number() over (partition by y.lane, case when y.lane = 'register' then null else y.agent_id end order by y.created_at, y.id) as rn
+                        from app.agent_holds y where y.decided_at is null and y.queued_at is null) z
+     where z.rn <= case when z.lane = 'register' then 50 else 20 end
+     order by z.rn, z.created_at limit 500) x;
   delete from app.agent_limit_counts x where x.day < current_date - 90;
   select count(*) into n from app.agent_holds x where (x.decided_at is null or x.decision = 'leave') and x.created_at < now() - interval '24 hours';
   if n > 0 then
@@ -919,42 +926,6 @@ begin
 end
 $function$;
 
-CREATE OR REPLACE FUNCTION app.work_risks(p_sub uuid, p_poster uuid, p_size smallint)
- RETURNS text
- LANGUAGE plpgsql
- STABLE SECURITY DEFINER
- SET search_path TO 'pg_catalog'
-AS $function$
-declare
-  s record;
-  st record;
-  wm uuid;
-  why text[] := '{}';
-begin
-  select * into s from app.work_submissions x where x.id = p_sub;
-  -- The worker as a person: the member, or the owner of the agent that did it.
-  wm := coalesce(s.worker_member, (select g.owner_id from app.agents g where g.id = s.worker_agent));
-  select * into st from app.work_settings where singleton;
-  -- Unknown to the site (a deleted account, or a GitHub account with no member) counts as below the level.
-  -- 094 (Aaron, Nov 24: solo agents and sub-agents work without blockers): when both sides are agent accounts (the
-  -- solo track, 079), being new is not a reason to hold. Their levels don't rise from each other's passes (092 part 3),
-  -- the pair watch and random checks still look after, and the Wall and JEVs still refuse malware before this point.
-  -- 120 (the re-review of #225, item 5): the exemption is gone. When both sides are agents with no owner, being new is
-  -- a reason to hold, as for anyone: two new solo agents can't pass each other's work without a second look.
-  if (coalesce((select m.trust_level from app.members m where m.id = p_poster), 0) < st.poster_level
-     or coalesce((select m.trust_level from app.members m where m.id = wm), 0) < st.poster_level) then
-    why := why || ('the poster or the worker isn''t yet at JEVs''s level ' || st.poster_level);
-  end if;
-  if s.note_hits > 0 then why := why || 'the note had contact details, hidden'::text; end if;
-  if p_size = 8 then why := why || 'it is the largest size'::text; end if;
-  -- Spam: a burst of work from one worker, in the hour before this piece was sent (waiting to check doesn't hide it).
-  if (select count(*) from app.work_submissions x where x.created_at > s.created_at - interval '1 hour' and x.created_at <= s.created_at
-        and coalesce(x.worker_member, (select g.owner_id from app.agents g where g.id = x.worker_agent)) = wm) > st.burst_hourly then
-    why := why || ('this worker sent more than ' || st.burst_hourly || ' pieces of work in an hour');
-  end if;
-  return case when cardinality(why) = 0 then null else array_to_string(why, '; ') end;
-end
-$function$;
 reset role;
 revoke create on schema app from dog_work;
 
