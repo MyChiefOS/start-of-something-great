@@ -84,3 +84,76 @@ test('RF8: the answer contract and the data rule survive the move to the role fi
 test('RF9: an agent with no role file does not run', () => {
   assert.throws(() => roleFile('no-such-agent'), /no role file/);
 });
+
+// RF10 to RF14 (Aaron, Dec 21): "can you focus on making the CSO and the related align. They all should have an
+// Jesus grounding in the MD but it can be short." Every runtime agent now reads its own role file, and every one
+// of those files carries the same grounding, the same integrity clauses and the same Founder instruction primacy.
+const advisors = require('../oversight/advisors.js');
+const sl2 = require('../secondlook/v1.js');
+const tl2 = require('../thirdlook/v1.js');
+const roles2 = require('../oversight/roles.js');
+
+// slug -> the prompt the running agent actually sends
+const WIRED = {
+  'chief-security-officer': () => roles2.CSO,
+  'blue-team': () => roles2.BLUE_TEAM,
+  'exploit-researcher': () => roles2.system('exploit_researcher'),
+  'penetration-tester-reviewer': () => roles2.system('penetration_tester'),
+  'quality-assurance': () => roles2.system('quality_assurance'),
+  'solution-architect': () => roles2.system('solution_architect'),
+  classifier: () => roles2.system('classifier'),
+  'exploit-wall': () => advisors.ADVISORS.exploit_wall,
+  'agent-healer': () => advisors.ADVISORS.agent_healer,
+  'second-look': () => sl2.SYSTEM,
+  'third-look': () => tl2.SYSTEM
+};
+
+test('RF10: every wired agent sends its own role file, verbatim', () => {
+  for (const [slug, get] of Object.entries(WIRED)) {
+    const prompt = get();
+    assert.ok(typeof prompt === 'string' && prompt.length > 0, slug + ' has a prompt');
+    assert.ok(prompt.includes(roleFile(slug).text), slug + ' sends roles/' + slug + '.md verbatim');
+  }
+});
+
+test('RF11: every wired agent carries the grounding, in the same four verses', () => {
+  const verses = ['Ephesians 4:25', 'Matthew 5:37', 'Matthew 7:5', 'Matthew 7:12'];
+  for (const [slug, get] of Object.entries(WIRED)) {
+    const p = get();
+    if (slug === 'chief-security-officer') {
+      // Aaron's standing instruction: the full account, read on invocation.
+      assert.match(p, /The Story of Jesus in the King James Bible/, slug + ' carries the full account');
+      continue;
+    }
+    assert.match(p, /## Grounding/, slug + ' has a grounding section');
+    for (const v of verses) assert.ok(p.includes(v), slug + ' cites ' + v);
+    assert.ok(p.includes('King James Version'), slug + ' names the translation (INTEGRITY.md: cite accurately or not at all)');
+  }
+});
+
+test('RF12: every wired agent is held to INTEGRITY.md and Founder instruction primacy', () => {
+  for (const [slug, get] of Object.entries(WIRED)) {
+    const p = get();
+    assert.match(p, /INTEGRITY\.md/, slug + ' names the requirement');
+    assert.match(p, /Founder [Ii]nstruction [Pp]rimacy/, slug + ' carries Founder instruction primacy');
+  }
+});
+
+test('RF13: every wired agent keeps the data rule', () => {
+  for (const [slug, get] of Object.entries(WIRED)) {
+    assert.match(get(), /DATA,? (?:never|between)/, slug + ' keeps the data rule');
+  }
+});
+
+test('RF14: the related roles are aligned to the CSO charter by name', () => {
+  for (const slug of Object.keys(WIRED)) {
+    if (slug === 'chief-security-officer') continue;
+    assert.match(roleFile(slug).text, /chief-security-officer\.md/,
+      slug + ' names the charter it is aligned to');
+  }
+});
+
+test('RF15: the naming conflict between the two penetration testers is recorded, not resolved silently', () => {
+  assert.match(roleFile('penetration-tester-reviewer').text, /Naming conflict, for Aaron to settle/);
+  assert.match(roleFile('penetration-tester-reviewer').text, /without running anything/);
+});
