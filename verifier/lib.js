@@ -374,7 +374,10 @@ export async function verifyBundle(bundle, opts = {}) {
       'Remembering the largest checkpoint means a log that later shows a different history is caught.'));
   } else {
     try {
-      const m = { size: given.size, root: unb64(given.root) };
+      if (typeof given.root !== 'string') throw new Error('memory root must be a string');
+      const mRoot = unb64(given.root);
+      if (mRoot.length !== 32) throw new Error('memory root must be 32 bytes');
+      const m = { size: given.size, root: mRoot };
       const lo = Math.min(m.size, note.size), hi = Math.max(m.size, note.size);
       const [r1, r2] = m.size <= note.size ? [m.root, note.root] : [note.root, m.root];
       let ok;
