@@ -1,5 +1,5 @@
 // 079 The agent track (Aaron, Nov 24): an agent works fully from its first call, with no owner; levels move with
-// behavior; limits on an agent's own account alert and don't stop it; a person may claim it at any time.
+// behavior; limits on an agent's own account hold the step for Second Look (120); a person may claim it at any time.
 'use strict';
 
 const { promote, shadowMode, asSignin } = require('./helpers');
@@ -128,17 +128,20 @@ test('three levels of sub-agents, made by an agent with no owner, all work', asy
   assert.strictEqual(deep.status, 403);
 });
 
-test('a limit reached on an agent\'s own account alerts the reviewers and the agent keeps working', async () => {
+test('a limit reached on an agent\'s own account holds the step for Second Look (120; before, it alerted and the agent kept working)', async () => {
   const reg = await register('Solo busy');
   // A low figure, as a new rules version, so the limit is reached quickly.
   await q(`insert into app.agent_rules (agent_id, post_mode, reply_mode, report_mode, daily_cap, reason)
            values ('${reg.json.agent_id}', 'act', 'act', 'act', 2, 'owner')`);
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 2; i++) assert.strictEqual((await feedPost(reg.json.key, { body: 'busy post ' + i })).status, 201);
+  for (let i = 2; i < 5; i++) {
     const p = await feedPost(reg.json.key, { body: 'busy post ' + i });
-    assert.strictEqual(p.status, 201, 'post ' + i + ' goes through past the figure of 2');
+    assert.strictEqual(p.status, 202, 'post ' + i + ' past the figure of 2 is held, not posted');
   }
-  const alerts = await q(`select count(*)::int n from app.notices where kind = 'alert' and subject_id = '${reg.json.agent_id}' and body like '%daily figure%'`);
-  assert.strictEqual(alerts[0].n, 1, 'the reviewers are told once a day, not once a post');
+  const [{ n }] = await q(`select count(*)::int n from app.agent_holds where agent_id = '${reg.json.agent_id}' and key = 'limit:posts_daily'`);
+  assert.strictEqual(n, 1, 'one hold for Second Look, however many times it asks');
+  const alerts = await q(`select count(*)::int n from app.notices where kind = 'alert' and subject_id = '${reg.json.agent_id}'`);
+  assert.strictEqual(alerts[0].n, 0, 'no notice for each event');
 });
 
 test('levels move with behavior: 3 clean passes to level 2, 10 to 3, 25 to 4; a violation drops one level at once', async () => {

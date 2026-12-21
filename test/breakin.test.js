@@ -401,6 +401,10 @@ test.before(async () => {
            insert into app.threat_edges (src, dst, kind) select a.id, i.id, 'acted' from a, i`);
   // 118, the Wall everywhere: words of A's that the Wall held for Second Look.
   await q(`insert into app.wall_words_held (kind, member_id, body, body_hash, flags, rules, effect) values ('report_note', '${A.id}', 'fixture words', '${'ab'.repeat(32)}', '["W29 fixture"]', '["W29"]', 'review')`);
+  // 120, agent holds: a step of A's agent held for Second Look, and the day's count of refusals at a limit.
+  await q(`insert into app.agent_holds (agent_id, member_id, key, level, what, pass_hours)
+           select g.id, '${A.id}', 'limit:posts_daily', 'limit', 'fixture hold', 24 from app.agents g where g.owner_id = '${A.id}' limit 1`);
+  await q(`insert into app.agent_limit_counts (day, n) values (current_date, 1) on conflict (day) do nothing`);
   tables = (await q(`select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'app' and c.relkind in ('r', 'p') order by 1`)).map((r) => r.name);
 });
 test.after(async () => {

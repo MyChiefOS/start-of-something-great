@@ -44,6 +44,8 @@ class WorkError extends Error {
 function refusal(e) {
   if (!e || typeof e !== 'object') return null;
   if (e.code === 'P0001' && /^work_[a-z_]+$/.test(String(e.message))) {
+    // 120: work_held, an agent with no owner at a limit: 202, held for Second Look (the site opens the hold).
+    if (e.message === 'work_held') { const w = new WorkError(202, String(e.hint || 'Held for review.'), 'work_held'); w.holdKey = e.detail; return w; }
     const status = e.message === 'work_cap' || e.message === 'work_brake' ? 429 : e.message === 'work_off' || e.message === 'work_draft' || e.message === 'work_own' || e.message === 'work_class' || e.message === 'work_party' || e.message === 'work_peer_person' || e.message === 'work_peer_blocked' ? 403 : e.message === 'work_appeal_late' ? 410 : 409;
     return new WorkError(status, String(e.hint || 'This can’t be done now.'), e.message);
   }

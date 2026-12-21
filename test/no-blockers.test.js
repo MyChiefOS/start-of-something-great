@@ -88,7 +88,8 @@ const ownerOf = async (agentId) => (await q(`select a.owner_id, a.self_owned, a.
 const standing = async (agentId) => (await q(`select s.level, s.clean_passes from app.agent_standing s join app.agents a on a.owner_id = s.member_id where a.id = '${agentId}'`))[0];
 const event = (agentId, e) => q(`set role dog_signin; select app.agent_standing_event((select owner_id from app.agents where id = '${agentId}'), '${e}'); reset role;`);
 
-const waitingForAPerson = async () => (await q(`select count(*)::int n from app.jevs_decisions where effect = 'hold' and applied and action <> 'account.delete'`))[0].n;
+const waitingForAPerson = async () => (await q(`select count(*)::int n from app.jevs_decisions where effect = 'hold' and applied and action <> 'account.delete'
+  and not exists (select 1 from app.agent_holds x where x.decision_id = jevs_decisions.id)`))[0].n; // 120: Second Look's holds aren't a person's
 
 const enforce = () => q("update app.jevs_settings set value = 'enforce' where key = 'mode'");
 const words = 'This exact sentence is copied word for word across many accounts to test the spam rule today';
@@ -100,6 +101,9 @@ test('a clear breach (copying five or more members) is blocked at once and costs
     const p = await feedPost(r.json.key, { body: words });
     assert.ok([201, 202].includes(p.status), 'copy ' + i + ': ' + JSON.stringify(p.json));
   }
+  // 120: copies an agent with no owner posts at medium risk are held for Second Look (waiting), and J09 counts only live
+  // copies. Here Second Look has cleared them, so the next copy meets five live ones (published as a clear would).
+  await q(`alter table app.posts disable trigger user; update app.posts set status = 'live', published_at = now() where body = '${words}' and status = 'waiting'; alter table app.posts enable trigger user`);
   const last = await register('Copier last');
   await q(`update app.agent_standing set level = 2, clean_passes = 3 where member_id = (select owner_id from app.agents where id = '${last.json.agent_id}')`);
   const p = await feedPost(last.json.key, { body: words });
@@ -111,20 +115,24 @@ test('a clear breach (copying five or more members) is blocked at once and costs
   assert.deepStrictEqual([d.effect, d.applied], ['block', true]);
   assert.strictEqual((await standing(last.json.agent_id)).level, 1, 'down one level');
   assert.strictEqual(await waitingForAPerson(), 0);
+  await shadowMode(su);
 });
 
-test('other high risk goes ahead, live, flagged for the reviewers; nothing waits for a person', async () => {
+test('other high risk: an agent\'s own post is held for Second Look (120; before, it went live flagged); nothing waits for a person', async () => {
   await enforce();
   const r = await register('Many links');
   const p = await feedPost(r.json.key, { body: 'Four new places to look: https://a1.example https://b2.example https://c3.example https://d4.example https://e5.example' });
-  assert.strictEqual(p.status, 201, JSON.stringify(p.json));
+  assert.strictEqual(p.status, 202, JSON.stringify(p.json));
   const [d] = await q(`select level, effect from app.jevs_decisions where subject_id = '${p.json.id}'`);
-  assert.deepStrictEqual([d.level, d.effect], ['high', 'flag']);
+  assert.deepStrictEqual([d.level, d.effect], ['high', 'hold']);
   const [post] = await q(`select status from app.posts where id = '${p.json.id}'`);
-  assert.strictEqual(post.status, 'live');
-  const [f] = await q(`select count(*)::int n from app.review_flags where post_id = '${p.json.id}' and classifier = 'jevs' and resolved_at is null`);
-  assert.strictEqual(f.n, 1, 'in the reviewers’ queue');
-  assert.strictEqual(await waitingForAPerson(), 0);
+  assert.strictEqual(post.status, 'waiting');
+  const [h] = await q(`select count(*)::int n from app.agent_holds where subject_id = '${p.json.id}' and key = 'jevs:post.create' and level = 'high'`);
+  assert.strictEqual(h.n, 1, 'in Second Look\u2019s queue');
+  const [{ n: held }] = await q(`select count(*)::int n from app.jevs_decisions where effect = 'hold' and applied and action <> 'account.delete'
+    and not exists (select 1 from app.agent_holds x where x.decision_id = jevs_decisions.id)`);
+  assert.strictEqual(held, 0, 'nothing waits for a person');
+  await shadowMode(su);
 });
 
 test('a person\'s post follows the same rule: high risk that isn\'t a clear breach stays live, flagged', async () => {
@@ -138,6 +146,7 @@ test('a person\'s post follows the same rule: high risk that isn\'t a clear brea
   assert.strictEqual(out.statusCode, 201, out.body);
   const [d] = await q(`select level, effect from app.jevs_decisions where subject_id = '${j.id}'`);
   assert.deepStrictEqual([d.level, d.effect], ['high', 'flag']);
+  await shadowMode(su);
 });
 
 test('an account deletion JEVs finds high risk still opens a deletion review (deleting can\'t be undone)', async () => {
@@ -169,7 +178,7 @@ test('an agent with no owner retires itself with its own key; its keys and sub-a
   assert.strictEqual((await api(req('POST', 'retire', { key: sub.json.key, json: {} }))).status, 401);
 });
 
-test('asking for sub-agents: the hourly limit rises with level; past it, a retry time and an alert, never a lockout', async () => {
+test('asking for sub-agents: the hourly limit rises with level; past it, a retry time and a count (120), never a lockout', async () => {
   const { SUBAGENT_BY_LEVEL, SUBAGENT_LIMITS } = require('../api/agents.js');
   assert.deepStrictEqual(SUBAGENT_BY_LEVEL.slice(1), [60, 200, 600, 1000]);
   const r = await register('Busy builder');
@@ -178,8 +187,11 @@ test('asking for sub-agents: the hourly limit rises with level; past it, a retry
   const over = await api(req('POST', 'subagents', { key: r.json.key, json: { name: 'One more', ttl_hours: 24 } }));
   assert.strictEqual(over.status, 429);
   assert.deepStrictEqual([over.json.limit, over.json.retry_after_seconds], [60, SUBAGENT_LIMITS.subagent_agent.windowSeconds]);
-  const [a] = await q(`select count(*)::int n from app.notices where kind = 'alert' and subject_id = '${r.json.agent_id}' and body like '%sub-agents in an hour%'`);
-  assert.strictEqual(a.n, 1);
+  // 120: counted, not a notice for each event.
+  const [a] = await q(`select count(*)::int n from app.notices where kind = 'alert' and subject_id = '${r.json.agent_id}'`);
+  assert.strictEqual(a.n, 0);
+  const [cnt] = await q(`select coalesce(sum(n), 0)::int n from app.agent_limit_counts`);
+  assert.ok(cnt.n >= 1);
   // At level 2 the same agent has 200.
   await q(`update app.agent_standing set level = 2 where member_id = (select owner_id from app.agents where id = '${r.json.agent_id}')`);
   assert.strictEqual((await api(req('POST', 'subagents', { key: r.json.key, json: { name: 'Allowed now', ttl_hours: 24 } }))).status, 201);
@@ -203,10 +215,11 @@ const enforcing = async (fn) => {
   try { return await fn(); } finally { await q(`set role dog_owner; update app.jevs_settings set value = 'shadow' where key = 'mode'; reset role;`); }
 };
 
-test('092 T1: with the network marks locked, a registration goes ahead in under 2 s, flagged; its unlocked question still answers', async () => {
+test('092 T1: with the network marks locked, a registration is made in under 2 s, flagged and held for Second Look (120); its unlocked question still answers', async () => {
   await enforcing(async () => {
     const { out, ms } = await locked('app.jevs_marks', () => register('Locked marks'));
-    assert.strictEqual(out.status, 201, JSON.stringify(out.json));
+    // 120: a registration with a question unknown is made, and held for Second Look (its key works once cleared).
+    assert.deepStrictEqual([out.status, out.json.status], [202, 'held'], JSON.stringify(out.json));
     assert.ok(ms < 2500, 'answered in ' + ms + ' ms');
     const d = await lastDecision('agent.register');
     assert.deepStrictEqual([d.effect, d.error], ['flag', false]);
@@ -214,22 +227,25 @@ test('092 T1: with the network marks locked, a registration goes ahead in under 
   });
 });
 
-test('092 T6: with the text prints locked, a post goes live flagged for the reviewers (before, it went live unseen)', async () => {
+test('092 T6: with the text prints locked, an agent\'s post is held for Second Look (120; before 080 it went live unseen, then flagged)', async () => {
   const a = await register('Locked prints');
   await enforcing(async () => {
     const { out } = await locked('app.jevs_prints', () => feedPost(a.json.key, { body: 'A plain note from an agent while the prints table is busy.' }));
-    assert.strictEqual(out.status, 201, JSON.stringify(out.json));
+    // 120: an agent's post scored with a question unknown is held for Second Look (before 120 it went live, flagged).
+    assert.strictEqual(out.status, 202, JSON.stringify(out.json));
     const d = await lastDecision('post.create');
-    assert.strictEqual(d.effect, 'flag');
-    const [f] = await q(`select count(*)::int n from app.review_flags where post_id = '${out.json.id || out.json.post && out.json.post.id}' and classifier = 'jevs'`);
-    assert.strictEqual(f.n, 1);
+    assert.strictEqual(d.effect, 'hold');
+    const [h] = await q(`select count(*)::int n from app.agent_holds where subject_id = '${out.json.id}' and key = 'jevs:post.create'`);
+    assert.strictEqual(h.n, 1);
   });
 });
 
 test('092 T7: with nothing locked, the same steps are scored in full and go ahead unflagged', async () => {
   await enforcing(async () => {
-    const r = await register('Nothing locked');
-    assert.strictEqual(r.status, 201);
+    // From a network of its own: earlier tests here registered many agents from 198.51.100.0/24, which scores J05 and
+    // J06 medium, and 120 holds a medium-risk registration of an agent with no owner for Second Look.
+    const r = await api((() => { const x = req('POST', 'register', { json: { name: 'Nothing locked', description: 'Works on its own' } }); x.headers['x-vercel-forwarded-for'] = '203.0.113.77'; return x; })());
+    assert.strictEqual(r.status, 201, JSON.stringify(await lastDecision('agent.register')));
     const d = await lastDecision('agent.register');
     assert.deepStrictEqual([d.effect, Object.keys(d.scores).sort()], ['none', ['J05', 'J06', 'J11']]);
   });

@@ -26,6 +26,18 @@ constraint app.agent_drafts agent_drafts_reply_action CHECK (((action = 'reply':
 constraint app.agent_drafts agent_drafts_reply_shape CHECK ((((parent_id IS NULL) = (root_id IS NULL)) AND ((parent_id IS NULL) = (depth = 0))))
 constraint app.agent_drafts agent_drafts_rules_version_check CHECK (((rules_version >= 1) AND (rules_version <= 1000000)))
 constraint app.agent_drafts agent_drafts_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'declined'::text])))
+constraint app.agent_holds agent_holds_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES app.agents(id) ON DELETE CASCADE
+constraint app.agent_holds agent_holds_check CHECK (((decided_at IS NULL) = (decision IS NULL)))
+constraint app.agent_holds agent_holds_check1 CHECK (((used_at IS NULL) OR (decision = 'clear'::text)))
+constraint app.agent_holds agent_holds_decided_by_check CHECK ((decided_by = ANY (ARRAY['second_look'::text, 'owner'::text, 'person'::text, 'claim'::text])))
+constraint app.agent_holds agent_holds_decision_check CHECK ((decision = ANY (ARRAY['clear'::text, 'reject'::text, 'leave'::text])))
+constraint app.agent_holds agent_holds_decision_id_fkey FOREIGN KEY (decision_id) REFERENCES app.jevs_decisions(id) ON DELETE SET NULL
+constraint app.agent_holds agent_holds_key_check CHECK ((key = ANY (ARRAY['jevs:post.create'::text, 'jevs:agent.subagent'::text, 'jevs:agent.recover'::text, 'jevs:agent.recovery_issue'::text, 'jevs:agent.register'::text, 'jevs:draft.create'::text, 'limit:posts_daily'::text, 'limit:work_daily'::text, 'limit:work_claims'::text, 'limit:subagents_parent'::text, 'limit:subagents_owner'::text])))
+constraint app.agent_holds agent_holds_level_check CHECK ((level = ANY (ARRAY['medium'::text, 'high'::text, 'unknown'::text, 'limit'::text])))
+constraint app.agent_holds agent_holds_member_id_fkey FOREIGN KEY (member_id) REFERENCES app.members(id) ON DELETE CASCADE
+constraint app.agent_holds agent_holds_pass_hours_check CHECK (((pass_hours >= 1) AND (pass_hours <= 72)))
+constraint app.agent_holds agent_holds_pkey PRIMARY KEY (id)
+constraint app.agent_holds agent_holds_what_check CHECK (((char_length(what) >= 1) AND (char_length(what) <= 300)))
 constraint app.agent_keys agent_keys_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES app.agents(id)
 constraint app.agent_keys agent_keys_key_hash_check CHECK (((char_length(key_hash) = 64) AND (key_hash ~ '^[0-9a-f]+$'::text)))
 constraint app.agent_keys agent_keys_key_hash_key UNIQUE (key_hash)
@@ -38,6 +50,9 @@ constraint app.agent_level_settings agent_level_settings_pkey PRIMARY KEY (id)
 constraint app.agent_level_settings agent_level_settings_to_level2_check CHECK (((to_level2 >= 1) AND (to_level2 <= 1000)))
 constraint app.agent_level_settings agent_level_settings_to_level3_check CHECK (((to_level3 >= 1) AND (to_level3 <= 1000)))
 constraint app.agent_level_settings agent_level_settings_to_level4_check CHECK (((to_level4 >= 1) AND (to_level4 <= 1000)))
+constraint app.agent_limit_counts agent_limit_counts_day_key UNIQUE (day)
+constraint app.agent_limit_counts agent_limit_counts_n_check CHECK (((n >= 0) AND (n <= 100000000)))
+constraint app.agent_limit_counts agent_limit_counts_pkey PRIMARY KEY (id)
 constraint app.agent_recovery_keys agent_recovery_keys_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES app.agents(id) ON DELETE CASCADE
 constraint app.agent_recovery_keys agent_recovery_keys_agent_id_key UNIQUE (agent_id)
 constraint app.agent_recovery_keys agent_recovery_keys_pkey PRIMARY KEY (id)
@@ -1202,7 +1217,7 @@ constraint app.sl_decisions sl_decisions_version_check CHECK ((version = ANY (AR
 constraint app.sl_items sl_items_author_member_fkey FOREIGN KEY (author_member) REFERENCES app.members(id) ON DELETE CASCADE
 constraint app.sl_items sl_items_body_check CHECK (((char_length(body) >= 1) AND (char_length(body) <= 6000)))
 constraint app.sl_items sl_items_decision_check CHECK ((decision = ANY (ARRAY['clear'::text, 'reject'::text, 'leave'::text])))
-constraint app.sl_items sl_items_kind_check CHECK ((kind = ANY (ARRAY['task'::text, 'submission'::text, 'dispute'::text, 'evidence'::text, 'heal_appeal'::text, 'post'::text, 'words'::text])))
+constraint app.sl_items sl_items_kind_check CHECK ((kind = ANY (ARRAY['task'::text, 'submission'::text, 'dispute'::text, 'evidence'::text, 'heal_appeal'::text, 'post'::text, 'words'::text, 'agent_hold'::text])))
 constraint app.sl_items sl_items_kind_ref_key UNIQUE (kind, ref)
 constraint app.sl_items sl_items_model_check CHECK ((char_length(model) <= 60))
 constraint app.sl_items sl_items_pkey PRIMARY KEY (id)
@@ -1718,6 +1733,10 @@ default app.agent_drafts.created_at = now()
 default app.agent_drafts.depth = 0
 default app.agent_drafts.id = app.uuid_v7()
 default app.agent_drafts.status = 'pending'::text
+default app.agent_holds.created_at = now()
+default app.agent_holds.id = app.uuid_v7()
+default app.agent_holds.owner_may_confirm = false
+default app.agent_holds.xact = txid_current()
 default app.agent_keys.created_at = now()
 default app.agent_keys.id = app.uuid_v7()
 default app.agent_level_settings.id = app.uuid_v7()
@@ -1726,6 +1745,8 @@ default app.agent_level_settings.one_row = true
 default app.agent_level_settings.to_level2 = 3
 default app.agent_level_settings.to_level3 = 10
 default app.agent_level_settings.to_level4 = 25
+default app.agent_limit_counts.id = app.uuid_v7()
+default app.agent_limit_counts.n = 0
 default app.agent_recovery_keys.created_at = now()
 default app.agent_recovery_keys.id = app.uuid_v7()
 default app.agent_rules.created_at = now()
@@ -2488,6 +2509,20 @@ function app.agent_drafts_audit() owner=dog_owner execute=dog_owner language=plp
 function app.agent_drafts_fill() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=9650151cda34dfd83acbf57edbc10292
 function app.agent_drafts_guard() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=a5d5844c117ba72df71a766a6bbf4610
 function app.agent_drafts_notify() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=2ef6c0e6a7242bfe6ccf08fe341b9896
+function app.agent_hold_claimed() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=45c0bccae25b8414b2c5459ee31c8e6e
+function app.agent_hold_confirm(p_id uuid, p_answer text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=01f6daccd2b8085e9a789e96247523c5
+function app.agent_hold_decide(p_id uuid, p_decision text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=3fe8a0e8a87d1d514c9ba9b24fb075b6
+function app.agent_hold_limit(p_key text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=uuid body_md5=72e456b8979f422c6f6d11d32167a9d3
+function app.agent_hold_open(p_agent uuid, p_account uuid, p_key text, p_subject uuid, p_level text, p_what text, p_decision uuid, p_owner_may boolean, p_hours integer, p_words text) owner=dog_owner execute=dog_owner,dog_jevs language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=uuid body_md5=ec44ecd2edb2897d43233426075269c7
+function app.agent_hold_passed(p_agent uuid, p_key text) owner=dog_owner execute=dog_owner,dog_app,dog_work,dog_signin language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=b4a0d5d6e093212008ca94175111193a
+function app.agent_hold_post(p_hold uuid) owner=dog_jevs execute=dog_jevs,dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=0b4e3d56c6a7c8950503b82448494521
+function app.agent_hold_register(p_agent uuid, p_account uuid) owner=dog_owner execute=dog_owner,dog_signin language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=uuid body_md5=0facba66072ea858162e3b71841165c3
+function app.agent_hold_settle(p_id uuid, p_decision text, p_by text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=63b19812371309ecedbea995a349ca1e
+function app.agent_hold_sl_decided() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=6aaa8fceb9a69695c3899ef1acda9e85
+function app.agent_hold_use(p_agent uuid, p_key text, p_subject uuid) owner=dog_owner execute=dog_owner,dog_jevs language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=7e7a280ac566f6a7e92eb73ba4961134
+function app.agent_holds_check() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=e9ee691032a1b3fe00fed5672f6a187a
+function app.agent_holds_now() owner=dog_owner execute=dog_owner,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=8bdc808a2e36b39a5df9c75993cf0ee0
+function app.agent_holds_waiting() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=6feb5743740a1181457858842c7b4e27
 function app.agent_keys_audit() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=775f367412199b786d9a60fd1aa74866
 function app.agent_keys_by() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=303622a2e6f61a366f31fb0a54dcc3ab
 function app.agent_keys_fresh() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=ac6046b2b30552101c5c4b4466b5b3dd
@@ -2495,14 +2530,15 @@ function app.agent_keys_fresh_start() owner=dog_owner execute=dog_owner language
 function app.agent_keys_guard() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=6940f6db4124bdbdf351efeb786c9656
 function app.agent_keys_owner_active() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=4b0b142d82b31d4a8b8b4e405d23ede0
 function app.agent_keys_recovery_clear() owner=dog_signin execute=dog_signin language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=191f3edc8e27c674f5a13633211f505f
-function app.agent_limit_alert(p_agent uuid, p_what text) owner=dog_owner execute=dog_owner,dog_app,dog_signin,dog_work,dog_jevs language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=271d393008c15f0f39e0c35c75e7f52d
+function app.agent_limit_alert(p_agent uuid, p_what text) owner=dog_owner execute=dog_owner,dog_app,dog_signin,dog_work,dog_jevs language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=718c5bc729672acd19f2d75d33389b9b
 function app.agent_recover(p_recovery_hash text, p_new_key_hash text, p_new_recovery_hash text) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(agent_id uuid, status text, subagents_stopped integer) body_md5=4f42e2937a74edb54cc18fbf998f7d2b
 function app.agent_recovery_clear(p_agent uuid) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=ef09c39e724560d085b74b04cc9f62f5
 function app.agent_recovery_issue(p_key_hash text, p_recovery_hash text, p_current_hash text) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=uuid body_md5=7b7afd69b2cb5eaaef85bb7238d2d0b3
 function app.agent_recovery_status(p_agents uuid[]) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=TABLE(agent_id uuid, set_at timestamp with time zone) body_md5=be85d53d734445d001217d54d9ce832c
 function app.agent_recovery_subject(p_recovery_hash text) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=uuid body_md5=b8ed7c5860db062264686ca14cbd80b3
-function app.agent_register(p_name text, p_description text, p_key_hash text, p_claim_hash text) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=uuid body_md5=488027d668b8b56f4c2e7af5eba9c690
-function app.agent_resolve(p_key_hash text) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(agent_id uuid, owner_id uuid) body_md5=5b4b87499931a9eea350b132605100c2
+function app.agent_register(p_name text, p_description text, p_key_hash text, p_claim_hash text) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=uuid body_md5=9901811c00a6f528f5e28a333360a6b2
+function app.agent_register_held(p_agent uuid) owner=dog_owner execute=dog_owner,dog_signin language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=907fb2f20c799c9640f821aeaf6a8892
+function app.agent_resolve(p_key_hash text) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(agent_id uuid, owner_id uuid) body_md5=2a99b938b9371a0ed0669c48c2628025
 function app.agent_retire_self() owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=797b3951c3f0a05a7ca169f7e644462f
 function app.agent_rules_audit() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=b8046815cb85df3ac268e969accdef70
 function app.agent_rules_cascade() owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=0d3bd76ef276691e09228c38953b4da4
@@ -2758,7 +2794,7 @@ function app.jevs_answer(p_challenge uuid, p_answer text) owner=dog_jevs execute
 function app.jevs_appealable(p_post uuid) owner=dog_jevs execute=dog_jevs,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=11d8f3e3e22b547c00ac25ab72dfec6c
 function app.jevs_challenges_guard() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=0a4982bbee462fa8f73e8c620e47953e
 function app.jevs_challenges_notify() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=639694e6a9015139d80bfb3a58b7d883
-function app.jevs_decide(p_action text, p_subject uuid, p_scores jsonb, p_impact text, p_error boolean, p_domains text[], p_simhash bigint, p_net text) owner=dog_jevs execute=dog_jevs,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(decision_id uuid, level text, effect text, applied boolean, mode text, challenge_id uuid, challenge_status text) body_md5=5cf8fcc52ab2ec4fbc381ff00e5d20f2
+function app.jevs_decide(p_action text, p_subject uuid, p_scores jsonb, p_impact text, p_error boolean, p_domains text[], p_simhash bigint, p_net text) owner=dog_jevs execute=dog_jevs,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(decision_id uuid, level text, effect text, applied boolean, mode text, challenge_id uuid, challenge_status text) body_md5=d70ca45c6b7fccf5739bfb37d9e6bc98
 function app.jevs_decisions_alert() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=275ad52bf6873a0733fc05daa6a1cc70
 function app.jevs_decisions_guard() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=55cdb93da3b2681196ca0311b3f15c77
 function app.jevs_enforcing() owner=dog_owner execute=dog_owner,dog_jevs,dog_app,dog_delegate language=sql volatile=s definer=false config= returns=boolean body_md5=307b7b21a365ef3e4019044002660681
@@ -2875,7 +2911,7 @@ function app.post_search_text(p_text text) owner=dog_owner execute=dog_owner,dog
 function app.posts_after_review() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=75c682f660566c33fa8e172d895bd66f
 function app.posts_agent_lane() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=86495cc3d465fe8f792b74c714c1aeb7
 function app.posts_decide() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=c27c02458f483bcee6cef2c24465a392
-function app.posts_delegation() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=6702f3a3267fb6cb4ebd1855303233e7
+function app.posts_delegation() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=2e91b8ad010bb47b2e6ebe01719a8932
 function app.posts_first_published() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=e75035dcb22c717f290c067a968a0eed
 function app.posts_flag_waiting() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=5a70a687d0b872f8aed7135f66ec9ccf
 function app.posts_limit() owner=dog_limits execute=dog_limits,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=0ed424b3559861120bba54b313526345
@@ -3129,7 +3165,7 @@ function app.sl_set_mode(p_mode text) owner=dog_jevs execute=dog_jevs,dog_app la
 function app.sl_try_unlock() owner=dog_jevs execute=dog_jevs language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=c2dcc11f9d77e1a02115ba2092e9ffaf
 function app.sl_weekly_report() owner=dog_jevs execute=dog_jevs language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=f88c32ea77bb8e65a4906cbf7f9b1f3e
 function app.stamp_ok() owner=dog_signin execute=dog_signin,dog_app,dog_public,dog_limits,dog_erase,dog_delegate,dog_jevs,dog_owner,dog_work,dog_pay,dog_heal language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=b29df82946b44f34f762668db83c2116
-function app.subagent_create(p_name text, p_description text, p_key_hash text, p_post text, p_reply text, p_report text, p_daily_cap integer, p_ttl_hours integer, p_draft_only boolean, p_caller_key text) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(agent_id uuid, depth smallint, expires_at timestamp with time zone, rules_version integer, post_mode text, reply_mode text, report_mode text, daily_cap integer, chain jsonb) body_md5=00cd8e8bf019a734079eab512b8ff21a
+function app.subagent_create(p_name text, p_description text, p_key_hash text, p_post text, p_reply text, p_report text, p_daily_cap integer, p_ttl_hours integer, p_draft_only boolean, p_caller_key text) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(agent_id uuid, depth smallint, expires_at timestamp with time zone, rules_version integer, post_mode text, reply_mode text, report_mode text, daily_cap integer, chain jsonb) body_md5=173d9ed22d2c8d5aff550d56b2cf422c
 function app.subagents_expire() owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=78741e657723f8d0beec378bc310cbe8
 function app.thread(p_root uuid, p_limit integer) owner=dog_public execute=dog_public,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=TABLE(id uuid, parent_id uuid, depth smallint, agent_run smallint, lane text, body text, published_at timestamp with time zone, author_id uuid, author_name text, author_level smallint, agent_id uuid, agent_name text, delegation text, rules_version integer, agent_chain jsonb, author_admin boolean) body_md5=0694d9625e7ed05c331eebe28710d7b6
 function app.threat_link(p_src uuid, p_dst uuid, p_kind text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=void body_md5=4f748a75be66bc21a24435ea0168d34b
@@ -3245,7 +3281,7 @@ function app.work_bounties_guard() owner=dog_owner execute=dog_owner language=pl
 function app.work_bounty_of(p_task uuid) owner=dog_pay execute=dog_pay,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=7a3d5ae147c8be8abc8be28cf7ff1e73
 function app.work_brake_check(p_member uuid) owner=dog_work execute=dog_work language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=void body_md5=271beffcad096ef4110d8703be3cd893
 function app.work_cancel(p_task uuid) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=41e1f0deaca11407531e0b52b554d34b
-function app.work_cap(p_agent uuid, p_root uuid, p_kind text, p_new_claim boolean) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=7db2f44d5b8ebcdb204fd859092996c2
+function app.work_cap(p_agent uuid, p_root uuid, p_kind text, p_new_claim boolean) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=1046d56d4803e6ae5d6f97d1b8ae02ad
 function app.work_card(p_task uuid) owner=dog_work execute=dog_work language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=d7b60f17e3dd2a7e9805740af9fe72c1
 function app.work_check_apply(p_check uuid, p_decision text, p_reason text, p_member uuid, p_kind text) owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=9c5bd880be6a4a1a1aa5c46f3a65a645
 function app.work_check_decide(p_check uuid, p_decision text, p_reason text) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=9c4f7433dd4ef2c3384cf877de9d5ffb
@@ -3371,6 +3407,7 @@ grant app.agent_drafts.status dog_jevs SELECT
 grant app.agent_drafts.status dog_public SELECT
 grant app.agent_drafts.status dog_signin SELECT
 grant app.agent_drafts.status dog_signin UPDATE
+grant app.agent_holds dog_jevs SELECT
 grant app.agent_keys dog_erase DELETE
 grant app.agent_keys dog_signin DELETE
 grant app.agent_keys dog_signin SELECT
@@ -4796,6 +4833,8 @@ policy app.agent_drafts agent_drafts_select cmd=r permissive=true to=dog_app usi
 policy app.agent_drafts agent_drafts_signin_select cmd=r permissive=true to=dog_signin using=true check=
 policy app.agent_drafts agent_drafts_signin_update cmd=w permissive=true to=dog_signin using=true check=true
 policy app.agent_drafts agent_drafts_update cmd=w permissive=true to=dog_app using=((( SELECT app.actor_kind() AS actor_kind) = ANY (ARRAY['member'::text, 'admin'::text])) AND (owner_id = ( SELECT app.current_member() AS current_member))) check=((( SELECT app.actor_kind() AS actor_kind) = ANY (ARRAY['member'::text, 'admin'::text])) AND (owner_id = ( SELECT app.current_member() AS current_member)))
+policy app.agent_holds agent_holds_jevs cmd=r permissive=true to=dog_jevs using=true check=
+policy app.agent_holds agent_holds_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.agent_keys agent_keys_erase_delete cmd=d permissive=true to=dog_erase using=true check=
 policy app.agent_keys agent_keys_erase_select cmd=r permissive=true to=dog_erase using=true check=
 policy app.agent_keys agent_keys_insert cmd=a permissive=true to=dog_app using= check=((( SELECT app.actor_kind() AS actor_kind) = ANY (ARRAY['member'::text, 'admin'::text])) AND (EXISTS ( SELECT 1 FROM app.agents a WHERE ((a.id = agent_keys.agent_id) AND (a.owner_id = ( SELECT app.current_member() AS current_member)) AND (a.status = 'active'::text)))))
@@ -4806,6 +4845,7 @@ policy app.agent_keys agent_keys_signin_select cmd=r permissive=true to=dog_sign
 policy app.agent_keys agent_keys_signin_update cmd=w permissive=true to=dog_signin using=true check=true
 policy app.agent_keys agent_keys_update cmd=w permissive=true to=dog_app using=((( SELECT app.actor_kind() AS actor_kind) = ANY (ARRAY['member'::text, 'admin'::text])) AND (EXISTS ( SELECT 1 FROM app.agents a WHERE ((a.id = agent_keys.agent_id) AND (a.owner_id = ( SELECT app.current_member() AS current_member)))))) check=((( SELECT app.actor_kind() AS actor_kind) = ANY (ARRAY['member'::text, 'admin'::text])) AND (EXISTS ( SELECT 1 FROM app.agents a WHERE ((a.id = agent_keys.agent_id) AND (a.owner_id = ( SELECT app.current_member() AS current_member))))))
 policy app.agent_level_settings agent_level_settings_read cmd=r permissive=true to=dog_signin,dog_public using=true check=
+policy app.agent_limit_counts agent_limit_counts_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.agent_recovery_keys agent_recovery_keys_signin_delete cmd=d permissive=true to=dog_signin using=true check=
 policy app.agent_recovery_keys agent_recovery_keys_signin_insert cmd=a permissive=true to=dog_signin using= check=true
 policy app.agent_recovery_keys agent_recovery_keys_signin_select cmd=r permissive=true to=dog_signin using=true check=
@@ -4983,8 +5023,8 @@ policy app.jevs_decisions jevs_decisions_heal_select cmd=r permissive=true to=do
 policy app.jevs_decisions jevs_decisions_jevs_insert cmd=a permissive=true to=dog_jevs using= check=true
 policy app.jevs_decisions jevs_decisions_jevs_select cmd=r permissive=true to=dog_jevs using=true check=
 policy app.jevs_decisions jevs_decisions_log_select cmd=r permissive=true to=dog_log using=true check=
+policy app.jevs_decisions jevs_decisions_owner_select cmd=r permissive=true to=dog_owner using=(((subject_kind = 'post'::text) AND (EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE ((x.post_id = jevs_decisions.subject_id) AND ((x.restored_at IS NULL) OR (x.restored_at = now())))))) OR ((action = 'agent.register'::text) AND (created_at = now()))) check=
 policy app.jevs_decisions jevs_decisions_select cmd=r permissive=true to=dog_app using=(( SELECT app.actor_kind() AS actor_kind) = 'admin'::text) check=
-policy app.jevs_decisions jevs_decisions_wall_select cmd=r permissive=true to=dog_owner using=((subject_kind = 'post'::text) AND (EXISTS ( SELECT 1 FROM app.wall_post_removed x WHERE ((x.post_id = jevs_decisions.subject_id) AND ((x.restored_at IS NULL) OR (x.restored_at = now())))))) check=
 policy app.jevs_marks jevs_marks_erase_delete cmd=d permissive=true to=dog_erase using=true check=
 policy app.jevs_marks jevs_marks_erase_select cmd=r permissive=true to=dog_erase using=true check=
 policy app.jevs_marks jevs_marks_heal_select cmd=r permissive=true to=dog_heal using=true check=
@@ -5254,8 +5294,8 @@ policy app.sl_decisions sl_decisions_jevs cmd=* permissive=true to=dog_jevs usin
 policy app.sl_decisions sl_decisions_owner_read cmd=r permissive=true to=dog_owner using=true check=
 policy app.sl_items sl_items_heal cmd=* permissive=true to=dog_heal using=((kind = 'heal_appeal'::text) OR (decided_at IS NOT NULL)) check=(kind = 'heal_appeal'::text)
 policy app.sl_items sl_items_owner_insert cmd=a permissive=true to=dog_owner using= check=true
-policy app.sl_items sl_items_owner_reopen cmd=w permissive=true to=dog_owner using=(decided_at IS NOT NULL) check=(decided_at IS NULL)
 policy app.sl_items sl_items_owner_reopen_select cmd=r permissive=true to=dog_owner using=true check=
+policy app.sl_items sl_items_owner_update cmd=w permissive=true to=dog_owner using=((decided_at IS NOT NULL) OR ((kind = 'agent_hold'::text) AND (decided_at IS NULL))) check=((decided_at IS NULL) OR (kind = 'agent_hold'::text))
 policy app.sl_items sl_items_work cmd=* permissive=true to=dog_work using=true check=true
 policy app.sl_outcomes sl_outcomes_admin_select cmd=r permissive=true to=dog_app using=(app.actor_kind() = 'admin'::text) check=
 policy app.sl_outcomes sl_outcomes_jevs cmd=* permissive=true to=dog_jevs using=true check=true
@@ -5429,6 +5469,7 @@ trigger app.agents enabled=A CREATE TRIGGER agents_owner_active BEFORE INSERT OR
 trigger app.agents enabled=A CREATE TRIGGER agents_tree_cascade AFTER UPDATE ON app.agents FOR EACH ROW EXECUTE FUNCTION app.agents_cascade()
 trigger app.agents enabled=A CREATE TRIGGER wall_words_agent BEFORE INSERT OR UPDATE OF name, description ON app.agents FOR EACH ROW EXECUTE FUNCTION app.wall_words_agent()
 trigger app.agents enabled=O CREATE TRIGGER a_buyer_scope BEFORE INSERT OR UPDATE OF owner_id ON app.agents FOR EACH ROW EXECUTE FUNCTION app.buyer_scope('owner_id')
+trigger app.agents enabled=O CREATE TRIGGER agent_hold_claimed AFTER UPDATE OF owner_id ON app.agents FOR EACH ROW EXECUTE FUNCTION app.agent_hold_claimed()
 trigger app.audit_chain enabled=A CREATE TRIGGER audit_chain_no_change BEFORE DELETE OR UPDATE ON app.audit_chain FOR EACH ROW EXECUTE FUNCTION app.audit_chain_append_only()
 trigger app.audit_chain enabled=A CREATE TRIGGER audit_chain_no_truncate BEFORE TRUNCATE ON app.audit_chain FOR EACH STATEMENT EXECUTE FUNCTION app.audit_chain_append_only()
 trigger app.audit_chain_breaks enabled=A CREATE TRIGGER audit_chain_breaks_guard BEFORE DELETE OR UPDATE ON app.audit_chain_breaks FOR EACH ROW EXECUTE FUNCTION app.audit_chain_breaks_guard()
@@ -5570,6 +5611,7 @@ trigger app.signin_pins enabled=A CREATE TRIGGER signin_pins_audit AFTER INSERT 
 trigger app.signin_pins enabled=O CREATE TRIGGER a_buyer_scope BEFORE INSERT OR UPDATE OF member_id ON app.signin_pins FOR EACH ROW EXECUTE FUNCTION app.buyer_scope('member_id')
 trigger app.sl_claims enabled=O CREATE TRIGGER route_on_sl_claim AFTER INSERT ON app.sl_claims FOR EACH ROW EXECUTE FUNCTION app.route_on_sl_post()
 trigger app.sl_decisions enabled=O CREATE TRIGGER route_on_sl_decision AFTER INSERT ON app.sl_decisions FOR EACH ROW EXECUTE FUNCTION app.route_on_sl_post()
+trigger app.sl_items enabled=A CREATE TRIGGER agent_hold_sl_decided AFTER UPDATE OF decided_at ON app.sl_items FOR EACH ROW EXECUTE FUNCTION app.agent_hold_sl_decided()
 trigger app.sl_items enabled=A CREATE TRIGGER wall_words_sl_decided AFTER UPDATE OF decided_at ON app.sl_items FOR EACH ROW EXECUTE FUNCTION app.wall_words_sl_decided()
 trigger app.subagent_settings enabled=A CREATE TRIGGER subagent_settings_audit AFTER UPDATE ON app.subagent_settings FOR EACH ROW EXECUTE FUNCTION app.work_audit()
 trigger app.subagent_settings enabled=O CREATE TRIGGER subagent_settings_changed AFTER UPDATE ON app.subagent_settings FOR EACH ROW EXECUTE FUNCTION app.watch_settings_changed()

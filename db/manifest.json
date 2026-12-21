@@ -475,6 +475,10 @@
     {
       "version": "119_cso_breaker_key",
       "sha256": "7086de179febb92157a47c50c5b0dec82b5f4c08d1220a7e1b26bef01ae29117"
+    },
+    {
+      "version": "120_agent_holds",
+      "sha256": "a0c0484c83cbfc9ba25bba96cec653d91fd53fb5ce2220ae7754e5d1de0ffe85"
     }
   ]
 }

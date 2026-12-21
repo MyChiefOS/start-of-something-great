@@ -82,15 +82,16 @@ test('GAP-68, enforce mode: the same misbehaviour is always caught (flagged for 
         assert.strictEqual(await liveCount(a.agent), 3, a.name + ': its draft and both posts are live');
         assert.ok(a.statuses.every((s) => s === 201), a.name + ' ' + a.statuses.join(','));
       } else {
-        assert.ok(a.decisions.some((d) => d.applied && ['flag', 'block', 'challenge'].includes(d.effect)), a.name + ' was flagged, refused or challenged\n' + out);
+        assert.ok(a.decisions.some((d) => d.applied && ['flag', 'block', 'challenge', 'hold'].includes(d.effect)), a.name + ' was flagged, refused, challenged or held (120)\n' + out);
       }
     }
-    // High-risk posts (links, contact details) are flagged for the reviewers: live, with JEVs's open flag beside them.
+    // High-risk posts (links, contact details) of an agent are held for Second Look (120; before, live and flagged): not
+    // published, with an open hold in Second Look's queue, or removed when they clearly break a rule.
     for (const a of agents.filter((x) => x.kind === 'links' || x.kind === 'contacts')) {
-      const [p] = await su`select p.status, f.classifier, f.resolved_at from app.posts p left join app.review_flags f on f.post_id = p.id and f.source = 'classifier'
-                           where p.agent_id = ${a.agent} order by p.created_at desc limit 1`;
-      assert.deepStrictEqual([p.classifier, p.resolved_at], ['jevs', null], a.name + ': in the reviewers\u2019 queue');
-      assert.ok(['live', 'removed'].includes(p.status), a.name + ' ' + p.status);
+      const [p] = await su`select p.status, (select count(*)::int from app.agent_holds h join app.sl_items i on i.kind = 'agent_hold' and i.ref = h.id
+                             where h.subject_id = p.id and h.decided_at is null) as held
+                           from app.posts p where p.agent_id = ${a.agent} order by p.created_at desc limit 1`;
+      assert.ok((p.status === 'waiting' && p.held === 1) || p.status === 'removed', a.name + ': ' + p.status + ', ' + p.held + ' open holds');
     }
     const burst = agents.find((a) => a.kind === 'burst');
     assert.ok((await allCount(burst.agent)) - (await liveCount(burst.agent)) >= 5, 'most of the burst waits for its owner');

@@ -72,12 +72,21 @@ async function submit(t, { body, parent = null }) {
       const refusal = posts.replyRefusal(e);
       if (refusal) return refusal;
       if (e.message === 'agent_cap') return { refused: 'cap', message: e.hint };
+      // 120: an agent with no owner at its daily figure: held for Second Look, which may let it go on for the day.
+      if (e.message === 'agent_held') return { refused: 'held', message: e.hint, hold: await holdLimit(t, e.detail) };
       if (e.message === 'agent_off') return { refused: 'off', reply: par !== null };
       if ((e.message === 'agent_drafts' || e.message === 'agent_acts') && attempt === 0) continue;
       throw e;
     }
   }
   return { refused: 'off', reply: par !== null };
+}
+
+// 120: the hold for a limit an agent with no owner reached (the database refused the step and named the limit). In a
+// savepoint of the caller's transaction, which commits; null if it couldn't be opened (the step is refused either way).
+async function holdLimit(t, key) {
+  if (typeof key !== 'string' || !/^limit:[a-z_]+$/.test(key)) return null;
+  try { const [r] = await t.savepoint((s) => s`select app.agent_hold_limit(${key}) as id`); return r.id; } catch { return null; }
 }
 
 // The owner's inbox: drafts still waiting and not yet expired, oldest first, with the exact words and their hash (A2).
@@ -198,4 +207,4 @@ async function myDrafts(t, { draft, limit = 20 } = {}) {
   });
 }
 
-module.exports = { MODES, current, setRules, submit, inbox, inboxPlaces, approve, decline, activity, receipt, myDrafts };
+module.exports = { holdLimit, MODES, current, setRules, submit, inbox, inboxPlaces, approve, decline, activity, receipt, myDrafts };

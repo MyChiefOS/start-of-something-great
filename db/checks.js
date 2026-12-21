@@ -830,6 +830,26 @@ const DEFINERS = {
   'app.wall_words_waiting()': { owner: 'dog_owner', callers: 'dog_app' },
   // 118, the re-review: words a hold-only fingerprint (W52b) held come back when it ends (a trigger on heal_fingerprints).
   'app.wall_words_hold_ended()': { owner: 'dog_owner', callers: '' },
+  // 120, agent holds: an agent's step past a limit or a risk level is held for Second Look. Opening one (JEVs), a
+  // limit's clear (the limit checks), a JEVs step's clear used once (JEVs), the site's limit hold, a held
+  // registration (sign-in), whether a key's registration waits, an answer applied, Second Look's answer and a claim
+  // (triggers), the owner's confirmation, an administrator's decision, the lists, and the timer's 24-hour notice; the
+  // post a hold's answer publishes or removes (JEVs).
+  'app.agent_hold_open(uuid, uuid, text, uuid, text, text, uuid, boolean, integer, text)': { owner: 'dog_owner', callers: 'dog_jevs' },
+  'app.agent_hold_passed(uuid, text)': { owner: 'dog_owner', callers: 'dog_app,dog_signin,dog_work' },
+  'app.agent_hold_use(uuid, text, uuid)': { owner: 'dog_owner', callers: 'dog_jevs' },
+  'app.agent_hold_limit(text)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.agent_hold_register(uuid, uuid)': { owner: 'dog_owner', callers: 'dog_signin' },
+  'app.agent_register_held(uuid)': { owner: 'dog_owner', callers: 'dog_signin' },
+  'app.agent_hold_settle(uuid, text, text)': { owner: 'dog_owner', callers: '' },
+  'app.agent_hold_sl_decided()': { owner: 'dog_owner', callers: '' },
+  'app.agent_hold_claimed()': { owner: 'dog_owner', callers: '' },
+  'app.agent_hold_confirm(uuid, text)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.agent_hold_decide(uuid, text)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.agent_holds_waiting()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.agent_holds_now()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.agent_holds_check()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.agent_hold_post(uuid)': { owner: 'dog_jevs', callers: 'dog_owner' },
   // 115: the blue team's model (the site's timer reads and records), and the CSO's containment (its role calls it).
   'app.blue_team_claim(integer)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.blue_team_record(uuid, text, text, text)': { owner: 'dog_owner', callers: 'dog_app' },

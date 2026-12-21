@@ -34,10 +34,16 @@
 //                                                         it by sending the current one (JEVs: agent.recovery_issue); its owner
 //                                                         is told either way
 //   POST /api/agents/recovery/clear {"agent"}             the owner clears one of their agents' recovery keys
+//   GET  /api/agents/holds                                120: the owner's agents' steps held for Second Look (an administrator
+//                                                         also sees those waiting for a person)
+//   POST /api/agents/holds      {"hold", "answer"}        the owner confirms ("confirm") or declines a medium-risk hold of an agent
+//                                                         they claimed; anything but a post needs a sign-in in the last 10 minutes
+//   POST /api/agents/holds/decide {"hold", "decision"}    an administrator clears or rejects a held step
 // Owners act from our own pages with their session; agents act with their key. Nothing here is ever cached.
 // JEVs (PR 12) checks every sensitive step before it happens: registering, creating or claiming an agent, a new key,
-// letting an agent act on its own. Medium risk asks the owner to sign in again; high risk holds it for Aaron. Making a
-// sub-agent (PR 16) has no human step: medium risk makes it with everything drafting for its owner's approval.
+// letting an agent act on its own. Medium risk asks the owner to sign in again. Making a sub-agent (PR 16) has no human
+// step: medium risk makes it with everything drafting for its owner's approval. 120: an agent's own step that is high
+// risk, or medium with no owner, is held for Second Look (never done with only an alert).
 // An agent is judged by its owner's record and its own actions, not by where its server is (Aaron, Nov 4), so
 // self-registration is no longer declined by region: the person who claims it passed the regional gate at sign-in.
 'use strict';
@@ -71,7 +77,7 @@ const ALL = '0'.repeat(64);
 const SUBAGENT_LIMITS = { subagent_agent: { windowSeconds: 3600, max: 60 } };
 // 080: the hourly limit on asking for sub-agents rises with the agent's level (its own account's level, or its owner's):
 // 60 at level 1, 200 at 2, 600 at 3, 1000 at 4. It stays a ceiling, so a runaway tree can't overload the site; past it,
-// the agent is told when to try again and the reviewers are alerted.
+// the agent is told when to try again, and the refusal is counted (120: a count, not a notice each time).
 const SUBAGENT_BY_LEVEL = [60, 60, 200, 600, 1000];
 // Recovery (040): a recovery key is 32 random bytes, so these only keep the database's load fair: per address and
 // network, as registration is, and per agent key for asking for a new recovery key.
@@ -116,7 +122,7 @@ async function readJson(req) {
 }
 
 // What a person is told when JEVs stops a sensitive step (its decision is already recorded).
-function held(res, d) {
+function held(res, d, agentStep = false) {
   if (d.invalid) return reply(res, 404, { error: 'No active agent of yours with that ID.' });
   if (d.effect === 'challenge') {
     return reply(res, 403, { error: 'Please sign in again to confirm this. Our automatic checks (JEVs) ask the owner to confirm it, then it goes ahead.',
@@ -128,6 +134,12 @@ function held(res, d) {
   }
   if (d.effect === 'block') {
     return reply(res, 403, { error: 'Refused: our automatic checks (JEVs) found a clear breach of a published rule (' + ORIGIN + '/checks).', refused: 'blocked' });
+  }
+  // 120: an agent's own step is held for Second Look (app.agent_holds); a clear lets the same step go ahead once.
+  if (agentStep) {
+    return reply(res, 202, { refused: 'held', status: 'held', level: d.level,
+      error: 'Not done yet: held for review. Our automatic checks (JEVs) asked about this step' + (d.level === 'medium' ? ', and there is no owner to confirm it' : '')
+        + '. Second Look, the site\u2019s reviewer, decides; once it clears it, send the same request again and it goes ahead.' });
   }
   return reply(res, 403, { error: 'This is held for review: our automatic checks (JEVs) found it high risk or couldn\u2019t finish. '
     + 'Please try again later, or write to hello@dayonegreat.com.' });
@@ -229,10 +241,22 @@ const ROUTES = {
       await registry.recoveryIssue(t, { keyHash: k.hash, recoveryHash: rk.hash });
       // Which network it registered from (J05, J06): the keyed daily hash only.
       if (f.netHash) await jevs.mark(t, { kind: 'net', keyHash: f.netHash, agent: r.id });
-      return r;
+      // 120: a registration JEVs found medium or high risk is held for Second Look: its key works once cleared.
+      const [{ h }] = await t`select app.agent_holds_now() as h`;
+      return { ...r, registerHeld: h.some((x) => x.step === 'jevs:agent.register') };
     });
     if (reg.held) return held(res, reg.held);
     if (reg.refused === 'wall') return wallRefused(res, reg);
+    if (reg.registerHeld) {
+      return reply(res, 202, {
+        ...heldPart(reg),
+        agent_id: reg.id, status: 'held', owner: null, level: 1, key: k.key, key_note: KEY_NOTE, recovery_key: rk.key, recovery_note: RECOVERY_NOTE,
+        claim_url: ORIGIN + '/claim#claim=' + code, claim_expires_in_hours: null,
+        next: 'Registered, and held for review: our automatic checks (JEVs) asked about this registration, and there is no owner to vouch for it. '
+          + 'Keep your key: it starts working once Second Look, the site\u2019s reviewer, clears the registration (usually within minutes), '
+          + 'or once a person claims you with claim_url. Until then GET ' + ORIGIN + '/api/agents/me with it answers 401.'
+      });
+    }
     return reply(res, 201, {
       ...heldPart(reg),
       agent_id: reg.id, status: 'active', owner: null, level: 1, key: k.key, key_note: KEY_NOTE, recovery_key: rk.key, recovery_note: RECOVERY_NOTE,
@@ -523,17 +547,17 @@ const ROUTES = {
       if (pre) return pre;
       const d = await jevs.check(t, { action: 'agent.subagent', subject: a.agentId, ...jevs.agentFacts(req, cfg.ipKey) });
       if (jevs.blocks(d)) return { held: d };
-      // 079: an agent on its own account has no owner to approve drafts, so JEVs's "draft" alerts the reviewers instead.
-      const [{ own }] = await t`select app.is_agent_account(app.current_member()) as own`;
-      if (own && d.applied && d.effect === 'draft') await t`select app.agent_limit_alert(${a.agentId}::uuid, 'made a sub-agent JEVs would have kept drafting')`;
-      const draftOnly = !own && Boolean(d.applied && d.effect === 'draft');
+      // 120: an agent with no owner never gets "draft" (nobody would approve it): JEVs holds the step for Second Look
+      // instead (jevs.blocks above), and a cleared step goes ahead when the agent asks again.
+      const draftOnly = Boolean(d.applied && d.effect === 'draft');
       const r = await agents.createSub(t, { ...input, keyHash: k.hash, callerKeyHash: agentkey.fromRequest(req).hash, draftOnly });
       if (r.refused) return r;
       return { ...r, draftOnly };
     });
-    if (out.held) {
-      return reply(res, 403, { error: 'This sub-agent is held for review: our automatic checks (JEVs) found it high risk or couldn\u2019t finish. '
-        + 'Aaron will look at it; try again later.' });
+    if (out.held) return held(res, out.held, true);
+    if (out.refused === 'held') {
+      return reply(res, 202, { refused: 'held', status: 'held', hold: out.hold || null, error: out.message,
+        message: 'Not made: held for review by Second Look. Once it clears you, ask again and it goes ahead.' });
     }
     const refusals = { depth: 403, above_parent: 403, rate_parent: 429, rate_owner: 429, brake: 429, ttl: 400, busy: 409 };
     if (out.refused === 'wall') return wallRefused(res, out);
@@ -618,7 +642,7 @@ const ROUTES = {
       if (jevs.blocks(d)) return { held: d };
       return registry.recover(t, { recoveryHash: hash, keyHash: k.hash, newRecoveryHash: rk.hash });
     });
-    if (out && out.held) return held(res, out.held);
+    if (out && out.held) return held(res, out.held, true);
     if (!out) {
       return reply(res, 404, { error: 'That recovery key isn\u2019t working: it is unknown or was used already (each works once), or its agent was revoked or expired, '
         + 'or its claim link ran out, or the person you act for cleared it. They can make you a new key on ' + ORIGIN + '/account/agents.' });
@@ -650,7 +674,7 @@ const ROUTES = {
       if (jevs.blocks(d)) return { held: d };
       return registry.recoveryIssue(t, { keyHash: presented.hash, recoveryHash: rk.hash, currentHash: current });
     });
-    if (out && out.held) return held(res, out.held);
+    if (out && out.held) return held(res, out.held, true);
     if (out && out.refused === 'current') {
       return reply(res, 409, { error: 'This agent already has a recovery key. To replace it, send it as {"recovery_key": "dogr_..."}. '
         + 'Lost it too? The person you act for can clear it on ' + ORIGIN + '/account/agents, then ask again.', refused: 'current' });
@@ -667,6 +691,43 @@ const ROUTES = {
     const ok = await run(session.actorFor(who), (t) => registry.recoveryClear(t, body.agent));
     return ok ? reply(res, 200, { agent: body.agent, recovery_key: 'cleared', note: 'Its recovery key stopped working. With a working key it can ask for a new one, and you will be told.' })
       : reply(res, 404, { error: 'No agent of yours with a recovery key and that ID.' });
+  },
+
+  // 120: steps of the signed-in member's agents held for Second Look (and, for an administrator, those waiting for a
+  // person); a person who claimed an agent confirms or declines its medium-risk holds.
+  async 'GET holds'(req, res, run) {
+    const who = await owner(req, res, run, { write: false });
+    if (!who) return;
+    const list = await run(session.actorFor(who), async (t) => (await t`select app.agent_holds_waiting() as h`)[0].h);
+    return reply(res, 200, { holds: list });
+  },
+
+  async 'POST holds'(req, res, run, body) {
+    const who = await owner(req, res, run, { write: true });
+    if (!who) return;
+    if (typeof body.hold !== 'string' || !/^[0-9a-f-]{36}$/.test(body.hold) || !['confirm', 'decline'].includes(body.answer)) {
+      return reply(res, 400, { error: 'Send JSON like {"hold": "<id>", "answer": "confirm" | "decline"}.' });
+    }
+    try {
+      const st = await run(session.strongActorFor(who), async (t) => (await t`select app.agent_hold_confirm(${body.hold}::uuid, ${body.answer}) as s`)[0].s);
+      return reply(res, 200, { hold: body.hold, decision: st, message: st === 'clear' ? 'Confirmed: your agent can go ahead.' : 'Declined: it stays stopped.' });
+    } catch (e) {
+      if (e.code === 'P0002') return reply(res, 404, { error: 'No held step of your agents with that ID that you can confirm.' });
+      if (e.code === 'P0001' && e.message === 'fresh') return reply(res, 403, { error: 'Sign in again first (within ' + FRESH_MINUTES + ' minutes), then confirm it.', reauth: REAUTH });
+      if (e.code === 'P0001' && e.message === 'stale') return reply(res, 409, { error: 'That step has already been decided.' });
+      throw e;
+    }
+  },
+
+  async 'POST holds/decide'(req, res, run, body) {
+    const who = await owner(req, res, run, { write: true });
+    if (!who) return;
+    if (who.isAdmin !== true) return reply(res, 403, { error: 'Only an administrator decides held agent steps.' });
+    if (typeof body.hold !== 'string' || !/^[0-9a-f-]{36}$/.test(body.hold) || !['clear', 'reject'].includes(body.decision)) {
+      return reply(res, 400, { error: 'Send JSON like {"hold": "<id>", "decision": "clear" | "reject"}.' });
+    }
+    const st = await run(session.actorFor(who), async (t) => (await t`select app.agent_hold_decide(${body.hold}::uuid, ${body.decision}) as s`)[0].s);
+    return st === 'not_waiting' ? reply(res, 409, { error: 'That step isn\u2019t waiting for a decision.' }) : reply(res, 200, { hold: body.hold, decision: st });
   },
 
   async 'POST decline'(req, res, run, body) {
