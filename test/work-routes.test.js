@@ -92,6 +92,7 @@ const CASES = {
   threats: { anon: 401, member: 403, admin: 200 },
   admin: { anon: 401, member: 403, admin: 200 },
   person: { anon: 401, member: 403, admin: 200 },
+  words: { anon: 401, member: 403, admin: 200 }, // 118: words the Agentic Wall withheld
   trust: { anon: 401, member: 403, admin: 200 },
   console: { search: '?tab=summary', anon: 401, member: 403, admin: 200 },
   // 108 (AL14): the audit records.

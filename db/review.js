@@ -18,7 +18,9 @@ async function report(t, { post, reason, note = null }) {
   try {
     await t.savepoint((s) => s`insert into app.review_flags (post_id, source, reason, note, reporter_id)
                                values (${id}, 'report', ${r}, ${n}, app.current_member())`);
-    return { status: 'reported' };
+    // 118: a note the Agentic Wall sent to review with the report (a report is never refused).
+    const held = await require('./wall-words').heldNow(t);
+    return { status: 'reported', ...(held ? { wordsHeld: held } : {}) };
   } catch (e) {
     if (e.code === '23505') return { status: 'reported' };
     // 42501: the row-level rule refused it; 23503: no such post; not_reportable: removed while the report was on its way.

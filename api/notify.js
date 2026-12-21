@@ -82,7 +82,7 @@ const ROUTES = {
     const out = await run(session.actorFor(who), (t) => store.appeal(t, { containment: body.containment, note: body.note }));
     if (out.refused === 'already') return reply(res, 409, { error: 'You have already appealed this one.' });
     if (out.refused) return reply(res, 404, { error: 'No pause on your agents with that ID.' });
-    return reply(res, 202, { appealed: true, message: 'Your appeal is with Aaron. The pause also ends by itself on time.' });
+    return reply(res, 202, { appealed: true, message: 'Your appeal is with Aaron. The pause also ends by itself on time.', ...(out.wordsHeld ? { held_for_review: out.wordsHeld } : {}) });
   },
 
   async 'GET appeals'(req, res, run) {

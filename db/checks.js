@@ -814,6 +814,22 @@ const DEFINERS = {
   'app.wall_post_is_held(uuid)': { owner: 'dog_owner', callers: 'dog_app,dog_delegate' },
   'app.advisor_take(text)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.patch_take(text, text)': { owner: 'dog_owner', callers: 'dog_app' }, // 116: the patch writer's tokens and cap
+  // 118, the Wall everywhere: what the Wall reads in words outside posts and work, a finding recorded for Second Look,
+  // the triggers on agents' words, appeals' and reports' notes and Second Look's answers, a drafted proposal's check,
+  // this request's own findings, an administrator's list and decision, and the timer's 24-hour alert.
+  'app.wall_words_read(text, uuid)': { owner: 'dog_owner', callers: '' },
+  'app.wall_words_record(text, uuid, uuid, uuid, text, jsonb, text)': { owner: 'dog_owner', callers: '' },
+  'app.wall_words_agent()': { owner: 'dog_owner', callers: '' },
+  'app.wall_words_note()': { owner: 'dog_owner', callers: '' },
+  'app.wall_words_check(text)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.wall_words_now()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.wall_words_apply(uuid, text, text)': { owner: 'dog_owner', callers: '' },
+  'app.wall_words_sl_decided()': { owner: 'dog_owner', callers: '' },
+  'app.wall_words_decide(uuid, text)': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.wall_words_held_check()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.wall_words_waiting()': { owner: 'dog_owner', callers: 'dog_app' },
+  // 118, the re-review: words a hold-only fingerprint (W52b) held come back when it ends (a trigger on heal_fingerprints).
+  'app.wall_words_hold_ended()': { owner: 'dog_owner', callers: '' },
   // 115: the blue team's model (the site's timer reads and records), and the CSO's containment (its role calls it).
   'app.blue_team_claim(integer)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.blue_team_record(uuid, text, text, text)': { owner: 'dog_owner', callers: 'dog_app' },

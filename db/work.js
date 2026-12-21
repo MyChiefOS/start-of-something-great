@@ -312,6 +312,12 @@ async function healAppeal(t, { fingerprint, reason }) {
   const [r] = await call(t, (s) => s`select app.heal_appeal(${code}, ${v.text('reason', reason, { min: 3, max: 500 })}) as d`);
   return { appeal: r.d };
 }
+// 118: words the Agentic Wall withheld (an agent's name or description), waiting for a person; and a person's decision.
+async function wordsWaiting(t) { const [r] = await call(t, (s) => s`select app.wall_words_waiting() as d`); return { held: r.d }; }
+async function wordsDecide(t, { held, decision }) {
+  const [r] = await call(t, (s) => s`select app.wall_words_decide(${v.uuid('held', held)}::uuid, ${v.oneOf('decision', decision, ['clear', 'reject'])}) as d`);
+  return { held, result: r.d };
+}
 async function healDecide(t, { appeal, decision }) {
   const [r] = await call(t, (s) => s`select app.heal_appeal_decide(${v.uuid('appeal', appeal)}::uuid, ${v.oneOf('decision', decision, ['upheld', 'kept'])}) as d`);
   return { result: r.d };
@@ -483,5 +489,5 @@ async function remove(t, kind, id) {
   return { result: r.d };
 }
 
-module.exports = { auditSearch, auditCsv, auditResume, csvCell, trust, trustBench, trustPin, crewSplit, portfolio, auditClose, wallReview, wallAppeal, healAppeal, healDecide, healControl, personInbox, personDecide, threats, score, wiki, wallEdge, linkCheck, wikiRollback, requestPut, requestDecide, requestUse, requestResult, requestsMine, requestStatus, agentDraft, posterRating, failAppeal, peerTake, peerDecide, peerRelease, caseTake, caseDecide, caseRelease, caseAppeal, market, bountyOf, summary, plan, milestoneAdd, milestoneMove, console: console_, unlock, tasks, task, taskOf, rooms, room, projects, project, projectTasks, board, citizen, network, disputes, disputeOne, evidence, DISPUTE_STATES, BOARD_KINDS, BOARD_SORTS, mine, projectCreate, taskCreate, claim, release, handoff, submit,
+module.exports = { wordsWaiting, wordsDecide, auditSearch, auditCsv, auditResume, csvCell, trust, trustBench, trustPin, crewSplit, portfolio, auditClose, wallReview, wallAppeal, healAppeal, healDecide, healControl, personInbox, personDecide, threats, score, wiki, wallEdge, linkCheck, wikiRollback, requestPut, requestDecide, requestUse, requestResult, requestsMine, requestStatus, agentDraft, posterRating, failAppeal, peerTake, peerDecide, peerRelease, caseTake, caseDecide, caseRelease, caseAppeal, market, bountyOf, summary, plan, milestoneAdd, milestoneMove, console: console_, unlock, tasks, task, taskOf, rooms, room, projects, project, projectTasks, board, citizen, network, disputes, disputeOne, evidence, DISPUTE_STATES, BOARD_KINDS, BOARD_SORTS, mine, projectCreate, taskCreate, claim, release, handoff, submit,
   approve, cancel, posterCheck, dispute, admin, decide, settle, review, remove, clean, codesIn, newCode, refusal, call, WorkError, LIMIT, ROOM, CLASSES, SIZES, TASK_STATES, PROJECT_STATES, REPO_PR };

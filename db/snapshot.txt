@@ -1202,7 +1202,7 @@ constraint app.sl_decisions sl_decisions_version_check CHECK ((version = ANY (AR
 constraint app.sl_items sl_items_author_member_fkey FOREIGN KEY (author_member) REFERENCES app.members(id) ON DELETE CASCADE
 constraint app.sl_items sl_items_body_check CHECK (((char_length(body) >= 1) AND (char_length(body) <= 6000)))
 constraint app.sl_items sl_items_decision_check CHECK ((decision = ANY (ARRAY['clear'::text, 'reject'::text, 'leave'::text])))
-constraint app.sl_items sl_items_kind_check CHECK ((kind = ANY (ARRAY['task'::text, 'submission'::text, 'dispute'::text, 'evidence'::text, 'heal_appeal'::text, 'post'::text])))
+constraint app.sl_items sl_items_kind_check CHECK ((kind = ANY (ARRAY['task'::text, 'submission'::text, 'dispute'::text, 'evidence'::text, 'heal_appeal'::text, 'post'::text, 'words'::text])))
 constraint app.sl_items sl_items_kind_ref_key UNIQUE (kind, ref)
 constraint app.sl_items sl_items_model_check CHECK ((char_length(model) <= 60))
 constraint app.sl_items sl_items_pkey PRIMARY KEY (id)
@@ -1374,6 +1374,16 @@ constraint app.wall_settings wall_settings_pkey PRIMARY KEY (id)
 constraint app.wall_settings wall_settings_rules_version_check CHECK (((rules_version >= 1) AND (rules_version <= 100000)))
 constraint app.wall_settings wall_settings_singleton_check CHECK (singleton)
 constraint app.wall_settings wall_settings_singleton_key UNIQUE (singleton)
+constraint app.wall_words_held wall_words_held_body_check CHECK (((char_length(body) >= 1) AND (char_length(body) <= 6000)))
+constraint app.wall_words_held wall_words_held_body_hash_check CHECK (((char_length(body_hash) = 64) AND (body_hash ~ '^[0-9a-f]+$'::text)))
+constraint app.wall_words_held wall_words_held_decided_by_check CHECK ((decided_by = ANY (ARRAY['second_look'::text, 'person'::text, 'healer'::text])))
+constraint app.wall_words_held wall_words_held_decision_check CHECK ((decision = ANY (ARRAY['clear'::text, 'reject'::text, 'leave'::text])))
+constraint app.wall_words_held wall_words_held_effect_check CHECK ((effect = ANY (ARRAY['withheld'::text, 'review'::text, 'flag'::text])))
+constraint app.wall_words_held wall_words_held_flags_check CHECK (((jsonb_typeof(flags) = 'array'::text) AND (octet_length((flags)::text) <= 4000)))
+constraint app.wall_words_held wall_words_held_kind_check CHECK ((kind = ANY (ARRAY['agent_name'::text, 'agent_description'::text, 'containment_appeal'::text, 'wall_appeal'::text, 'heal_appeal'::text, 'fail_appeal'::text, 'case_appeal'::text, 'report_note'::text, 'proposal'::text])))
+constraint app.wall_words_held wall_words_held_member_id_fkey FOREIGN KEY (member_id) REFERENCES app.members(id) ON DELETE CASCADE
+constraint app.wall_words_held wall_words_held_pkey PRIMARY KEY (id)
+constraint app.wall_words_held wall_words_held_rules_check CHECK (((jsonb_typeof(rules) = 'array'::text) AND (octet_length((rules)::text) <= 400)))
 constraint app.watch_activity watch_activity_check CHECK (((place IS NULL) = (place_at IS NULL)))
 constraint app.watch_activity watch_activity_member_id_fkey FOREIGN KEY (member_id) REFERENCES app.members(id) ON DELETE CASCADE
 constraint app.watch_activity watch_activity_member_id_key UNIQUE (member_id)
@@ -2320,6 +2330,11 @@ default app.wall_settings.mode = 'shadow'::text
 default app.wall_settings.rules_version = 1
 default app.wall_settings.singleton = true
 default app.wall_settings.updated_at = now()
+default app.wall_words_held.created_at = now()
+default app.wall_words_held.id = app.uuid_v7()
+default app.wall_words_held.queued = false
+default app.wall_words_held.warning = false
+default app.wall_words_held.xact = txid_current()
 default app.watch_activity.first_seen = now()
 default app.watch_activity.id = app.uuid_v7()
 default app.watch_activity.last_seen = now()
@@ -3180,6 +3195,20 @@ function app.wall_spam_level(p_para text) owner=dog_owner execute=dog_owner,dog_
 function app.wall_text_flags(p_text text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=s definer=false config=search_path=pg_catalog returns=jsonb body_md5=e028a34545a66fe92a1c597875bccbc0
 function app.wall_text_rules(p_text text) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=jsonb body_md5=74dcde555ffa3e5b1bebcfdee8bd0a42
 function app.wall_url_norm(p_url text) owner=dog_owner execute=dog_owner,dog_work,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=0486f05f7e1c13f70c11d08594a708e2
+function app.wall_words_agent() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=c346c20e0dc242670427c86f76da8e8f
+function app.wall_words_apply(p_id uuid, p_decision text, p_by text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=9cace322a4ddb41f5d09282e4b506aa0
+function app.wall_words_cap_flags(p_flags jsonb) owner=dog_owner execute=dog_owner language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=jsonb body_md5=412559c8874e010d660ebc476b89b769
+function app.wall_words_check(p_text text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=940d98beaf1ad210cedccc8392dc1607
+function app.wall_words_decide(p_id uuid, p_decision text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=7b2e2fa052b7f535b5385497c1039d5d
+function app.wall_words_held_check() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=d6b386da9d1691ccab921c5e19538d61
+function app.wall_words_hold_ended() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=f2a8d00e112d5a89b1c10066840c4bc5
+function app.wall_words_note() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=324e2f3294d9be58503f0bb484b99dde
+function app.wall_words_now() owner=dog_owner execute=dog_owner,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=e4f66816ad5c2b4239015522b43f2c32
+function app.wall_words_read(p_text text, p_who uuid) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=b96fb0eab1b032665e06f355cdba8013
+function app.wall_words_record(p_kind text, p_ref uuid, p_who uuid, p_agent uuid, p_text text, p_read jsonb, p_effect text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=uuid body_md5=b265fdc5e4347c6aefeecdba2813cc01
+function app.wall_words_refuse(p_flags jsonb) owner=dog_owner execute=dog_owner language=plpgsql volatile=s definer=false config=search_path=pg_catalog returns=void body_md5=dee1226ba8e98291f7b5dcb9fa19a6cf
+function app.wall_words_sl_decided() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=2d083287d5099da7cc95d9f1b0110590
+function app.wall_words_waiting() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=6f3fc93b1996d8323aa0af5ab59f8f1e
 function app.watch_audit() owner=dog_signin execute=dog_signin language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=a9c57f4fb1a2b3fd0aab06aa0b240a9f
 function app.watch_first(p_action text) owner=dog_jevs execute=dog_jevs,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=76ce42ef4268c83a8bc316285a7e24a4
 function app.watch_job() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=false config= returns=jsonb body_md5=2d1afb2f5a6de9a3d2966a56543e7525
@@ -4812,6 +4841,7 @@ policy app.agents agents_signin_insert cmd=a permissive=true to=dog_signin using
 policy app.agents agents_signin_select cmd=r permissive=true to=dog_signin using=true check=
 policy app.agents agents_signin_update cmd=w permissive=true to=dog_signin using=(status = ANY (ARRAY['unclaimed'::text, 'active'::text])) check=true
 policy app.agents agents_update cmd=w permissive=true to=dog_app using=(((( SELECT app.actor_kind() AS actor_kind) = ANY (ARRAY['member'::text, 'admin'::text])) AND (owner_id = ( SELECT app.current_member() AS current_member))) OR (( SELECT app.actor_kind() AS actor_kind) = 'admin'::text) OR ((( SELECT app.actor_kind() AS actor_kind) = 'agent'::text) AND (parent_id = ( SELECT app.current_agent() AS current_agent)))) check=(((( SELECT app.actor_kind() AS actor_kind) = ANY (ARRAY['member'::text, 'admin'::text])) AND (owner_id = ( SELECT app.current_member() AS current_member))) OR (( SELECT app.actor_kind() AS actor_kind) = 'admin'::text) OR ((( SELECT app.actor_kind() AS actor_kind) = 'agent'::text) AND (parent_id = ( SELECT app.current_agent() AS current_agent))))
+policy app.agents agents_wall_words_update cmd=w permissive=true to=dog_owner using=(EXISTS ( SELECT 1 FROM app.wall_words_held h WHERE ((h.ref = agents.id) AND (h.kind = ANY (ARRAY['agent_name'::text, 'agent_description'::text])) AND (h.decided_at = now()) AND (h.decision = 'clear'::text)))) check=(EXISTS ( SELECT 1 FROM app.wall_words_held h WHERE ((h.ref = agents.id) AND (h.kind = ANY (ARRAY['agent_name'::text, 'agent_description'::text])) AND (h.decided_at = now()) AND (h.decision = 'clear'::text))))
 policy app.agents agents_work_select cmd=r permissive=true to=dog_work using=true check=
 policy app.audit_chain audit_chain_owner_insert cmd=a permissive=true to=dog_owner using= check=true
 policy app.audit_chain audit_chain_owner_select cmd=r permissive=true to=dog_owner using=true check=
@@ -5290,6 +5320,7 @@ policy app.wall_rules wall_rules_heal_select cmd=r permissive=true to=dog_heal u
 policy app.wall_rules wall_rules_read cmd=r permissive=true to=dog_owner,dog_public,dog_work using=true check=
 policy app.wall_settings wall_settings_owner cmd=r permissive=true to=dog_owner using=true check=
 policy app.wall_settings wall_settings_read cmd=r permissive=true to=dog_work using=true check=
+policy app.wall_words_held wall_words_held_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.watch_activity watch_activity_signin_delete cmd=d permissive=true to=dog_signin using=true check=
 policy app.watch_activity watch_activity_signin_insert cmd=a permissive=true to=dog_signin using= check=true
 policy app.watch_activity watch_activity_signin_select cmd=r permissive=true to=dog_signin using=true check=
@@ -5396,6 +5427,7 @@ trigger app.agents enabled=A CREATE TRIGGER agents_guard BEFORE UPDATE ON app.ag
 trigger app.agents enabled=A CREATE TRIGGER agents_limit BEFORE INSERT OR UPDATE ON app.agents FOR EACH ROW EXECUTE FUNCTION app.agents_limit()
 trigger app.agents enabled=A CREATE TRIGGER agents_owner_active BEFORE INSERT OR UPDATE ON app.agents FOR EACH ROW EXECUTE FUNCTION app.agents_owner_active()
 trigger app.agents enabled=A CREATE TRIGGER agents_tree_cascade AFTER UPDATE ON app.agents FOR EACH ROW EXECUTE FUNCTION app.agents_cascade()
+trigger app.agents enabled=A CREATE TRIGGER wall_words_agent BEFORE INSERT OR UPDATE OF name, description ON app.agents FOR EACH ROW EXECUTE FUNCTION app.wall_words_agent()
 trigger app.agents enabled=O CREATE TRIGGER a_buyer_scope BEFORE INSERT OR UPDATE OF owner_id ON app.agents FOR EACH ROW EXECUTE FUNCTION app.buyer_scope('owner_id')
 trigger app.audit_chain enabled=A CREATE TRIGGER audit_chain_no_change BEFORE DELETE OR UPDATE ON app.audit_chain FOR EACH ROW EXECUTE FUNCTION app.audit_chain_append_only()
 trigger app.audit_chain enabled=A CREATE TRIGGER audit_chain_no_truncate BEFORE TRUNCATE ON app.audit_chain FOR EACH STATEMENT EXECUTE FUNCTION app.audit_chain_append_only()
@@ -5424,6 +5456,7 @@ trigger app.containments enabled=A CREATE TRIGGER containments_after AFTER UPDAT
 trigger app.containments enabled=A CREATE TRIGGER containments_fill BEFORE INSERT ON app.containments FOR EACH ROW EXECUTE FUNCTION app.containments_fill()
 trigger app.containments enabled=A CREATE TRIGGER containments_guard BEFORE UPDATE ON app.containments FOR EACH ROW EXECUTE FUNCTION app.containments_guard()
 trigger app.containments enabled=A CREATE TRIGGER containments_start AFTER INSERT ON app.containments FOR EACH ROW EXECUTE FUNCTION app.containments_start()
+trigger app.containments enabled=A CREATE TRIGGER wall_words_note AFTER INSERT OR UPDATE OF appeal_note ON app.containments FOR EACH ROW EXECUTE FUNCTION app.wall_words_note('containment_appeal', 'appeal_note', 'member_id')
 trigger app.cso_items enabled=O CREATE TRIGGER causal_on_cso BEFORE INSERT ON app.cso_items FOR EACH ROW EXECUTE FUNCTION app.causal_on_cso()
 trigger app.cso_items enabled=O CREATE TRIGGER reviewer_cso_note BEFORE INSERT ON app.cso_items FOR EACH ROW EXECUTE FUNCTION app.reviewer_cso_note()
 trigger app.deletion_reviews enabled=A CREATE TRIGGER deletion_reviews_guard BEFORE DELETE OR UPDATE ON app.deletion_reviews FOR EACH ROW EXECUTE FUNCTION app.deletion_reviews_guard()
@@ -5440,7 +5473,9 @@ trigger app.file_keys enabled=A CREATE TRIGGER file_keys_audit AFTER INSERT OR D
 trigger app.file_keys enabled=O CREATE TRIGGER a_buyer_scope BEFORE INSERT OR UPDATE OF member_id ON app.file_keys FOR EACH ROW EXECUTE FUNCTION app.buyer_scope('member_id')
 trigger app.gh_decisions enabled=A CREATE TRIGGER gh_decisions_guard BEFORE UPDATE ON app.gh_decisions FOR EACH ROW EXECUTE FUNCTION app.gh_decisions_guard()
 trigger app.gh_decisions enabled=A CREATE TRIGGER gh_decisions_log AFTER INSERT ON app.gh_decisions FOR EACH ROW EXECUTE FUNCTION app.log_queue_decision()
+trigger app.heal_appeals enabled=A CREATE TRIGGER wall_words_note AFTER INSERT OR UPDATE OF reason ON app.heal_appeals FOR EACH ROW EXECUTE FUNCTION app.wall_words_note('heal_appeal', 'reason', 'member_id')
 trigger app.heal_appeals enabled=O CREATE TRIGGER route_on_appeal AFTER INSERT OR UPDATE OF status ON app.heal_appeals FOR EACH ROW EXECUTE FUNCTION app.route_on_appeal()
+trigger app.heal_fingerprints enabled=A CREATE TRIGGER wall_words_hold_ended AFTER UPDATE OF status ON app.heal_fingerprints FOR EACH ROW EXECUTE FUNCTION app.wall_words_hold_ended()
 trigger app.heal_fingerprints enabled=O CREATE TRIGGER heal_fp_effect BEFORE INSERT OR UPDATE ON app.heal_fingerprints FOR EACH ROW EXECUTE FUNCTION app.heal_fp_effect()
 trigger app.heal_fingerprints enabled=O CREATE TRIGGER threat_on_fingerprint AFTER INSERT OR UPDATE OF status, effect ON app.heal_fingerprints FOR EACH ROW EXECUTE FUNCTION app.threat_on_fingerprint()
 trigger app.heal_incidents enabled=O CREATE TRIGGER heal_incident_forget BEFORE UPDATE ON app.heal_incidents FOR EACH ROW EXECUTE FUNCTION app.heal_incident_forget()
@@ -5492,6 +5527,7 @@ trigger app.pay_ledger enabled=A CREATE TRIGGER pay_ledger_no_change BEFORE DELE
 trigger app.pay_ledger enabled=A CREATE TRIGGER pay_ledger_no_truncate BEFORE TRUNCATE ON app.pay_ledger FOR EACH STATEMENT EXECUTE FUNCTION app.pay_ledger_append_only()
 trigger app.pay_requests enabled=A CREATE TRIGGER money_locked BEFORE INSERT OR DELETE OR UPDATE ON app.pay_requests FOR EACH ROW EXECUTE FUNCTION app.money_locked()
 trigger app.pay_requests enabled=A CREATE TRIGGER money_locked_truncate BEFORE TRUNCATE ON app.pay_requests FOR EACH STATEMENT EXECUTE FUNCTION app.money_locked_stmt()
+trigger app.peer_cases enabled=A CREATE TRIGGER wall_words_note AFTER INSERT OR UPDATE OF appeal_reason ON app.peer_cases FOR EACH ROW EXECUTE FUNCTION app.wall_words_note('case_appeal', 'appeal_reason', 'appealed_by')
 trigger app.peer_reviews enabled=O CREATE TRIGGER a_buyer_scope BEFORE INSERT OR UPDATE OF reviewer_member ON app.peer_reviews FOR EACH ROW EXECUTE FUNCTION app.buyer_scope('reviewer_member')
 trigger app.posts enabled=A CREATE CONSTRAINT TRIGGER posts_scored AFTER INSERT ON app.posts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION app.posts_scored()
 trigger app.posts enabled=A CREATE TRIGGER post_search_sync AFTER INSERT OR UPDATE ON app.posts FOR EACH ROW EXECUTE FUNCTION app.post_search_sync()
@@ -5522,6 +5558,7 @@ trigger app.review_flags enabled=A CREATE TRIGGER review_flags_guard BEFORE UPDA
 trigger app.review_flags enabled=A CREATE TRIGGER review_flags_recheck AFTER INSERT ON app.review_flags FOR EACH ROW EXECUTE FUNCTION app.review_flags_recheck()
 trigger app.review_flags enabled=A CREATE TRIGGER sl_after_flag_close AFTER UPDATE OF decision ON app.review_flags FOR EACH ROW WHEN (((new.resolved_by IS NOT NULL) AND (old.resolved_at IS NULL))) EXECUTE FUNCTION app.sl_after_flag_close()
 trigger app.review_flags enabled=A CREATE TRIGGER sl_after_report AFTER INSERT ON app.review_flags FOR EACH ROW WHEN ((new.source = 'report'::text)) EXECUTE FUNCTION app.sl_after_report()
+trigger app.review_flags enabled=A CREATE TRIGGER wall_words_note AFTER INSERT OR UPDATE OF note ON app.review_flags FOR EACH ROW EXECUTE FUNCTION app.wall_words_note('report_note', 'note', 'reporter_id')
 trigger app.review_flags enabled=O CREATE TRIGGER a_buyer_scope BEFORE INSERT OR UPDATE OF reporter_id ON app.review_flags FOR EACH ROW EXECUTE FUNCTION app.buyer_scope('reporter_id')
 trigger app.review_flags enabled=O CREATE TRIGGER route_on_hold AFTER INSERT ON app.review_flags FOR EACH ROW EXECUTE FUNCTION app.route_on_hold()
 trigger app.route_log enabled=A CREATE TRIGGER route_log_no_change BEFORE DELETE OR UPDATE ON app.route_log FOR EACH ROW EXECUTE FUNCTION app.route_log_append_only()
@@ -5533,6 +5570,7 @@ trigger app.signin_pins enabled=A CREATE TRIGGER signin_pins_audit AFTER INSERT 
 trigger app.signin_pins enabled=O CREATE TRIGGER a_buyer_scope BEFORE INSERT OR UPDATE OF member_id ON app.signin_pins FOR EACH ROW EXECUTE FUNCTION app.buyer_scope('member_id')
 trigger app.sl_claims enabled=O CREATE TRIGGER route_on_sl_claim AFTER INSERT ON app.sl_claims FOR EACH ROW EXECUTE FUNCTION app.route_on_sl_post()
 trigger app.sl_decisions enabled=O CREATE TRIGGER route_on_sl_decision AFTER INSERT ON app.sl_decisions FOR EACH ROW EXECUTE FUNCTION app.route_on_sl_post()
+trigger app.sl_items enabled=A CREATE TRIGGER wall_words_sl_decided AFTER UPDATE OF decided_at ON app.sl_items FOR EACH ROW EXECUTE FUNCTION app.wall_words_sl_decided()
 trigger app.subagent_settings enabled=A CREATE TRIGGER subagent_settings_audit AFTER UPDATE ON app.subagent_settings FOR EACH ROW EXECUTE FUNCTION app.work_audit()
 trigger app.subagent_settings enabled=O CREATE TRIGGER subagent_settings_changed AFTER UPDATE ON app.subagent_settings FOR EACH ROW EXECUTE FUNCTION app.watch_settings_changed()
 trigger app.tl_files enabled=A CREATE TRIGGER wall_gate AFTER INSERT ON app.tl_files FOR EACH ROW EXECUTE FUNCTION app.wall_gate('pr_files')
@@ -5541,6 +5579,7 @@ trigger app.tl_reviews enabled=O CREATE TRIGGER route_on_tl AFTER INSERT OR UPDA
 trigger app.tl_settings enabled=A CREATE TRIGGER tl_settings_audit AFTER UPDATE ON app.tl_settings FOR EACH ROW EXECUTE FUNCTION app.work_audit()
 trigger app.verdict_seals enabled=A CREATE TRIGGER verdict_seals_no_change BEFORE DELETE OR UPDATE ON app.verdict_seals FOR EACH ROW EXECUTE FUNCTION app.verdict_seals_append_only()
 trigger app.verdict_seals enabled=A CREATE TRIGGER verdict_seals_no_truncate BEFORE TRUNCATE ON app.verdict_seals FOR EACH STATEMENT EXECUTE FUNCTION app.verdict_seals_append_only()
+trigger app.wall_appeals enabled=A CREATE TRIGGER wall_words_note AFTER INSERT OR UPDATE OF reason ON app.wall_appeals FOR EACH ROW EXECUTE FUNCTION app.wall_words_note('wall_appeal', 'reason', 'member_id')
 trigger app.wall_decisions enabled=A CREATE TRIGGER wall_decisions_no_update BEFORE UPDATE ON app.wall_decisions FOR EACH ROW EXECUTE FUNCTION app.wall_decisions_append_only()
 trigger app.wall_decisions enabled=O CREATE TRIGGER route_on_wall AFTER INSERT ON app.wall_decisions FOR EACH ROW EXECUTE FUNCTION app.route_on_wall()
 trigger app.wall_decisions enabled=O CREATE TRIGGER route_on_wall_sec AFTER INSERT ON app.wall_decisions FOR EACH ROW EXECUTE FUNCTION app.route_on_wall_sec()
@@ -5555,6 +5594,7 @@ trigger app.work_bounties enabled=A CREATE TRIGGER money_locked_truncate BEFORE 
 trigger app.work_bounties enabled=A CREATE TRIGGER work_bounties_guard BEFORE INSERT OR UPDATE ON app.work_bounties FOR EACH ROW EXECUTE FUNCTION app.work_bounties_guard()
 trigger app.work_bounties enabled=O CREATE TRIGGER a_buyer_scope BEFORE INSERT OR UPDATE OF payee_member ON app.work_bounties FOR EACH ROW EXECUTE FUNCTION app.buyer_scope('payee_member')
 trigger app.work_bounties enabled=O CREATE TRIGGER buyer_task_funded AFTER UPDATE OF status ON app.work_bounties FOR EACH ROW EXECUTE FUNCTION app.buyer_task_funded()
+trigger app.work_checks enabled=A CREATE TRIGGER wall_words_note AFTER INSERT OR UPDATE OF appeal_reason ON app.work_checks FOR EACH ROW EXECUTE FUNCTION app.wall_words_note('fail_appeal', 'appeal_reason', 'appealed_by')
 trigger app.work_checks enabled=A CREATE TRIGGER work_checks_audit AFTER UPDATE ON app.work_checks FOR EACH ROW EXECUTE FUNCTION app.work_audit()
 trigger app.work_claims enabled=O CREATE TRIGGER a_buyer_scope BEFORE INSERT OR UPDATE OF member_id ON app.work_claims FOR EACH ROW EXECUTE FUNCTION app.buyer_scope('member_id')
 trigger app.work_claims enabled=O CREATE TRIGGER engine_after_claim AFTER INSERT OR UPDATE OF status ON app.work_claims FOR EACH ROW WHEN ((new.agent_id IS NOT NULL)) EXECUTE FUNCTION app.engine_on_claim()
