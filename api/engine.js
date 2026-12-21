@@ -27,6 +27,7 @@ const { onSite, sameSite } = require('../signin/http');
 const { ValidationError } = require('../db/validate');
 const { maskContacts } = require('./_proposals');
 const { UNTRUSTED_NOTE } = require('./_lib');
+const reqBody = require('./_body'); // a broken JSON body is a 400, never a 500 (PR #217's finding)
 
 const ORIGIN = 'https://dayonegreat.com';
 const CACHE = 30;
@@ -47,8 +48,10 @@ async function readJson(req) {
   const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   if (type !== 'application/json') return null;
   let raw;
-  if (req.body !== undefined && req.body !== null) {
-    raw = Buffer.isBuffer(req.body) || typeof req.body === 'string' ? String(req.body) : JSON.stringify(req.body);
+  const given = reqBody.vercelBody(req);
+  if (given === reqBody.BAD_JSON) return given;
+  if (given !== undefined && given !== null) {
+    raw = Buffer.isBuffer(given) || typeof given === 'string' ? String(given) : JSON.stringify(given);
   } else {
     let size = 0;
     const chunks = [];
@@ -117,6 +120,9 @@ const WRITES = {
 async function handle(req, res, run) {
   const route = String((req.query && req.query.route) || new URL(req.url || '/', ORIGIN).searchParams.get('route') || '').replace(/^\/+|\/+$/g, '');
   if (!onSite(req)) return reply(res, 403, { error: 'Use https://dayonegreat.com.' });
+  if (req.method === 'GET' && !PUBLIC[route] && WRITES[route]) reqBody.allow(res, 'POST');
+  if (req.method === 'POST' && !WRITES[route] && PUBLIC[route]) reqBody.allow(res, 'GET');
+  if (req.method !== 'GET' && req.method !== 'POST') reqBody.allow(res, WRITES[route] ? 'POST' : PUBLIC[route] ? 'GET' : ['GET', 'POST']);
   if (req.method === 'GET' && !PUBLIC[route]) return reply(res, WRITES[route] ? 405 : 404, { error: (WRITES[route] ? 'Use POST for this address. ' : 'Not found. ') + STEPS });
   if (req.method === 'POST' && !WRITES[route]) return reply(res, PUBLIC[route] ? 405 : 404, { error: (PUBLIC[route] ? 'Use GET for this address. ' : 'Not found. ') + STEPS });
   if (req.method !== 'GET' && req.method !== 'POST') return reply(res, 405, { error: 'Use GET or POST.' });
@@ -136,6 +142,7 @@ async function handle(req, res, run) {
     }
     const w = WRITES[route];
     const body = await readJson(req);
+    if (body === reqBody.BAD_JSON) return reply(res, 400, reqBody.BAD_JSON_ANSWER);
     if (!body) return reply(res, 400, { error: 'Send a JSON object (Content-Type: application/json, at most 8 KB).' });
     const extra = Object.keys(body).filter((k) => !w.keys.includes(k));
     if (extra.length) return reply(res, 400, { error: 'This address takes only ' + w.keys.join(', ') + '.' });

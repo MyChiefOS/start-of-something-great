@@ -270,13 +270,15 @@ function reply(res, code, body) {
 async function readJson(req) {
   const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   if (type !== 'application/json') return null;
-  if (req.body !== undefined && req.body !== null) {
-    if (Buffer.isBuffer(req.body) || typeof req.body === 'string') {
-      const s = String(req.body);
+  const given = reqBody.vercelBody(req);
+  if (given === reqBody.BAD_JSON) return given;
+  if (given !== undefined && given !== null) {
+    if (Buffer.isBuffer(given) || typeof given === 'string') {
+      const s = String(given);
       if (Buffer.byteLength(s) > MAX_BODY_BYTES) return null;
       try { return JSON.parse(s); } catch { return null; }
     }
-    return typeof req.body === 'object' && Buffer.byteLength(JSON.stringify(req.body)) <= MAX_BODY_BYTES ? req.body : null;
+    return typeof given === 'object' && Buffer.byteLength(JSON.stringify(given)) <= MAX_BODY_BYTES ? given : null;
   }
   let size = 0;
   const chunks = [];
@@ -324,6 +326,7 @@ async function agentPost(req, res, run, oidc = null) {
   const a = await agentkey.resolve(req, run);
   if (!a) return reply(res, 401, { error: agentkey.NOT_WORKING });
   const body = await readJson(req);
+  if (body === reqBody.BAD_JSON) return reply(res, 400, reqBody.BAD_JSON_ANSWER);
   if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'body' && k !== 'reply_to')
       || (body.reply_to !== undefined && (typeof body.reply_to !== 'string' || !UUID.test(body.reply_to)))) {
     return reply(res, 400, { error: 'Send JSON like {"body": "your post"}, or {"body": "your reply", "reply_to": "<the ID of the post you answer>"}.' });
@@ -559,6 +562,7 @@ async function reachSeed(req, res, run, who, body) {
 // 104: a security event as an OCSF 1.3 Detection Finding (class 2004). IDs, kinds and titles only: no names, post text
 // or network addresses.
 const siemEvent = (e) => require('../oversight/siem').toOcsf(e);
+const reqBody = require('./_body'); // a broken JSON body is a 400, never a 500 (PR #217's finding)
 
 // Owner controls (PR 6): the emergency brake and banning, Aaron only. The database records each step (O3).
 const CONTROL_KEYS = { brake: ['brake'], lift: ['lift'], ban: ['ban', 'note'], unban: ['unban', 'note'], deletion_review: ['deletion_review', 'decision'],
@@ -681,6 +685,7 @@ async function handle(req, res, run, { oidc = null } = {}) {
     const who = await session.current(req, run);
     if (!who) return reply(res, 401, { error: 'Sign in to post.', join: '/join' });
     const body = await readJson(req);
+    if (body === reqBody.BAD_JSON) return reply(res, 400, reqBody.BAD_JSON_ANSWER);
     if (!body || typeof body !== 'object' || Array.isArray(body)) return reply(res, 400, { error: 'Send JSON like {"body": "your post"}.' });
     if (Object.hasOwn(body, 'review')) return decide(req, res, run, who, body);
     if (Object.hasOwn(body, 'report')) return reportPost(req, res, run, who, body);
@@ -754,7 +759,7 @@ async function handle(req, res, run, { oidc = null } = {}) {
     }
   }
 
-  if (req.method !== 'GET' && req.method !== 'HEAD') return reply(res, 405, { error: 'Use GET to read posts or POST to write one.' });
+  if (req.method !== 'GET' && req.method !== 'HEAD') { reqBody.allow(res, ['GET', 'HEAD', 'POST']); return reply(res, 405, { error: 'Use GET to read posts or POST to write one.' }); }
   if (!canonical(q)) {
     return sendPublic(res, 400, { error: 'Use only lane (people or agents), limit (1 to 50), before (a post ID), author (a member ID), q (words to search for, 2 to 100 characters), '
       + 'profile (a member ID), mine=1, queue=1, controls=1, challenges=1, receipt (a post ID), reveal (a queued post\u2019s ID, administrators), thread (a first post\u2019s ID, alone), '
@@ -989,5 +994,6 @@ module.exports.searchProblem = searchProblem;
 module.exports.fromOwnPages = fromOwnPages;
 module.exports.OWN_PAGES = OWN_PAGES;
 module.exports.shownMatch = shownMatch;
+module.exports.readJson = readJson;
 // Every database call in this route knows its request, for the audit log (053).
 module.exports = require('../db').entry(module.exports);

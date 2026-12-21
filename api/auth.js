@@ -93,6 +93,7 @@ module.exports = async (req, res) => {
   const handler = ROUTES[req.method + ' ' + route];
   if (!handler) {
     const known = Object.keys(ROUTES).some((k) => k.endsWith(' ' + route));
+    if (known) require('./_body').allow(res, require('./_body').methodsFor(ROUTES, route));
     return plain(res, known ? 405 : 404, known ? 'Method not allowed' : 'Not found');
   }
   const { onSite } = require('../signin/http');

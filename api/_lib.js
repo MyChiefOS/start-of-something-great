@@ -390,6 +390,7 @@ function onlyGet(req, res) {
     return false;
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.setHeader('Allow', 'GET, HEAD, OPTIONS'); // RFC 9110 15.5.6
     send(res, 405, { error: 'This API is read-only. Use GET.' });
     return false;
   }

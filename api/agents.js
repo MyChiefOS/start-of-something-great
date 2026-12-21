@@ -58,6 +58,7 @@ const v = require('../db/validate');
 const { ValidationError } = v;
 const { ORIGIN } = require('../signin/config');
 const { maskContacts } = require('./_proposals');
+const reqBody = require('./_body'); // a broken JSON body is a 400, never a 500 (PR #217's finding)
 
 const MAX_BODY_BYTES = 4096;
 // Self-registration is a sign-up, so it is rate limited (S6): per network, and a ceiling for everyone.
@@ -100,8 +101,10 @@ async function readJson(req) {
   const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   if (type !== 'application/json') return null;
   let raw;
-  if (req.body !== undefined && req.body !== null) {
-    raw = Buffer.isBuffer(req.body) || typeof req.body === 'string' ? String(req.body) : JSON.stringify(req.body);
+  const given = reqBody.vercelBody(req);
+  if (given === reqBody.BAD_JSON) return given;
+  if (given !== undefined && given !== null) {
+    raw = Buffer.isBuffer(given) || typeof given === 'string' ? String(given) : JSON.stringify(given);
   } else {
     let size = 0;
     const chunks = [];
@@ -686,6 +689,7 @@ async function handle(req, res, run, cfg = config.load()) {
   if (!handler) {
     // Say what would have worked, so an agent that guessed lands on the right request (the Oct 29 simulation).
     const methods = Object.keys(ROUTES).filter((k) => k.split(' ')[1] === route).map((k) => k.split(' ')[0]);
+    if (methods.length) reqBody.allow(res, methods);
     return reply(res, methods.length ? 405 : 404, { error: methods.length
       ? 'Use ' + methods.join(' or ') + ' for this address. The steps for agents are in ' + ORIGIN + '/llms.txt.'
       : 'Not found. The agent endpoints, and the steps for agents, are in ' + ORIGIN + '/llms.txt.' });
@@ -695,8 +699,10 @@ async function handle(req, res, run, cfg = config.load()) {
   let body = {};
   if (req.method === 'POST') {
     // PR C (the audit): retiring takes no body; an empty one is fine.
-    const empty = route === 'retire' && (req.body === undefined || req.body === null || req.body === '');
+    const given = reqBody.vercelBody(req);
+    const empty = route === 'retire' && (given === undefined || given === null || given === '');
     body = empty ? {} : await readJson(req);
+    if (body === reqBody.BAD_JSON) return reply(res, 400, reqBody.BAD_JSON_ANSWER);
     if (!body) return reply(res, 400, { error: 'Send a JSON object (Content-Type: application/json, at most 4 KB).' });
   }
   try {
