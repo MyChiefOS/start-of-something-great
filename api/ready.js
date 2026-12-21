@@ -200,7 +200,7 @@ async function check(req, { env = process.env, connect, fetchImpl, timersAge = r
 // the answer others get (the review of #123, F3). The check is cheap (Vercel's keys are kept an hour) and gives up
 // after 2 seconds.
 async function handle(req, res, deps = {}) {
-  if (req.method !== 'GET') return reply(res, 405, { error: 'Method not allowed.' });
+  if (req.method !== 'GET') { res.setHeader('Allow', 'GET'); return reply(res, 405, { error: 'Method not allowed.' }); }
   const mine = sitekeys.verifiedToken(req, deps.verify ? { verify: deps.verify } : {});
   const own = async (body) => (body && typeof body === 'object' && !body.error
     ? { ...body, identity_token_verified: Boolean(await mine) } : body);

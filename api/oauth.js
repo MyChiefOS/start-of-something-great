@@ -26,6 +26,7 @@ const agentkey = require('../signin/agentkey');
 const store = require('../db/signin');
 const { onSite, sameSite, ipKey } = require('../signin/http');
 const { ORIGIN } = require('../signin/config');
+const reqBody = require('./_body'); // a broken JSON body is a 400, never a 500 (PR #217's finding)
 
 const MAX = 8192;
 const REGISTER_LIMIT = { windowSeconds: 3600, max: 20 };
@@ -71,9 +72,17 @@ const oauthError = (res, code, error, description) => reply(res, code, { error, 
 
 async function readBody(req) {
   let raw;
-  if (req.body !== undefined && req.body !== null) {
-    raw = Buffer.isBuffer(req.body) || typeof req.body === 'string' ? String(req.body) : null;
-    if (raw === null) return { type: 'object', value: req.body };
+  const given = reqBody.vercelBody(req);
+  if (given === reqBody.BAD_JSON) return given;
+  if (given !== undefined && given !== null) {
+    raw = Buffer.isBuffer(given) || typeof given === 'string' ? String(given) : null;
+    // Already parsed by Vercel: the same 8 KB limit as a raw body, and an object, never an array (PR #217's finding).
+    if (raw === null) {
+      if (typeof given !== 'object' || Array.isArray(given)) return null;
+      let size;
+      try { size = Buffer.byteLength(JSON.stringify(given)); } catch { return null; }
+      return size > MAX ? null : { type: 'object', value: given };
+    }
   } else {
     let size = 0;
     const chunks = [];
@@ -218,6 +227,7 @@ async function handle(req, res, run, cfg = config.load()) {
   let body = { value: {} };
   if (req.method === 'POST') {
     body = await readBody(req);
+    if (body === reqBody.BAD_JSON) return oauthError(res, 400, 'invalid_request', 'bad JSON');
     if (!body || typeof body.value !== 'object') return oauthError(res, 400, 'invalid_request', 'Send JSON (registration, consent) or a form (token), at most 8 KB.');
   }
   return handler(req, res, run, body, cfg);

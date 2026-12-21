@@ -10,6 +10,7 @@
 const db = require('../db');
 const sitekeys = require('../db/sitekeys');
 const patcher = require('../oversight/patcher');
+const reqBody = require('./_body'); // a broken JSON body is a 400, never a 500 (PR #217's finding)
 
 const AUDIENCE = 'https://dayonegreat.com/api/patch';
 const WORKFLOW = '.github/workflows/heal-code.yml';
@@ -25,7 +26,9 @@ function reply(res, code, body) {
 async function readJson(req) {
   if (String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') return null;
   let s;
-  if (req.body !== undefined && req.body !== null) s = Buffer.isBuffer(req.body) || typeof req.body === 'string' ? String(req.body) : JSON.stringify(req.body);
+  const given = reqBody.vercelBody(req);
+  if (given === reqBody.BAD_JSON) return given;
+  if (given !== undefined && given !== null) s = Buffer.isBuffer(given) || typeof given === 'string' ? String(given) : JSON.stringify(given);
   else {
     let size = 0; const chunks = [];
     for await (const ch of req) { size += ch.length; if (size > MAX_BODY) return null; chunks.push(ch); }
@@ -49,6 +52,7 @@ async function handle(req, res, run, { verify = null, gatewayToken = null, fetch
   } catch { return reply(res, 401, { error: 'not the Heal code workflow on main' }); }
   if (!run) return reply(res, 503, { error: 'database not configured' });
   const body = await readJson(req);
+  if (body === reqBody.BAD_JSON) return reply(res, 400, reqBody.BAD_JSON_ANSWER);
   if (!body || !['write', 'review'].includes(body.mode)) return reply(res, 400, { error: 'bad request' });
   // Checked before a call is counted: escalate is a boolean, feedback a bounded string, and both only for a write.
   if (body.escalate !== undefined && (typeof body.escalate !== 'boolean' || body.mode !== 'write')) return reply(res, 400, { error: 'bad escalate' });

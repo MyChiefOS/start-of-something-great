@@ -23,6 +23,7 @@ const { onSite, sameSite } = require('../signin/http');
 const ncfg = require('../notify/config');
 const sns = require('../notify/sns');
 const { maskContacts } = require('./_proposals');
+const reqBody = require('./_body'); // a broken JSON body is a 400, never a 500 (PR #217's finding)
 
 const MAX_BODY_BYTES = 16 * 1024; // SNS messages are a few KB
 const SUBSCRIBE_TIMEOUT_MS = 4000;
@@ -36,8 +37,10 @@ function reply(res, code, body) {
 
 // The raw body as text (JSON from our pages, text/plain JSON from SNS), at most 16 KB.
 async function rawBody(req) {
-  if (req.body !== undefined && req.body !== null) {
-    const s = Buffer.isBuffer(req.body) || typeof req.body === 'string' ? String(req.body) : JSON.stringify(req.body);
+  const given = reqBody.vercelBody(req);
+  if (given === reqBody.BAD_JSON) return given;
+  if (given !== undefined && given !== null) {
+    const s = Buffer.isBuffer(given) || typeof given === 'string' ? String(given) : JSON.stringify(given);
     return Buffer.byteLength(s) > MAX_BODY_BYTES ? null : s;
   }
   let size = 0;
@@ -49,7 +52,7 @@ async function readJson(req) {
   const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   if (type !== 'application/json') return null;
   const s = await rawBody(req);
-  if (s === null) return null;
+  if (s === null || s === reqBody.BAD_JSON) return s;
   try { const x = JSON.parse(s); return x && typeof x === 'object' && !Array.isArray(x) ? x : null; } catch { return null; }
 }
 
@@ -111,7 +114,7 @@ const ROUTES = {
   async 'POST sns'(req, res, run, body, cfg, deps = {}) {
     const raw = await rawBody(req);
     let m = null;
-    try { m = raw ? JSON.parse(raw) : null; } catch { m = null; }
+    try { m = raw && raw !== reqBody.BAD_JSON ? JSON.parse(raw) : null; } catch { m = null; }
     const checked = await sns.verify(m, { topicArn: cfg.topicArn, getCert: deps.getCert });
     if (!checked.ok) return reply(res, 403, { error: 'Not a verified message for this site.' });
     if (m.Type === 'SubscriptionConfirmation') {
@@ -141,6 +144,7 @@ async function handle(req, res, run, cfg = ncfg.load(), deps = {}) {
   const handler = ROUTES[req.method + ' ' + route];
   if (!handler) {
     const known = Object.keys(ROUTES).some((k) => k.split(' ')[1] === route);
+    if (known) reqBody.allow(res, reqBody.methodsFor(ROUTES, route));
     return reply(res, known ? 405 : 404, { error: known ? 'Method not allowed.' : 'Not found.' });
   }
   if (!onSite(req)) return reply(res, 403, { error: 'Use https://dayonegreat.com.' });
@@ -149,6 +153,7 @@ async function handle(req, res, run, cfg = ncfg.load(), deps = {}) {
   // SNS reads its own body (text/plain JSON).
   if (req.method === 'POST' && route !== 'sns') {
     body = await readJson(req);
+    if (body === reqBody.BAD_JSON) return reply(res, 400, reqBody.BAD_JSON_ANSWER);
     if (!body) return reply(res, 400, { error: 'Send a JSON object (Content-Type: application/json, at most 16 KB).' });
   }
   try {

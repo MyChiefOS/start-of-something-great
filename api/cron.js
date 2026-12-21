@@ -44,7 +44,7 @@ function reply(res, code, body) {
 const fromCron = (req) => /^vercel-cron\//i.test(String((req.headers && req.headers['user-agent']) || ''));
 
 async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } = {}) {
-  if (req.method !== 'GET') return reply(res, 405, { error: 'Method not allowed.' });
+  if (req.method !== 'GET') { res.setHeader('Allow', 'GET'); return reply(res, 405, { error: 'Method not allowed.' }); }
   if (!run) return reply(res, 503, { ok: false });
   const clock = oidc ? 'signed' : 'other';
   if (now() - lastAsked[clock] < SKIP_MS) return reply(res, 200, { ok: true });
