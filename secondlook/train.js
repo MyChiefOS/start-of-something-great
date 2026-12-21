@@ -78,7 +78,10 @@ function main() {
   // Train with a placeholder model so index.js's features (which read buckets from the model) are used exactly.
   const tmp = path.join(__dirname, 'model-v0.json');
   const keep = fs.existsSync(tmp) ? fs.readFileSync(tmp, 'utf8') : null;
-  fs.writeFileSync(tmp, JSON.stringify({ version: 'v0', buckets: BUCKETS, bias: 0, threshold: 1, weights: [] }));
+  // Write to a temporary file first, then rename atomically to avoid TOCTOU race
+  const tmpFile = tmp + '.tmp';
+  fs.writeFileSync(tmpFile, JSON.stringify({ version: 'v0', buckets: BUCKETS, bias: 0, threshold: 1, weights: [] }));
+  fs.renameSync(tmpFile, tmp);
   delete require.cache[require.resolve('./index.js')];
   const sl = require('./index.js');
   const m = train(fit, sl.features);
