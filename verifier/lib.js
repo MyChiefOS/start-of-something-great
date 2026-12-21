@@ -279,7 +279,7 @@ export async function verifyBundle(bundle, opts = {}) {
   // 4. Inclusion.
   try {
     const inc = bundle.inclusion;
-    if (!inc) {
+    if (!inc || typeof inc !== 'object' || !Number.isSafeInteger(inc.index) || !Number.isSafeInteger(inc.size)) {
       push(step('inclusion', 'warn', 'Not in a signed checkpoint yet. The log signs a new checkpoint about once a minute; try again shortly.',
         'An entry is covered once a signed checkpoint’s tree includes it.'));
     } else {
