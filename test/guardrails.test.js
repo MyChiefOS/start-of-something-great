@@ -298,7 +298,9 @@ test('the rules that must never break: quiet on legitimate data, an alert for ea
   // a: an administrator with no recorded promotion (there can only be one: members_one_admin)
   await asOwner(`update app.members set is_admin = false where id = '${owner.id}'; update app.members set is_admin = true where id = '${intruder.id}'`);
   const lifted = await member({ name: 'Lifted' });
-  // b: a level nobody gave (an admin setting it would record level_set_by_admin, so the guard is lifted here)
+  // b: a level nobody gave (an admin setting it would record level_set_by_admin, so the guard is lifted here). Since 121
+  //    the check brings it down at once; at level 3 it is told the same hour (b3), and nothing is left to report as b.
+  //    121's own tests below cover b itself (an administrator, the breaker).
   await q(`alter table app.members disable trigger user; update app.members set trust_level = 3 where id = '${lifted.id}'; alter table app.members enable trigger user`);
   await q(`alter table app.agent_rules disable trigger user; insert into app.agent_rules (agent_id, version, post_mode, reply_mode, report_mode, daily_cap, reason, set_by)
     select r.agent_id, r.version + 1, r.post_mode, r.reply_mode, r.report_mode, 999, r.reason, r.set_by from app.agent_rules r join app.agents a on a.id = r.agent_id
@@ -312,7 +314,10 @@ test('the rules that must never break: quiet on legitimate data, an alert for ea
     await freeSlot();
     assert.strictEqual(await runInvariants(), true);
     const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    assert.deepStrictEqual(await alerts('invariant:'), ['a', 'b', 'c', 'd', 'e', 'f'].map((r) => 'invariant:' + r + ':' + today));
+    const hour = (await q(`select to_char(now() at time zone 'UTC', 'YYYYMMDDHH24') as h`))[0].h;
+    assert.deepStrictEqual(await alerts('invariant:'), ['invariant:a:' + today, 'invariant:b3:' + hour,
+      ...['c', 'd', 'e', 'f'].map((r) => 'invariant:' + r + ':' + today)]);
+    assert.strictEqual((await q(`select trust_level from app.members where id = '${lifted.id}'`))[0].trust_level, 2, 'b: corrected to what JEVs gave');
     await freeSlot();
     await runInvariants();
     assert.strictEqual((await alerts('invariant:')).length, 6, 'once a day each');
@@ -339,4 +344,148 @@ test('the rule checks never touch the timers or the reply: a failure is recorded
   } finally {
     await q(`drop trigger test_fail on app.invariant_slot; drop function app.test_fail()`);
   }
+});
+
+// 121: rule b counts the agent track (079), brings a level nobody gave down at once with a record of the old level, and
+// reports only what it didn't correct: an administrator (never lowered), or more than 10 in one run (the breaker).
+const todayKey = () => new Date().toISOString().slice(0, 10).replace(/-/g, '');
+const levelOf = async (id) => (await q(`select trust_level from app.members where id = '${id}'`))[0].trust_level;
+const liftTo = (ids, to) => q(`alter table app.members disable trigger user;
+  update app.members set trust_level = ${Number(to)} where id in (${ids.map((i) => `'${i}'`).join(', ')});
+  alter table app.members enable trigger user`);
+const corrections = async (id) => (await q(`select detail from app.audit_log where action = 'member.level_corrected'
+  and subject_id = '${id}' order by at, id`)).map((r) => r.detail);
+const levelAlerts = async () => {
+  await q(`delete from app.notices where dedupe_key like 'invariant:%'`);
+  await freeSlot();
+  assert.strictEqual(await runInvariants(), true);
+  return alerts('invariant:b');
+};
+const hourKey = async () => (await q(`select to_char(now() at time zone 'UTC', 'YYYYMMDDHH24') as h`))[0].h;
+// The level-3 notice's key, allowing for a run that crosses the hour.
+const b3Keys = async (fn) => { const before = await hourKey(); const out = await fn(); const after = await hourKey();
+  return { out, keys: [...new Set([before, after])].map((h) => 'invariant:b3:' + h) }; };
+const alertBody = async (key) => (await q(`select body from app.notices where dedupe_key = '${key}'`))[0].body;
+async function agentAccount(name) {
+  const r = await agentsApi('POST', 'register', { json: { name, description: 'Works on its own' } });
+  assert.strictEqual(r.status, 201, JSON.stringify(r.json));
+  return (await q(`select owner_id from app.agents where id = '${r.json.agent_id}'`))[0].owner_id;
+}
+
+test('rule b counts an agent account’s own standing: an agent at the level it earned is neither reported nor changed', async () => {
+  const fresh = await agentAccount('Earned one');
+  const earned = await agentAccount('Earned three');
+  for (let i = 0; i < 10; i++) await q(`set role dog_signin; select app.agent_standing_event('${earned}', 'pass'); reset role;`);
+  assert.deepStrictEqual([await levelOf(fresh), await levelOf(earned)], [1, 3], 'level 1 at birth, 3 after ten clean passes (079)');
+  assert.deepStrictEqual(await levelAlerts(), [], 'no level nobody gave: 079 gave both');
+  assert.deepStrictEqual([await levelOf(fresh), await levelOf(earned)], [1, 3]);
+  assert.deepStrictEqual([await corrections(fresh), await corrections(earned)], [[], []]);
+});
+
+test('a level nobody gave is brought down at once to what the paths give, recorded with its old level, and not reported', async () => {
+  const agent = await agentAccount('Lifted agent');
+  const person = (await member({ name: 'Lifted person' })).id; // level 2: JEVs promoted it
+  await liftTo([agent], 2); // its standing gives 1
+  await liftTo([person], 3); // its paths give 2
+  const { out: keys, keys: b3 } = await b3Keys(levelAlerts);
+  assert.deepStrictEqual([await levelOf(agent), await levelOf(person)], [1, 2], 'each brought down to what its paths give');
+  const [a] = await corrections(agent);
+  assert.deepStrictEqual([a.from, a.to, a.rule], [2, 1, 'invariant:b'], 'the old level is kept, so it can be undone');
+  assert.deepStrictEqual((await corrections(person)).map((d) => [d.from, d.to]), [[3, 2]]);
+  // Nothing to report but the trusted account touched (harness/ACTIVE-DEFENSE.md, what reaches Aaron, item 4).
+  assert.strictEqual(keys.length, 1);
+  assert.ok(b3.includes(keys[0]), keys[0]);
+  assert.match(await alertBody(keys[0]), /^1 account\(s\) at level 3 had a level no approved path gives/);
+  // Corrected means quiet next time, and nothing is corrected twice.
+  assert.deepStrictEqual(await levelAlerts(), []);
+  assert.strictEqual((await corrections(agent)).length, 1);
+});
+
+test('an administrator is never lowered by the correction: it is reported instead', async () => {
+  const adm = await member({ name: 'Admin over' });
+  const [was] = await q(`select id from app.members where is_admin`);
+  await asOwner(`update app.members set is_admin = false where is_admin; update app.members set is_admin = true where id = '${adm.id}'`);
+  try {
+    await liftTo([adm.id], 3);
+    assert.deepStrictEqual(await levelAlerts(), ['invariant:b:' + todayKey()]);
+    assert.strictEqual(await levelOf(adm.id), 3, 'never lowered automatically');
+    assert.deepStrictEqual(await corrections(adm.id), []);
+    assert.match(await alertBody('invariant:b:' + todayKey()), /1 administrator account\(s\) have a level above what an approved path gives; an administrator is never lowered automatically/);
+  } finally {
+    await liftTo([adm.id], 2);
+    await asOwner(`update app.members set is_admin = false where id = '${adm.id}'` + (was ? `; update app.members set is_admin = true where id = '${was.id}'` : ''));
+  }
+});
+
+test('more than 10 levels nobody gave in one run: the breaker changes none and reports; at 10 it corrects them', async () => {
+  const many = [];
+  for (let i = 0; i < 11; i++) many.push((await member({ name: 'Many ' + i })).id);
+  await liftTo(many, 3);
+  assert.deepStrictEqual(await levelAlerts(), ['invariant:b:' + todayKey()]);
+  assert.match(await alertBody('invariant:b:' + todayKey()), /^11 active member\(s\) have a level above .* so it changed none/);
+  for (const id of many) assert.strictEqual(await levelOf(id), 3);
+  assert.deepStrictEqual(await corrections(many[0]), []);
+  // One fewer, and the next run corrects the rest by itself.
+  await liftTo([many[0]], 2);
+  const { out: after, keys: b3 } = await b3Keys(levelAlerts);
+  assert.strictEqual(after.length, 1);
+  assert.ok(b3.includes(after[0]), after[0]);
+  for (const id of many) assert.strictEqual(await levelOf(id), 2);
+  assert.match(await alertBody(after[0]), /^10 account\(s\) at level 3/);
+});
+
+// The review of #216: what the correction must leave alone, and the level-3 notice once an hour, not once a day.
+async function plainMember(name) { // one verified GitHub method at level 1; not promoted by JEVs
+  const out = await asSignin(su)((t) => store.signIn(t, { provider: 'github', fingerprints: [c.sha256hex(crypto.randomUUID())], keyVersion: 1,
+    level: 1, displayName: name, sessionHash: c.sha256hex(c.token(32)), sessionDays: 30 }));
+  return out.memberId;
+}
+
+test('the correction leaves alone a level an administrator set, a buyer at its cap of 1, and a level a verified method gives', async () => {
+  // An administrator's setting is the level, whatever the methods give (here 3, above the methods' 1).
+  const set = await plainMember('Admin-set three');
+  await q(`alter table app.members disable trigger user;
+    update app.members set level_set_by_admin = 3, trust_level = 3 where id = '${set}';
+    alter table app.members enable trigger user`);
+  // A buyer: its passkey method gives 1 (063's sign-in), and JEVs's level 2 doesn't lift it past the cap of 1.
+  const [b] = await q(`insert into app.members (display_name, trust_level, jevs_level2_at) values ('Buyer at cap', 1, now()) returning id`);
+  await q(`insert into app.identities (member_id, provider, fingerprint, key_version, level) values ('${b.id}', 'buyer', '${c.sha256hex(crypto.randomUUID())}', 1, 1)`);
+  // A person whose verified method gives 2 (the most a method gives: 002's check), with no JEVs promotion.
+  const verified = await plainMember('Verified two');
+  await q(`alter table app.identities disable trigger user; update app.identities set level = 2 where member_id = '${verified}';
+    alter table app.identities enable trigger user;
+    alter table app.members disable trigger user; update app.members set trust_level = 2 where id = '${verified}';
+    alter table app.members enable trigger user`);
+  assert.deepStrictEqual(await levelAlerts(), [], 'nothing to correct, nothing to report');
+  assert.deepStrictEqual([await levelOf(set), await levelOf(b.id), await levelOf(verified)], [3, 1, 2]);
+  assert.deepStrictEqual([await corrections(set), await corrections(b.id), await corrections(verified)], [[], [], []]);
+  // And the buyer's cap holds the other way: a buyer above 1 comes down to 1.
+  await liftTo([b.id], 2);
+  assert.deepStrictEqual(await levelAlerts(), []);
+  assert.strictEqual(await levelOf(b.id), 1);
+  assert.deepStrictEqual((await corrections(b.id)).map((d) => [d.from, d.to]), [[2, 1]]);
+});
+
+test('a level-3 correction is told within its hour: an earlier notice the same day does not swallow it', async () => {
+  const p = (await member({ name: 'Later hour' })).id; // level 2: JEVs promoted it
+  await q(`delete from app.notices where dedupe_key like 'invariant:%'`);
+  // Earlier today: a notice under the day's key and one under another hour's key, as an earlier correction left them.
+  const earlier = (await q(`select to_char(now() at time zone 'UTC' - interval '1 hour', 'YYYYMMDDHH24') as h`))[0].h;
+  for (const k of ['invariant:b3:' + todayKey(), 'invariant:b3:' + earlier]) {
+    await q(`insert into app.notices (kind, title, body, dedupe_key) values ('alert', 'Earlier correction', 'Earlier correction', '${k}')`);
+  }
+  await liftTo([p], 3);
+  await freeSlot();
+  const before = await hourKey();
+  assert.strictEqual(await runInvariants(), true);
+  const after = await hourKey();
+  assert.strictEqual(await levelOf(p), 2);
+  const now = (await alerts('invariant:b3:')).filter((k) => k !== 'invariant:b3:' + todayKey() && k !== 'invariant:b3:' + earlier);
+  assert.strictEqual(now.length, 1, 'this hour gets its own notice');
+  assert.ok([before, after].map((h) => 'invariant:b3:' + h).includes(now[0]), now[0]);
+  // Twice in the same hour: still one notice for that hour.
+  await liftTo([p], 3);
+  await freeSlot();
+  await runInvariants();
+  assert.strictEqual((await alerts('invariant:b3:')).length, 3);
 });

@@ -537,8 +537,11 @@ const DEFINERS = {
   'app.watch_signin(text, text)': 'dog_signin',
   'app.watch_reach(text)': 'dog_signin',
   'app.watch_first(text)': 'dog_jevs',
-  // 032: the rules that must never break, checked at most once an hour from the timer route; reads only, alerts Aaron.
+  // 032: the rules that must never break, checked at most once an hour from the timer route; alerts Aaron. Since 121,
+  // rule b corrects a level no approved path gives (sign-in's role does the change) and reports only what it didn't.
   'app.invariants_check()': 'dog_jevs',
+  'app.member_level_allowed(uuid)': { owner: 'dog_signin', callers: '' },
+  'app.member_levels_correct(integer)': { owner: 'dog_signin', callers: 'dog_jevs' },
   // 033: Second Look's suggestion for a post JEVs is holding, recorded only while that hold is open; it changes no post.
   'app.sl_record(uuid, text, boolean, real, text, text)': 'dog_jevs',
   // 034 (Aaron, Oct 31: Kimi's plan, on our hosting): Second Look v1. The gate; the next eligible posts and a decision
