@@ -164,7 +164,9 @@ export async function witness({ dir, site = L.SITE, fetchImpl = globalThis.fetch
   return save();
 
   function save() {
-    fs.writeFileSync(file('state.json'), JSON.stringify(state, null, 1) + '\n');
+    const statePath = file('state.json');
+    if (!statePath.startsWith(dir + path.sep) && statePath !== dir) throw new Error('Invalid path');
+    fs.writeFileSync(statePath, JSON.stringify(state, null, 1) + '\n');
     if (!fs.existsSync(file('README.md'))) fs.writeFileSync(file('README.md'), README);
     return { ...result, state };
   }
