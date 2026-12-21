@@ -471,6 +471,10 @@
     {
       "version": "118_wall_everywhere",
       "sha256": "5acdf408b86907077fe21d9fc8acb54ab4c7c8f8ebe62e8166048c62f237a81f"
+    },
+    {
+      "version": "119_cso_breaker_key",
+      "sha256": "7086de179febb92157a47c50c5b0dec82b5f4c08d1220a7e1b26bef01ae29117"
     }
   ]
 }
