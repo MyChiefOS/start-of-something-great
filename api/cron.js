@@ -149,6 +149,8 @@ async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } 
   try { await run({ actor: 'anon' }, (t) => t`select app.wall_post_held_check()`); } catch { /* logs nothing (027) */ }
   // 118: words the Agentic Wall withheld (an agent's name or description) for more than 24 hours reach a person.
   try { await run({ actor: 'anon' }, (t) => t`select app.wall_words_held_check()`); } catch { /* logs nothing (027) */ }
+  // 118: held words that waited for room join Second Look's queue (a later day's cap; the authorless lane).
+  try { await run({ actor: 'anon' }, (t) => t`select app.wall_words_requeue()`); } catch { /* logs nothing (027) */ }
   // 101 (H1, review fix 3): held security findings past their window alert, on their own call, so a failing reviewer
   // step can't hide them.
   try { await run({ actor: 'anon' }, (t) => t`select app.reviewer_hold_watch()`); } catch { /* logs nothing (027) */ }

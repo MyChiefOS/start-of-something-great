@@ -471,6 +471,10 @@
     {
       "version": "118_wall_everywhere",
       "sha256": "5acdf408b86907077fe21d9fc8acb54ab4c7c8f8ebe62e8166048c62f237a81f"
+    },
+    {
+      "version": "124_wall_words_queue",
+      "sha256": "8195d1898e6a406cbd74a653a666fdc73da1cbac2eeec7abed3e8bedf2944d1e"
     }
   ]
 }

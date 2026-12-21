@@ -830,6 +830,12 @@ const DEFINERS = {
   'app.wall_words_waiting()': { owner: 'dog_owner', callers: 'dog_app' },
   // 118, the re-review: words a hold-only fingerprint (W52b) held come back when it ends (a trigger on heal_fingerprints).
   'app.wall_words_hold_ended()': { owner: 'dog_owner', callers: '' },
+  // 118, the coordinator's decision on the queue: room in it now, the queueing step, the timer's later queueing (and
+  // the authorless lane), and the counts the daily summary (dog_jevs) reads.
+  'app.wall_words_room(text, uuid, uuid)': { owner: 'dog_owner', callers: '' },
+  'app.wall_words_enqueue(uuid)': { owner: 'dog_owner', callers: '' },
+  'app.wall_words_requeue()': { owner: 'dog_owner', callers: 'dog_app' },
+  'app.wall_words_digest()': { owner: 'dog_owner', callers: 'dog_jevs' },
   // 115: the blue team's model (the site's timer reads and records), and the CSO's containment (its role calls it).
   'app.blue_team_claim(integer)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.blue_team_record(uuid, text, text, text)': { owner: 'dog_owner', callers: 'dog_app' },

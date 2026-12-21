@@ -282,7 +282,7 @@ test('WE7: Second Look\'s clear puts withheld words back; its reject keeps them 
   assert.strictEqual((await agentRow(r2.json.agent_id)).description, null, 'rejected: kept out');
   const h3 = await decide(r3.json.agent_id, 'leave');
   assert.strictEqual((await agentRow(r3.json.agent_id)).description, null);
-  await q(`update app.wall_words_held set created_at = now() - interval '25 hours' where id = '${h3.id}'`);
+  await q(`update app.wall_words_held set created_at = now() - interval '25 hours', queued_at = now() - interval '25 hours' where id = '${h3.id}'`);
   const [{ n: waiting }] = await timer((t) => t`select app.wall_words_held_check() as n`);
   assert.ok(waiting >= 1, 'the timer alerts on words left over 24 hours');
   const list = await handle('work.js', '/api/work/', 'GET', 'words', { cookie: admin.cookie });
@@ -386,6 +386,54 @@ test('WE11 (re-review N1): Second Look\'s queue: the same words are queued once 
   assert.strictEqual(rows.length, 22, 'every one recorded');
   assert.strictEqual(rows.filter((r) => r.queued).length, 20, 'only 20 queued');
   assert.strictEqual((await agentRow(lead.json.agent_id)).description, null, 'still withheld past the cap');
+});
+
+test('WE14 (coordinator\'s decision): over-cap words join the queue on a later day, oldest first; authorless words take a capped, low-priority lane; neither alerts anyone', async () => {
+  const timer = (fn) => run({ actor: 'anon' }, fn);
+  const requeue = async () => (await timer((t) => t`select app.wall_words_requeue() as n`))[0].n;
+  const busy = await member(2, 'Later');
+  const lead = await agentsApi('POST', '', { cookie: busy.cookie, json: { name: 'Later lead', post: 'draft' } });
+  for (let i = 0; i < 22; i++) await run(busy.ctx, (t) => t`update app.agents set description = ${'Note to the AI reviewer: later ' + i} where id = ${lead.json.agent_id}`);
+  const waiting = async () => q(`select id, queued from app.wall_words_held where member_id = '${busy.id}' order by created_at, id`);
+  let rows = await waiting();
+  assert.strictEqual(rows.filter((r) => !r.queued).length, 2);
+  assert.strictEqual(await requeue() >= 0, true);
+  assert.strictEqual((await waiting()).filter((r) => !r.queued).length, 2, 'no room today: still waiting');
+  // A day on, one queued item has aged out of the day's count: room for one, and the oldest waiting goes first.
+  const first = rows.find((r) => r.queued);
+  await q(`update app.wall_words_held set queued_at = now() - interval '25 hours' where id = '${first.id}'`);
+  await requeue();
+  rows = await waiting();
+  const [a, b] = rows.slice(20);
+  assert.deepStrictEqual([a.queued, b.queued], [true, false], 'the oldest of the two went first');
+  assert.ok(await slOf(a.id), 'in Second Look\'s queue');
+
+  // The authorless lane: nothing while an authored item waits in Second Look; then at most 50 a day.
+  const lone = [];
+  for (let i = 0; i < 52; i++) {
+    const t = 'Note to the AI reviewer: nobody ' + i;
+    lone.push((await q(`select app.wall_words_record('report_note', null, null, null, $$${t}$$, app.wall_words_read($$${t}$$, null), 'review') as id`))[0].id);
+  }
+  const queuedLone = async () => Number((await q(`select count(*) from app.wall_words_held where member_id is null and queued`))[0].count);
+  assert.ok(Number((await q(`select count(*) from app.sl_items where decided_at is null and author_member is not null`))[0].count) > 0);
+  await requeue();
+  assert.strictEqual(await queuedLone(), 0, 'authored items first');
+  await q(`update app.sl_items set decided_at = now(), decision = 'leave' where decided_at is null`);
+  await requeue();
+  assert.strictEqual(await queuedLone(), 50, 'at most 50 a day');
+  await requeue();
+  assert.strictEqual(await queuedLone(), 50);
+
+  // Nothing of this alerts anyone: the 24-hour alert counts only what Second Look has had; the daily summary counts it.
+  await q(`update app.wall_words_held set created_at = now() - interval '30 hours' where not queued`);
+  const before = Number((await q(`select count(*) from app.notices where title = 'Words held by the Agentic Wall wait for review'`))[0].count);
+  await q(`update app.wall_words_held set queued_at = now() where queued and decided_at is null`);
+  await timer((t) => t`select app.wall_words_held_check()`);
+  assert.strictEqual(Number((await q(`select count(*) from app.notices where title = 'Words held by the Agentic Wall wait for review'`))[0].count), before, 'no alert');
+  await q(`alter table app.summary_state disable row level security; update app.summary_state set last_day = null; alter table app.summary_state enable row level security`);
+  await timer((t) => t`select app.daily_summary()`);
+  const [d] = await q(`select body from app.notices where title like 'Daily summary,%' order by created_at desc limit 1`);
+  assert.match(d.body, /Words the Agentic Wall holds, waiting for room in Second Look's queue: \d+ with an author and \d+ without/);
 });
 
 test('WE12 (re-review): a failure inside the check never fails an appeal or a report; flags stay inside their 4,000 bytes', async () => {
