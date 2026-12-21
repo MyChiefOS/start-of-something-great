@@ -39,9 +39,10 @@ test('AF3: package.json may change only in its dependency versions', () => {
 test('AF4: the workflows merge only through the guard, after the required checks, and roll back once', () => {
   const gate = fs.readFileSync('.github/workflows/heal-gate.yml', 'utf8');
   assert.match(gate, /node scripts\/autofix-guard\.js/);
-  assert.match(gate, /--match-head-commit "\$sha"/, 'merges only the commit it tested');
+  assert.match(gate, /sha:\$sha/, 'merges only the commit it tested, by the merge endpoint\'s sha');
+  assert.match(gate, /\[ "\$sha" != "\$TESTED_SHA" \]/, 'and only the commit the test job ran');
   assert.match(gate, /check-runs\?check_name=checks/, 'waits for the required checks');
-  assert.ok(gate.indexOf('autofix-guard') < gate.indexOf('gh pr merge'), 'the guard before the merge');
+  assert.ok(gate.indexOf('autofix-guard') < gate.indexOf('pulls/$n/merge'), 'the guard before the merge');
   assert.doesNotMatch(gate, /--admin/, 'never bypasses the rules on main');
   const verify = fs.readFileSync('.github/workflows/heal-verify.yml', 'utf8');
   assert.match(verify, /startsWith\(github\.event\.head_commit\.message, 'Automatic fix '\)/);
@@ -248,8 +249,10 @@ test('AF16: fixes are committed through GitHub\'s API (signed), list their commi
 test('AF17: a fix the CodeQL proof refuses is closed, so its finding goes back into the rotation (#206, Dec 20)', () => {
   const g2 = fs.readFileSync('.github/workflows/heal-gate.yml', 'utf8');
   const i = g2.indexOf('node scripts/codeql-proof.js');
-  assert.ok(i > 0 && g2.indexOf('gh pr close "$n"', i) > i, 'closed on a failed proof');
-  assert.ok(g2.indexOf('gh pr close "$n"', i) < g2.indexOf('gh pr merge'), 'and never merged');
+  // Since Dec 21 the gate's last step closes on any failure; a refused proof fails the merge step before it merges.
+  assert.ok(i > 0 && g2.indexOf('fail proof "$(cat "$RUNNER_TEMP/proof.txt")"', i) > i, 'a failed proof fails the step');
+  assert.ok(g2.indexOf('fail proof', i) < g2.indexOf('gh pr merge'), 'and never merges');
+  assert.ok(g2.indexOf('gh pr close "$n"') > g2.indexOf('gh pr merge'), 'the last step closes it');
 });
 
 // Fix quality (Dec 20: #201 and #206 were refused by the CodeQL proof because the patch left the weakness in).
@@ -412,7 +415,8 @@ test('AF21: the CodeQL proof names what is still flagged, the gate puts it in it
   assert.strictEqual(proof.flagged(b, ['api/none.js']), '');
   assert.ok(proof.flagged(Array.from({ length: 20 }, () => b[0]), ['tools/design/build.js']).length <= 'still flagged: '.length + 400);
   const gate = fs.readFileSync('.github/workflows/heal-gate.yml', 'utf8');
-  assert.match(gate, /gh pr close "\$n" --repo "\$GITHUB_REPOSITORY" --comment "Closed by the Heal gate: \$\(cat "\$RUNNER_TEMP\/proof\.txt"\)/, 'the comment heal-patch.js reads');
+  assert.match(gate, /gh pr close "\$n" --repo "\$GITHUB_REPOSITORY" --comment "\$\(jq -r \.comment "\$RUNNER_TEMP\/verdict\.json"\)"/, 'the comment heal-patch.js reads');
+  assert.match(require('../scripts/heal-verdict').gateVerdict({ merge: { outcome: 'failure' } }, require('os').tmpdir() + '/none-' + process.pid).reason, /^Merge failed/);
   const y = fs.readFileSync('.github/workflows/heal-code.yml', 'utf8');
   assert.match(y, /round \\\(\.rounds \/\/ 1\) of 3/);
   assert.match(y, /An earlier fix was refused/);
@@ -446,4 +450,226 @@ test('AF22: one deadline for the whole Heal code job: no round starts after it, 
   assert.match(yml, /export HEAL_DEADLINE=\$\(\( \(\$\(date \+%s\) \+ 40 \* 60\) \* 1000 \)\)/);
   assert.ok(yml.indexOf('export HEAL_DEADLINE') < yml.indexOf('for id in $(cat "$RUNNER_TEMP/order.txt")'));
   assert.match(yml, /-lt "\$HEAL_DEADLINE" \] \|\| \{ echo "out of time: the rest wait for the next run"; break; \}/);
+});
+
+// Dec 21: the fix PRs piled up (#203, #205, #208, #213, #214, #215): the gate closed a fix only when the CodeQL proof
+// refused it. Now any failure closes it with what failed, a flake gets one more run, and Heal code sweeps the queue.
+const hv = require('../scripts/heal-verdict');
+const hq = require('../scripts/heal-queue');
+const TS = '2026-12-20T23:09:27.1234567Z ';
+// As the logs showed them (job 156418389251 for #214; 156380556726, the checks for #208).
+const LOG_HASH = [TS + '# Subtest: the witness workflow', TS + 'ok 1079 - the witness workflow', TS + '  ---',
+  TS + 'not ok 1080 - /security publishes where the key is read, the witness, the verifier’s hashes as they are, and no claim the code doesn’t bear out',
+  TS + '  ---', TS + '  duration_ms: 1.25213', TS + "  type: 'test'", TS + "  location: '/home/runner/work/x/test/public-log.test.js:262:1'",
+  TS + "  failureType: 'testCodeFailure'", TS + "  error: 'verifier/lib.js’s SHA-256 is the published one (rebuild with tools/design/build.js)'",
+  TS + "  code: 'ERR_ASSERTION'", TS + '  stack: |-', TS + '    TestContext.<anonymous> (test/public-log.test.js:268:12)', TS + '  ...',
+  TS + '# Subtest: the command line', TS + 'ok 1082 - the command line', TS + '# tests 1773', TS + '# fail 1'].join('\n');
+const LOG_PGDUMP = ['E: Failed to fetch https://packages.microsoft.com/ubuntu/24.04/prod/dists/noble/InRelease  403  Forbidden',
+  'not ok 1154 - a live database with rows restores into a throwaway one: every table’s count matches, and the check passes', '  ---',
+  "  error: 'pg_dump 16 is older than the database (17); install postgresql-client-17'", "  code: 'ERR_TEST_FAILURE'", '  ...',
+  'not ok 1155 - a restore that comes out short is reported as a failure, never as a pass', '  ---', '  error: |-',
+  '    The input did not match the regular expression /the restored copy differs/. Input:', '    ', "    'Error: pg_dump 16 is older than the database (17); install postgresql-client-17'",
+  "  code: 'ERR_ASSERTION'", '  ...'].join('\n');
+const LOG_MERGE = ['X Pull request MyChiefOS/start-of-something-great#213 is not mergeable: the base branch policy prohibits the merge.',
+  'To have the pull request merged after all the requirements have been met, add the `--auto` flag.'].join('\n');
+const tmp = (files) => { const d = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'hv-')); for (const [f, c] of Object.entries(files)) fs.writeFileSync(d + '/' + f, c); return d; };
+
+test('AF23: any failure closes the fix: "Closed by the Heal gate:", the failing test and its error, under 500 characters, which the writer reads next time', async () => {
+  const v = hv.gateVerdict({ install: { outcome: 'success' }, full: { outcome: 'failure' }, assurance: { outcome: 'success' } }, tmp({ 'full.log': LOG_HASH }));
+  assert.strictEqual(v.action, 'close');
+  assert.ok(v.comment.startsWith('Closed by the Heal gate: Full suite failed: not ok - /security publishes where the key is read'), v.comment);
+  assert.match(v.comment, /\(verifier\/lib\.js’s SHA-256 is the published one \(rebuild with tools\/design\/build\.js\)\)/);
+  assert.ok(v.comment.length <= 500);
+  // Long names and errors are cut, never the prefix or the suffix heal-patch.js strips.
+  const huge = 'not ok 1 - ' + 'n'.repeat(900) + "\n  ---\n  error: '" + 'e'.repeat(900) + "'\n  ...";
+  const c = hv.gateVerdict({ assurance: { outcome: 'failure' } }, tmp({ 'assurance.log': huge })).comment;
+  assert.ok(c.length <= 500 && c.startsWith(hv.PREFIX) && c.endsWith(hv.SUFFIX), c.length);
+  // Install, the corpus, the regression tests, a refused CodeQL proof: each closes, naming what failed.
+  assert.match(hv.gateVerdict({ corpus: { outcome: 'failure' } }, tmp({ 'corpus.log': 'draft hf-1 matched 3 honest posts\n##[error]Process completed with exit code 1.' })).comment, /^Closed by the Heal gate: Honest corpus failed: draft hf-1 matched 3 honest posts/);
+  const proof = hv.gateVerdict({ merge: { outcome: 'failure' } }, tmp({ 'merge-kind': 'proof\n', 'merge.log': 'CodeQL proof failed: not fewer alerts in the changed files (main 1, the fix 1)' }));
+  assert.deepStrictEqual([proof.action, proof.reason], ['close', 'CodeQL proof failed: not fewer alerts in the changed files (main 1, the fix 1)']);
+  // The writer gets it back on the next try (scripts/heal-patch.js previousRefusal), whole.
+  const fetchImpl = async (url) => ({ ok: true, json: async () => (url.includes('/pulls?') ? [{ number: 214, head: { ref: 'heal/code-codeql-21' } }]
+    : [{ user: { login: 'github-actions[bot]' }, created_at: '2026-12-21T01:00:00Z', body: v.comment }]) });
+  assert.strictEqual(await hp.previousRefusal('codeql-21', { fetchImpl, repo: 'MyChiefOS/start-of-something-great', token: 't' }), v.reason);
+});
+
+test('AF24: a flake (runner, network, package mirror) gets one more run, not a close; a second one closes', () => {
+  // #208: the checks' restore tests failed only because apt's mirror refused and pg_dump 17 was never installed.
+  const a = hv.analyze(LOG_PGDUMP, 'checks');
+  assert.deepStrictEqual([a.flake, a.policy], [true, false]);
+  assert.match(a.reason, /^Checks failed: not ok - a live database with rows restores .*pg_dump 16 is older than the database \(17\).* and 1 more$/);
+  const steps = { full: { outcome: 'failure' } };
+  assert.strictEqual(hv.gateVerdict(steps, tmp({ 'full.log': LOG_PGDUMP }), 1).action, 'rerun');
+  const twice = hv.gateVerdict(steps, tmp({ 'full.log': LOG_PGDUMP }), 2);
+  assert.strictEqual(twice.action, 'close');
+  assert.match(twice.comment, /^Closed by the Heal gate: failed twice; the second time: Full suite failed: not ok - a live database/);
+  // An install step that lost the network, or no failed step at all (the runner): a flake.
+  assert.strictEqual(hv.gateVerdict({ install: { outcome: 'failure' } }, tmp({ 'install.log': 'npm error code ECONNRESET\nnpm error network aborted' })).action, 'rerun');
+  assert.strictEqual(hv.gateVerdict({}, tmp({})).action, 'rerun');
+  assert.strictEqual(hv.gateVerdict({}, tmp({}), 2).action, 'close');
+  // A checks failure after the gate already ran them once more, a CodeQL run that failed twice, a timeout: as marked.
+  assert.strictEqual(hv.gateVerdict({ merge: { outcome: 'failure' } }, tmp({ 'merge-kind': 'checks-retried', 'merge.log': LOG_PGDUMP })).action, 'close');
+  assert.strictEqual(hv.gateVerdict({ merge: { outcome: 'failure' } }, tmp({ 'merge-kind': 'checks', 'merge.log': LOG_PGDUMP })).action, 'rerun');
+  assert.strictEqual(hv.gateVerdict({ merge: { outcome: 'failure' } }, tmp({ 'merge-kind': 'timeout', 'merge.log': 'checks did not finish in 40 minutes' })).action, 'rerun');
+  // A network word printed by a passing test does not hide a real failure; a real failure beside a flaky one is real.
+  const mixed = 'ok 3 - retries on ECONNRESET\n' + LOG_HASH + '\n' + LOG_PGDUMP;
+  assert.deepStrictEqual([hv.analyze(mixed, 'full').flake, /verifier\/lib\.js/.test(hv.analyze(mixed, 'full').reason)], [false, true]);
+  assert.strictEqual(hv.analyze('not ok 1 - x\n  ---\n  error: \'expected 2, got 3\'\n  ...', 'full').flake, false);
+});
+
+test('AF25: GitHub refusing the merge of a fix that passed everything (#213) is held and said, not closed as the fix\'s fault', () => {
+  const v = hv.gateVerdict({ full: { outcome: 'success' }, merge: { outcome: 'failure' } }, tmp({ 'merge-kind': 'merge', 'merge.log': LOG_MERGE }));
+  assert.deepStrictEqual([v.action, v.comment], ['hold', null]);
+  assert.match(v.reason, /^GitHub refused the merge: X Pull request .*#213 is not mergeable: the base branch policy prohibits the merge\./);
+  // Only the merge step's own refusal counts: the same words in a test's output are not a policy.
+  assert.strictEqual(hv.analyze(LOG_MERGE, 'full').policy, false);
+});
+
+test('AF26: the gate closes on any failure through the verdict, keeps each step\'s log, reruns the checks and CodeQL once, and only in this repository', () => {
+  const y = fs.readFileSync('.github/workflows/heal-gate.yml', 'utf8');
+  assert.match(y, /^ {4}if: github\.repository_id == 1418125608 && \(startsWith\(github\.head_ref, 'heal\/'\)/m, 'the repository_id guard');
+  assert.match(y, /defaults:\n {6}run:\n {8}shell: bash/, 'pipefail: a step piped through tee still fails');
+  for (const id of ['install', 'full', 'assurance', 'corpus']) assert.match(y, new RegExp('id: ' + id + '\\n[\\s\\S]*?tee "\\$RUNNER_TEMP/' + id + '\\.log"'), id);
+  for (const id of ['pgtools', 'regression']) assert.match(y, new RegExp('id: ' + id + '\\n[\\s\\S]*?exec > >\\(tee "\\$RUNNER_TEMP/' + id + '\\.log"\\) 2>&1'), id);
+  const last = y.slice(y.indexOf('- name: Close the fix on a failure; run the gate once more on a flake'));
+  assert.ok(last.length > 100 && y.indexOf('pulls/$n/merge') < y.indexOf('- name: Close the fix on a failure'), 'the last step');
+  assert.match(last, /^ {8}if: always\(\) && \(needs\.test\.result == 'failure' \|\| steps\.merge\.outcome == 'failure'\)$/m);
+  assert.match(last, /STEPS_DECIDE: \$\{\{ toJSON\(steps\) \}\}/);
+  assert.match(last, /STEPS_TEST: \$\{\{ needs\.test\.outputs\.steps \}\}/, 'both jobs\' steps reach the verdict');
+  assert.match(last, /RUNS="\$runs" node scripts\/heal-verdict\.js gate/);
+  assert.match(last, /actions\/workflows\/heal-gate\.yml\/runs\?event=workflow_dispatch&head_sha=/, 'counts its own runs on the commit');
+  assert.match(last, /rerun\) gh workflow run heal-gate\.yml --repo "\$GITHUB_REPOSITORY" --ref "\$BRANCH"/);
+  assert.match(last, /hold\) gh pr comment "\$n"/);
+  // A person's PR labelled "heal" is never closed: only the workflows' own heal/ branches, before any verdict.
+  assert.match(last, /case "\$who" in "app\/github-actions heal\/"\*" false"\|"github-actions\[bot\] heal\/"\*" false"/);
+  assert.match(last, /\*\) echo "not the system's own fix \(\$who\): back to draft, not closed"; gh pr ready "\$n" --undo/);
+  assert.ok(last.indexOf('case "$who"') < last.indexOf('node scripts/heal-verdict.js gate') && last.indexOf('case "$who"') < last.indexOf('gh pr close'));
+  assert.strictEqual((y.match(/ready "\$n" --undo/g) || []).length, 1, 'draft only for a person\'s PR');
+  assert.match(y, /node scripts\/heal-verdict\.js log checks "\$RUNNER_TEMP\/merge\.log" \| jq -r \.flake\)" = true \]/);
+  assert.match(y, /if \[ "\$attempt" = 1 \] && .*\n.*gh run rerun "\$run" --failed/);
+  assert.match(y, /completed:\*:\*:1\)\n[^\n]*\n[^\n]*gh run rerun "\$\(echo "\$c" \| cut -d: -f3\)" --failed/, 'CodeQL\'s own failure: once more');
+  assert.match(y, /> "\$RUNNER_TEMP\/merge\.log" 2>&1; then\n {12}cat "\$RUNNER_TEMP\/merge\.log"; fail merge ""/, 'the merge refusal is kept');
+  for (const line of y.split('\n').filter((l) => /uses: /.test(l))) assert.match(line, /@[0-9a-f]{40} # v/, line.trim());
+  assert.match(y, /^permissions:\n {2}contents: read\n {2}pull-requests: write\n/m);
+});
+
+const H = (o = {}) => ({ number: 214, title: 'Fix js/user-controlled-bypass in verifier/lib.js', created_at: '2026-12-20T22:52:21Z', user: { login: 'github-actions[bot]' },
+  base: { ref: 'main' }, head: { ref: 'heal/code-codeql-21', sha: 'a'.repeat(40), repo: { full_name: 'MyChiefOS/start-of-something-great' } }, ...o });
+const NOW = Date.parse('2026-12-21T01:00:00Z');
+const done = (conclusion, updated_at = '2026-12-20T23:09:27Z') => ({ status: 'completed', conclusion, updated_at });
+
+test('AF27: the sweep: a failed fix closes, a cancelled or flaked run gets one more, a held one waits, and nothing stalls past 24 hours', () => {
+  const real = { flake: false, policy: false, reason: 'Full suite failed: not ok - x (y)' };
+  assert.deepStrictEqual(hq.decide({ pr: H(), gate: done('failure'), gateRuns: 1, verdict: real, now: NOW }), { action: 'close', reason: real.reason });
+  assert.strictEqual(hq.decide({ pr: H(), gate: done('failure', '2026-12-21T00:55:00Z'), gateRuns: 1, verdict: real, now: NOW }).action, 'wait', 'the gate closes its own first');
+  assert.strictEqual(hq.decide({ pr: H(), gate: { status: 'in_progress' }, now: NOW + 3 * hq.DAY }).action, 'wait', 'a run in progress is progress');
+  assert.strictEqual(hq.decide({ pr: H(), gate: done('success'), checks: { status: 'queued' }, now: NOW }).action, 'wait');
+  for (const c of ['cancelled', 'timed_out']) {
+    assert.strictEqual(hq.decide({ pr: H(), gate: done(c), gateRuns: 1, now: NOW }).action, 'rerun', c);
+    assert.match(hq.decide({ pr: H(), gate: done(c), gateRuns: 2, now: NOW }).reason, /^failed twice/, c);
+  }
+  const flake = { flake: true, policy: false, reason: 'Checks failed: pg_dump' };
+  assert.strictEqual(hq.decide({ pr: H(), gate: done('failure'), gateRuns: 1, verdict: flake, now: NOW }).action, 'rerun');
+  assert.strictEqual(hq.decide({ pr: H(), gate: done('failure'), gateRuns: 2, verdict: flake, now: NOW }).action, 'close');
+  const policy = { flake: false, policy: true, reason: 'GitHub refused the merge: ...' };
+  assert.strictEqual(hq.decide({ pr: H(), gate: done('failure'), gateRuns: 1, verdict: policy, now: NOW }).action, 'hold');
+  const stale = hq.decide({ pr: H(), headDate: '2026-12-20T22:50:00Z', gate: done('failure'), gateRuns: 1, verdict: policy, now: Date.parse('2026-12-21T23:10:00Z') });
+  assert.deepStrictEqual([stale.action, /^open more than 24 hours with no progress \(last activity 2026-12-20T23:09Z\); last result: GitHub refused/.test(stale.reason)], ['close', true]);
+  assert.ok(hv.comment(stale.reason).length <= 500);
+  assert.strictEqual(hq.decide({ pr: H(), now: Date.parse('2026-12-20T23:00:00Z') }).action, 'wait', 'just opened');
+  assert.strictEqual(hq.decide({ pr: H(), now: NOW }).action, 'rerun', 'no gate run at all');
+  // Only this repository's own heal pull requests, opened by its workflows, into main.
+  assert.ok(hq.isHeal(H(), 'MyChiefOS/start-of-something-great'));
+  for (const o of [{ user: { login: 'someone' } }, { head: { ...H().head, ref: 'feature/x' } }, { head: { ...H().head, repo: { full_name: 'fork/start-of-something-great' } } },
+    { base: { ref: 'release' } }, { head: { ...H().head, ref: 'heal/../main' } }]) assert.ok(!hq.isHeal(H(o), 'MyChiefOS/start-of-something-great'), JSON.stringify(o));
+});
+
+test('AF28: no second fix for a finding with one open, nor for the same rule in the same file (#214 and #215)', () => {
+  const fixable = [{ id: 'codeql-21', rule: 'js/user-controlled-bypass', path: 'verifier/lib.js' }, { id: 'codeql-22', rule: 'js/user-controlled-bypass', path: 'verifier/lib.js' },
+    { id: 'codeql-23', rule: 'js/xss', path: 'verifier/lib.js' }, { id: 'codeql-15', rule: 'js/file-system-race', path: 'tools/design/build.js' }, { id: 'semgrep-ab12', rule: 'x', path: 'api/a.js' }];
+  assert.deepStrictEqual(hq.filterFindings(fixable, [H()]), ['codeql-23', 'codeql-15', 'semgrep-ab12']);
+  assert.deepStrictEqual(hq.filterFindings(fixable, [H({ title: 'Fix js/file-system-race in tools/design/build.js', head: { ref: 'heal/code-codeql-13' } })]), ['codeql-21', 'codeql-22', 'codeql-23', 'semgrep-ab12']);
+  assert.deepStrictEqual(hq.filterFindings(fixable, []), fixable.map((f) => f.id));
+  assert.deepStrictEqual(hq.parseTitle('Fix js/x in api/a.js'), { rule: 'js/x', path: 'api/a.js' });
+  assert.strictEqual(hq.parseTitle('Automatic fix'), null);
+  const y = fs.readFileSync('.github/workflows/heal-code.yml', 'utf8');
+  assert.ok(y.indexOf('node scripts/heal-queue.js sweep > "$RUNNER_TEMP/open.json"') > 0 && y.indexOf('heal-queue.js sweep') < y.indexOf('List the open weaknesses'), 'the sweep runs first');
+  assert.match(y, /node scripts\/heal-queue\.js filter "\$RUNNER_TEMP\/findings\.json" "\$RUNNER_TEMP\/open\.json" \| awk/);
+  assert.doesNotMatch(y, /index\(open, " heal\/code-"/, 'the old id-only check is gone');
+  assert.match(y, /if: github\.repository_id == 1418125608 && github\.ref == 'refs\/heads\/main'/);
+});
+
+test('AF29: the sweep on the queue as it stood on Dec 21 closes the failed fixes with their reasons, reruns the flake, holds #213', () => {
+  const repo = 'MyChiefOS/start-of-something-great';
+  const prs = [H({ number: 215, head: { ...H().head, ref: 'heal/code-codeql-22', sha: 'f'.repeat(40) } }), H(),
+    H({ number: 213, title: 'Fix js/file-system-race in tools/design/build.js', head: { ...H().head, ref: 'heal/code-codeql-15', sha: 'd'.repeat(40) } }),
+    H({ number: 208, title: 'Fix js/file-system-race in tools/design/build.js', head: { ...H().head, ref: 'heal/code-codeql-13', sha: 'c'.repeat(40) } }),
+    H({ number: 99, user: { login: 'MyChiefOS' }, head: { ...H().head, ref: 'heal/by-hand' } })];
+  const run = (id, conclusion) => ({ id, status: 'completed', conclusion, created_at: '2026-12-20T23:00:00Z', updated_at: '2026-12-20T23:10:00Z' });
+  const byShaGate = { f: run(1, 'failure'), a: run(2, 'failure'), d: run(3, 'failure'), c: run(4, 'failure') };
+  const byShaChecks = { f: run(11, 'failure'), a: run(12, 'failure'), d: run(13, 'success'), c: run(14, 'failure') };
+  const logs = { 11: LOG_HASH, 12: LOG_HASH, 3: LOG_MERGE, 14: LOG_PGDUMP };
+  const api = (p) => {
+    if (p.startsWith('repos/' + repo + '/pulls?')) return prs;
+    let m = /workflows\/(heal-gate|checks)\.yml\/runs\?event=workflow_dispatch&head_sha=(.)/.exec(p);
+    if (m) { const r = (m[1] === 'checks' ? byShaChecks : byShaGate)[m[2]]; return { workflow_runs: r ? [r] : [] }; }
+    if (/\/commits\/[0-9a-f]{40}$/.test(p)) return { commit: { committer: { date: '2026-12-20T22:50:00Z' } } };
+    m = /actions\/runs\/(\d+)\/jobs/.exec(p);
+    if (m) return { jobs: [{ id: Number(m[1]), conclusion: 'failure', steps: [{ name: Number(m[1]) === 3 ? 'Merge the fix (every check passed)' : 'Full suite', conclusion: 'failure' }] }] };
+    throw new Error('unexpected ' + p);
+  };
+  const raw = (p) => logs[/actions\/jobs\/(\d+)\/logs/.exec(p)[1]] || '';
+  const acts = [];
+  const open = hq.sweep({ repo, now: NOW, api, raw, log: () => {}, act: { close: (r, n, b) => acts.push(['close', n, b]), rerun: (r, ref) => acts.push(['rerun', ref]) } });
+  assert.deepStrictEqual(acts.map((a) => a.slice(0, 2)), [['close', 215], ['close', 214], ['rerun', 'heal/code-codeql-13']]);
+  for (const [, , body] of acts.filter((a) => a[0] === 'close')) {
+    assert.ok(body.startsWith('Closed by the Heal gate: Checks failed: not ok - /security publishes') && body.length <= 500, body);
+  }
+  assert.deepStrictEqual(open.map((p) => p.number), [213, 208], 'held and rerun stay open; a person\'s PR is never touched or listed');
+  // A day later with nothing new, the held one closes too.
+  const later = [];
+  hq.sweep({ repo, now: Date.parse('2026-12-22T00:00:00Z'), api, raw, log: () => {}, act: { close: (r, n) => later.push(n), rerun: () => {} } });
+  assert.deepStrictEqual(later, [215, 214, 213, 208]);
+});
+
+test('AF30: a failing API call can no longer keep a stale fix open: the 24-hour rule is read from the pull request first', () => {
+  const repo = 'MyChiefOS/start-of-something-great';
+  const pr = (n, at) => ({ number: n, title: 'Automatic fix (codeql-9)', created_at: at, updated_at: at, head: { ref: 'heal/code-codeql-9', sha: 'f'.repeat(40), repo: { full_name: repo } },
+    user: { login: 'github-actions[bot]' }, base: { ref: 'main' } });
+  const NOW = Date.parse('2026-12-21T12:00:00Z');
+  // Every call after the pull request list throws, as a GitHub outage or a rate limit would.
+  const api = (p) => { if (/\/pulls\?/.test(p)) return [pr(300, '2026-12-19T00:00:00Z'), pr(301, '2026-12-21T11:00:00Z')]; throw new Error('503 Service Unavailable'); };
+  const acts = [];
+  const open = hq.sweep({ repo, now: NOW, api, raw: () => '', log: () => {}, act: { close: (r, n, b) => acts.push([n, b]), rerun: () => {} } });
+  assert.deepStrictEqual(acts.map((a) => a[0]), [300], 'the one open more than 24 hours closes; the fresh one waits');
+  assert.ok(acts[0][1].startsWith('Closed by the Heal gate: '), acts[0][1]);
+  assert.deepStrictEqual(open.map((p) => p.number), [301]);
+  // staleBy itself: on the pull request alone, nothing else.
+  assert.strictEqual(hq.staleBy({ pr: pr(1, '2026-12-21T11:00:00Z'), now: NOW }), null);
+  assert.strictEqual(hq.staleBy({ pr: pr(1, '2026-12-19T00:00:00Z'), now: NOW }).action, 'close');
+});
+
+test('AF31: the Heal gate runs the fix\'s code with a read-only token, and decides from main\'s scripts', () => {
+  const y = require('fs').readFileSync('.github/workflows/heal-gate.yml', 'utf8');
+  const jobs = y.split('\njobs:\n')[1];
+  assert.ok(/\n  test:\n/.test(jobs) && /\n  decide:\n/.test(jobs), 'two jobs');
+  const test = jobs.slice(jobs.indexOf('\n  test:\n'), jobs.indexOf('\n  decide:\n'));
+  const decide = jobs.slice(jobs.indexOf('\n  decide:\n'));
+  // The job that runs the fix's own code can only read, and holds no write permission of any kind.
+  assert.match(test, /permissions:\n      contents: read\n/);
+  assert.ok(!/write/.test(test.slice(0, test.indexOf('steps:'))), 'the test job has no write permission');
+  assert.ok(!/GH_TOKEN|secrets\./.test(test), 'the test job is never given a token');
+  // The job that holds the token never checks out the fix: it reads main's scripts.
+  assert.match(decide, /needs: test\n/);
+  assert.match(decide, /actions\/checkout@[0-9a-f]{40}[^\n]*\n        with:\n          ref: main\b/);
+  assert.ok(!/head_ref \|\| github\.ref_name }}\n        with:\n          ref:/.test(decide));
+  assert.match(decide, /contents: write/);
+  // GitHub's own merge endpoint, so a refusal names the rule (#213); a branch name is encoded in a query.
+  assert.match(decide, /gh api -X PUT "repos\/\$GITHUB_REPOSITORY\/pulls\/\$n\/merge"/);
+  assert.ok(!decide.split('\n').some((l) => /gh pr merge/.test(l) && !/^\s*#/.test(l)), 'not gh pr merge');
+  assert.match(decide, /branch=\$\(enc "\$BRANCH"\)/);
+  assert.ok(!/branch=\$BRANCH/.test(decide), 'the branch is encoded wherever it goes in a query');
+  // One run per pull request, whichever event started it.
+  assert.match(y, /group: heal-gate-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref_name \}\}/);
 });
