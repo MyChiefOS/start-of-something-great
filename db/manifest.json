@@ -479,6 +479,10 @@
     {
       "version": "120_agent_holds",
       "sha256": "4a0d53bac2a5aa389211735b541fecc9d87ec9f80bba024841c9cf3e242dd5f4"
+    },
+    {
+      "version": "121_member_levels",
+      "sha256": "8f385266edea6879f3a8d4dd3b2922ca88152f948a4d7bc7a86aef930d959f90"
     }
   ]
 }
