@@ -238,7 +238,9 @@ test('WOP4d: Second Look releases (clear) or removes (reject) a held post; leave
   const [{ n }] = await timer((t) => t`select app.wall_post_held_check() as n`);
   assert.ok(n >= 1);
   await timer((t) => t`select app.wall_post_held_check()`);
-  assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'wall:held:%'`))[0].n, 1);
+  // 122: kept once a day for the daily summary (ACTIVE-DEFENSE.md item 3), not sent on its own.
+  assert.strictEqual((await q(`select periods from app.notice_conditions where cond_key = 'wall:held'`))[0].periods, 1);
+  assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'wall:held:%'`))[0].n, 0);
   // A person releases it from the review queue as usual.
   await q(`update app.posts set status = 'live' where id = '${c.id}'`).catch(() => {});
 });

@@ -95,6 +95,8 @@ async function handle(req, res, run, { now = Date.now, oidc = null, fetchImpl } 
   try {
     await run({ actor: 'anon' }, (t) => t`select app.daily_summary()`);
   } catch { /* logs nothing (027); before 060 is applied the function isn't there */ }
+  // 122: a repeating condition not seen for one and a half periods clears, with one notice. Its own transaction.
+  try { await run({ actor: 'anon' }, (t) => t`select app.notice_sweep()`); } catch { /* logs nothing (027) */ }
   // Review oversight (041): the 5% sample of low-risk posts for Second Look to re-read, and the alerts to Aaron (in-app,
   // once a day each while they hold). The database runs it at most once every 10 minutes, in its own transaction; a
   // failure here changes nothing else and this reply stays the same.

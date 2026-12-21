@@ -855,6 +855,11 @@ const DEFINERS = {
   'app.agent_hold_post(uuid)': { owner: 'dog_jevs', callers: 'dog_owner' },
   'app.agent_hold_queue(uuid)': { owner: 'dog_owner', callers: '' },
   'app.agent_hold_brief(uuid)': { owner: 'dog_owner', callers: 'dog_app' },
+  // 122: notices are signal only. The inbox's trigger (it reads the rules and conditions), the
+  // sweep that clears a condition not seen for a period and a half (the timer's entry point, and its core for the trigger).
+  'app.notices_signal()': { owner: 'dog_work', callers: 'dog_owner' },
+  'app.notice_sweep_core()': { owner: 'dog_work', callers: '' },
+  'app.notice_sweep()': { owner: 'dog_work', callers: 'dog_app' },
   // 115: the blue team's model (the site's timer reads and records), and the CSO's containment (its role calls it).
   'app.blue_team_claim(integer)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.blue_team_record(uuid, text, text, text)': { owner: 'dog_owner', callers: 'dog_app' },

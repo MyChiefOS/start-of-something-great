@@ -372,6 +372,9 @@ test.before(async () => {
   await q(`insert into app.model_failovers (role, used, tried) values ('cso', 'mistral/ministral-14b', '[{"model":"x/y","why":"gateway 403"}]')`);
   // (app.oversight_backups is filled by 100 itself.)
   await q(`insert into app.wiki_feed_counts (source, entries) values ('feodo', 1)`);
+  // 122: a repeating condition and a source's status (system names and counts, no member's words).
+  await q(`insert into app.notice_conditions (cond_key, treatment, period, title, last_stamp) values ('fixture:x', 'condition', interval '1 day', 'fixture', '2026-12-20')`);
+  await q(`insert into app.source_status (source, kind, state) values ('fixture', 'feed', 'ok')`);
   await q(`insert into app.wall_failopens (why) values ('error')`);
   await q(`insert into app.wall_failopen_items (kind, ref, why) values ('post', gen_random_uuid(), 'error')`);
   // 101, reviewer trust: a bench run and its item, a second reading, a pin and its event, an outcome, a watch entry and a

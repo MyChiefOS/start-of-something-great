@@ -639,6 +639,20 @@ constraint app.model_failovers model_failovers_pkey PRIMARY KEY (id)
 constraint app.model_failovers model_failovers_role_check CHECK ((((char_length(role) >= 2) AND (char_length(role) <= 40)) AND (role ~ '^[a-z_]+$'::text)))
 constraint app.model_failovers model_failovers_tried_check CHECK (((jsonb_typeof(tried) = 'array'::text) AND ((jsonb_array_length(tried) >= 1) AND (jsonb_array_length(tried) <= 5)) AND (octet_length((tried)::text) <= 2000)))
 constraint app.model_failovers model_failovers_used_check CHECK ((char_length(used) <= 80))
+constraint app.notice_conditions notice_conditions_cond_key_check CHECK (((char_length(cond_key) >= 1) AND (char_length(cond_key) <= 160)))
+constraint app.notice_conditions notice_conditions_cond_key_key UNIQUE (cond_key)
+constraint app.notice_conditions notice_conditions_last_body_check CHECK ((char_length(last_body) <= 2000))
+constraint app.notice_conditions notice_conditions_last_sent_check CHECK ((char_length(last_sent) <= 160))
+constraint app.notice_conditions notice_conditions_last_stamp_check CHECK (((char_length(last_stamp) >= 1) AND (char_length(last_stamp) <= 160)))
+constraint app.notice_conditions notice_conditions_link_check CHECK ((char_length(link) <= 200))
+constraint app.notice_conditions notice_conditions_pkey PRIMARY KEY (id)
+constraint app.notice_conditions notice_conditions_title_check CHECK (((char_length(title) >= 1) AND (char_length(title) <= 120)))
+constraint app.notice_conditions notice_conditions_treatment_check CHECK ((treatment = ANY (ARRAY['condition'::text, 'digest'::text])))
+constraint app.notice_rules notice_rules_pkey PRIMARY KEY (id)
+constraint app.notice_rules notice_rules_prefix_check CHECK ((((char_length(prefix) >= 2) AND (char_length(prefix) <= 80)) AND (prefix ~ '^[a-z0-9_:.-]+$'::text)))
+constraint app.notice_rules notice_rules_prefix_key UNIQUE (prefix)
+constraint app.notice_rules notice_rules_treatment_check CHECK ((treatment = ANY (ARRAY['always'::text, 'digest'::text])))
+constraint app.notice_rules notice_rules_why_check CHECK (((char_length(why) >= 1) AND (char_length(why) <= 200)))
 constraint app.notices notices_body_check CHECK ((char_length(body) <= 2000))
 constraint app.notices notices_check CHECK (((member_id IS NOT NULL) OR (kind = 'alert'::text)))
 constraint app.notices notices_dedupe_key_check CHECK ((((char_length(dedupe_key) >= 1) AND (char_length(dedupe_key) <= 160)) AND (dedupe_key ~ '^[a-z0-9_:.-]+$'::text)))
@@ -1251,6 +1265,17 @@ constraint app.sl_settings sl_settings_reversed_total_check CHECK ((reversed_tot
 constraint app.sl_settings sl_settings_singleton_check CHECK (singleton)
 constraint app.sl_settings sl_settings_singleton_key UNIQUE (singleton)
 constraint app.sl_settings sl_settings_unlock_n_check CHECK (((unlock_n >= 80) AND (unlock_n <= 10000)))
+constraint app.source_rhythm source_rhythm_basis_check CHECK (((char_length(basis) >= 1) AND (char_length(basis) <= 200)))
+constraint app.source_rhythm source_rhythm_pkey PRIMARY KEY (id)
+constraint app.source_rhythm source_rhythm_publishes_check CHECK (((char_length(publishes) >= 1) AND (char_length(publishes) <= 300)))
+constraint app.source_rhythm source_rhythm_source_check CHECK (((char_length(source) >= 1) AND (char_length(source) <= 40)))
+constraint app.source_rhythm source_rhythm_source_key UNIQUE (source)
+constraint app.source_status source_status_detail_check CHECK ((char_length(detail) <= 300))
+constraint app.source_status source_status_kind_check CHECK ((kind = ANY (ARRAY['feed'::text, 'model'::text])))
+constraint app.source_status source_status_pkey PRIMARY KEY (id)
+constraint app.source_status source_status_source_check CHECK (((char_length(source) >= 1) AND (char_length(source) <= 120)))
+constraint app.source_status source_status_source_key UNIQUE (source)
+constraint app.source_status source_status_state_check CHECK ((state = ANY (ARRAY['ok'::text, 'quiet'::text, 'empty'::text, 'old'::text, 'refused'::text, 'fell'::text])))
 constraint app.subagent_settings subagent_settings_check CHECK ((default_ttl_hours <= max_ttl_hours))
 constraint app.subagent_settings subagent_settings_default_ttl_hours_check CHECK (((default_ttl_hours >= 1) AND (default_ttl_hours <= 720)))
 constraint app.subagent_settings subagent_settings_max_depth_check CHECK (((max_depth >= 1) AND (max_depth <= 10)))
@@ -1998,6 +2023,12 @@ default app.members.trust_level = 0
 default app.model_call_prices.id = app.uuid_v7()
 default app.model_failovers.created_at = now()
 default app.model_failovers.id = app.uuid_v7()
+default app.notice_conditions.first_at = now()
+default app.notice_conditions.id = app.uuid_v7()
+default app.notice_conditions.last_seen = now()
+default app.notice_conditions.open = true
+default app.notice_conditions.periods = 1
+default app.notice_rules.id = app.uuid_v7()
 default app.notices.created_at = now()
 default app.notices.id = app.uuid_v7()
 default app.notices.released_at = now()
@@ -2285,6 +2316,12 @@ default app.sl_settings.reversed_total = 0
 default app.sl_settings.singleton = true
 default app.sl_settings.unlock_n = 80
 default app.sl_settings.updated_at = now()
+default app.source_rhythm.can_be_empty = false
+default app.source_rhythm.id = app.uuid_v7()
+default app.source_status.alerted = false
+default app.source_status.checked_at = now()
+default app.source_status.detail = ''::text
+default app.source_status.id = app.uuid_v7()
 default app.subagent_settings.default_ttl_hours = 24
 default app.subagent_settings.id = app.uuid_v7()
 default app.subagent_settings.max_depth = 3
@@ -2704,7 +2741,7 @@ function app.filter_words(p text, p_max integer) owner=dog_owner execute=dog_own
 function app.fingerprint_key_counts() owner=dog_signin execute=dog_signin,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=ac023888eb5933b6cbbce9e820255f57
 function app.founder_promote(p_member uuid) owner=dog_owner execute=dog_owner,dog_signin language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=386803567810082c0d685059c98daf17
 function app.gateway_check_claim() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text[] body_md5=24f67bca668570702ded12994f7a8e05
-function app.gateway_check_record(p_results jsonb) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=afe47cabe94e4711ddb592545fd77e91
+function app.gateway_check_record(p_results jsonb) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=de66840489960ef14cea6e0acc10f7b8
 function app.gh_agent_keys_posted(p_hashes text[]) owner=dog_signin execute=dog_signin,dog_jevs language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=0b63eae6172072ed9ea53cad4b443a25
 function app.gh_bans_apply(p_fps text[]) owner=dog_jevs execute=dog_jevs language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=412a4cd6ac222e5b8ba2fb7857ca08f5
 function app.gh_decisions_guard() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=trigger body_md5=5b1a144fe83ad0c8bfb735a696c71c2e
@@ -2862,8 +2899,12 @@ function app.model_spend(p_months integer) owner=dog_owner execute=dog_owner,dog
 function app.model_vendor(p_model text) owner=dog_owner execute=dog_owner,dog_work language=sql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=8110975d163c580f8fa93ba581b8125e
 function app.money_locked() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=trigger body_md5=f8c0c19ae2f75639683f26b912290e39
 function app.money_locked_stmt() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=trigger body_md5=f8c0c19ae2f75639683f26b912290e39
+function app.notice_stamp(p_key text) owner=dog_owner execute=dog_owner,dog_work language=sql volatile=i definer=false config=search_path=pg_catalog returns=text[] body_md5=8f07922600ee476bea2635a32d84e1d3
+function app.notice_sweep() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=546ef96caf0fbed7763dd4d1e2d5b5f1
+function app.notice_sweep_core() owner=dog_work execute=dog_work language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=75bbf0745bb81ddb7fa5ed615f94a1f3
 function app.notices_fill() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=864fc9753cca81b5a55d5228869a732c
 function app.notices_guard() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config= returns=trigger body_md5=72ac586cf0c69c98fb4dbd0a62ba77ad
+function app.notices_signal() owner=dog_work execute=dog_work,dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=af9092c69485969fe6bbaf9262129048
 function app.notify(p_member uuid, p_kind text, p_title text, p_body text, p_link text, p_subject_kind text, p_subject uuid, p_dedupe text) owner=dog_owner execute=dog_owner,dog_jevs,dog_app,dog_signin,dog_log,dog_work,dog_pay,dog_heal language=plpgsql volatile=v definer=false config= returns=boolean body_md5=1d7e0fc1202fc5f18ad0357446da847d
 function app.oauth_client(p_id text) owner=dog_signin execute=dog_signin,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=44dbd3e2811eda8426f6e13db3001671
 function app.oauth_code_put(p_code_hash text, p_client text, p_redirect text, p_challenge text, p_agent uuid, p_sealed bytea) owner=dog_signin execute=dog_signin,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=430a6b8a354537932e387ff3ceb694b6
@@ -3266,8 +3307,8 @@ function app.watchtower_run() owner=dog_work execute=dog_work,dog_app language=p
 function app.wiki_bad_package(p_eco text, p_name text, p_version text) owner=dog_owner execute=dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=2cfbb62c3f326c698a9ca0a078befa29
 function app.wiki_cidr6_ok(p text) owner=dog_owner execute=dog_owner,dog_work language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=25360c9f8eb7f3eae515f6b1a59f497a
 function app.wiki_claim() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=text body_md5=aa9565857dcb6203581225c98aad770a
-function app.wiki_feed_floor_check() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=23dcadd503ae3a29cdbc9c404c587d76
-function app.wiki_health_check() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=ca0b0feba92295669e7970b4b02e7888
+function app.wiki_feed_floor_check() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=28cbc853e4315e81435f27b252f2b88d
+function app.wiki_health_check() owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=8baffe5ccc2857f2812c12ffdac47483
 function app.wiki_held_sources() owner=dog_work execute=dog_work,dog_app language=sql volatile=s definer=true config=search_path=pg_catalog returns=text[] body_md5=bb4281c7c724f5649a09e9850cf21749
 function app.wiki_never_block(p_domain text) owner=dog_owner execute=dog_owner,dog_work,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=c2a6100214bc7c94fcb68c494454cdda
 function app.wiki_never_block_cidr(p_cidr text) owner=dog_owner execute=dog_owner,dog_work language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=8469025b8ef2141d0ce8a5da8f088267
@@ -4054,6 +4095,10 @@ grant app.members.trust_level dog_work SELECT
 grant app.model_failovers dog_work DELETE
 grant app.model_failovers dog_work INSERT
 grant app.model_failovers dog_work SELECT
+grant app.notice_conditions dog_work INSERT
+grant app.notice_conditions dog_work SELECT
+grant app.notice_conditions dog_work UPDATE
+grant app.notice_rules dog_work SELECT
 grant app.notices dog_app SELECT
 grant app.notices dog_erase DELETE
 grant app.notices.body dog_app INSERT
@@ -4587,6 +4632,10 @@ grant app.sl_settings.singleton dog_work SELECT
 grant app.sl_settings.unlock_n dog_app SELECT
 grant app.sl_settings.updated_at dog_app SELECT
 grant app.sl_settings.updated_at dog_jevs UPDATE
+grant app.source_rhythm dog_work SELECT
+grant app.source_status dog_work INSERT
+grant app.source_status dog_work SELECT
+grant app.source_status dog_work UPDATE
 grant app.subagent_settings dog_app SELECT
 grant app.subagent_settings dog_jevs SELECT
 grant app.subagent_settings dog_signin SELECT
@@ -5105,6 +5154,10 @@ policy app.members members_work_select cmd=r permissive=true to=dog_work using=t
 policy app.model_call_prices model_call_prices_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.model_failovers model_failovers_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.model_failovers model_failovers_work cmd=* permissive=true to=dog_work using=true check=true
+policy app.notice_conditions notice_conditions_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.notice_conditions notice_conditions_work cmd=* permissive=true to=dog_work using=true check=true
+policy app.notice_rules notice_rules_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.notice_rules notice_rules_work cmd=r permissive=true to=dog_work using=true check=
 policy app.notices notices_console_signin cmd=r permissive=true to=dog_work using=((( SELECT app.actor_kind() AS actor_kind) = 'admin'::text) AND (member_id IS NULL) AND (kind = 'alert'::text) AND (dedupe_key ~ '^watch:(paused|failed|cancelled|pin5|pin10|pinchange|afterfail|locked):'::text)) check=
 policy app.notices notices_erase_delete cmd=d permissive=true to=dog_erase using=(member_id IS NOT NULL) check=
 policy app.notices notices_erase_select cmd=r permissive=true to=dog_erase using=true check=
@@ -5317,6 +5370,10 @@ policy app.sl_settings sl_settings_jevs_select cmd=r permissive=true to=dog_jevs
 policy app.sl_settings sl_settings_jevs_update cmd=w permissive=true to=dog_jevs using=true check=true
 policy app.sl_settings sl_settings_route_read cmd=r permissive=true to=dog_owner using=true check=
 policy app.sl_settings sl_settings_work_select cmd=r permissive=true to=dog_work using=true check=
+policy app.source_rhythm source_rhythm_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.source_rhythm source_rhythm_work cmd=r permissive=true to=dog_work using=true check=
+policy app.source_status source_status_owner cmd=* permissive=true to=dog_owner using=true check=true
+policy app.source_status source_status_work cmd=* permissive=true to=dog_work using=true check=true
 policy app.subagent_settings subagent_settings_narrow_select cmd=r permissive=true to=dog_signin,dog_jevs using=true check=
 policy app.subagent_settings subagent_settings_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.subagent_settings subagent_settings_select cmd=r permissive=true to=dog_app using=(( SELECT app.actor_kind() AS actor_kind) <> 'anon'::text) check=
@@ -5563,6 +5620,7 @@ trigger app.members enabled=O CREATE TRIGGER buyer_member_guard BEFORE UPDATE OF
 trigger app.notices enabled=A CREATE TRIGGER notices_egress_filter BEFORE INSERT ON app.notices FOR EACH ROW EXECUTE FUNCTION app.egress_filter_notice()
 trigger app.notices enabled=A CREATE TRIGGER notices_fill BEFORE INSERT ON app.notices FOR EACH ROW EXECUTE FUNCTION app.notices_fill()
 trigger app.notices enabled=A CREATE TRIGGER notices_guard BEFORE UPDATE ON app.notices FOR EACH ROW EXECUTE FUNCTION app.notices_guard()
+trigger app.notices enabled=A CREATE TRIGGER notices_signal BEFORE INSERT ON app.notices FOR EACH ROW EXECUTE FUNCTION app.notices_signal()
 trigger app.notices enabled=A CREATE TRIGGER siem_from_notice AFTER INSERT ON app.notices FOR EACH ROW EXECUTE FUNCTION app.siem_from_notice()
 trigger app.notices enabled=O CREATE TRIGGER notices_route_hold BEFORE INSERT ON app.notices FOR EACH ROW EXECUTE FUNCTION app.route_notice_hold()
 trigger app.pay_accounts enabled=A CREATE TRIGGER money_locked BEFORE INSERT OR DELETE OR UPDATE ON app.pay_accounts FOR EACH ROW EXECUTE FUNCTION app.money_locked()

@@ -483,6 +483,10 @@
     {
       "version": "121_member_levels",
       "sha256": "8f385266edea6879f3a8d4dd3b2922ca88152f948a4d7bc7a86aef930d959f90"
+    },
+    {
+      "version": "122_notice_signal",
+      "sha256": "70263899fdc4e5023f0d03299522f7bc7c6b499e3865b06f45171caa1eb91eee"
     }
   ]
 }
