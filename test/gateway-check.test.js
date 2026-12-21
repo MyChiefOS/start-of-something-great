@@ -53,11 +53,14 @@ test('GC1 once a day: each reviewer model and OpenAI\'s get one tiny request; on
   assert.ok(models.includes('openai/gpt-5-mini') && models.includes('openai/gpt-5.5') && models.includes('mistral/ministral-14b') && models.includes('alibaba/qwen3-coder-30b-a3b') && !models.includes('anthropic/claude-haiku-5.5'), JSON.stringify(models));
   assert.ok(sent.every((s) => s.max === 5));
   assert.strictEqual(out.checked, models.length);
-  const [n] = await q(`select title, body from app.notices where dedupe_key like 'gateway-check:%'`);
-  assert.match(n.title, /^AI Gateway check: \d+ of \d+ models refused$/);
-  assert.match(n.body, /openai\/gpt-5-mini: 200/);
-  assert.match(n.body, /openai\/gpt-5\.5: 403 \(Model not allowed for this team\. Bearer \[removed\] \[removed\]\)/);
-  assert.ok(!n.body.includes(TOKEN) && !n.body.includes('k'.repeat(50)), 'nothing token-like in the alert');
+  // 122: GPT-5.5 is probed but no reviewer uses it, so its refusal is a status, not an alert.
+  assert.strictEqual((await q(`select count(*)::int n from app.notices where dedupe_key like 'gateway-check:%'`))[0].n, 0);
+  const st = await q(`select source, state, detail from app.source_status where kind = 'model' order by source`);
+  assert.ok(st.some((x) => x.source === 'model:openai/gpt-5-mini' && x.state === 'ok'), JSON.stringify(st));
+  const [g] = st.filter((x) => x.source === 'model:openai/gpt-5.5');
+  assert.strictEqual(g.state, 'refused');
+  assert.match(g.detail, /^403: Model not allowed for this team\. Bearer \[removed\] \[removed\]; no reviewer uses it$/);
+  assert.ok(!st.some((x) => x.detail.includes(TOKEN) || x.detail.includes('k'.repeat(50))), 'nothing token-like in the status');
   // Once a day: a second run the same day sends nothing.
   const again = [];
   assert.deepStrictEqual(await roles.gatewayCheck(run, TOKEN, async (u, o) => { again.push(o); return { status: 200 }; }), { checked: 0 });

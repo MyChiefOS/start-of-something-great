@@ -183,14 +183,16 @@ test('WO7 the AI classifier reads each new post once; a concern goes to the revi
   assert.match((await q(`select prosrc from pg_proc where proname = 'oversight_classify_claim'`))[0].prosrc, /app\.actor_kind\(\) <> all \(array\['anon', 'system'\]\)/);
 });
 
-test('WO8 the wiki\'s health: no good run in 24 hours, an empty feed, and a feed whose newest entry is old (Feodo) each raise one alert a day', async () => {
+test('WO8 the wiki\'s health: no good run in 24 hours, an empty feed, and a feed whose newest entry is old each raise one alert a day; Feodo is upstream status (122)', async () => {
   const [v] = await q(`insert into app.wiki_versions (status, entries, packages, indicators, sources, created_at) values ('active', 1, 0, 1,
-    '{"feodo": 0, "spamhaus": 900, "newest": {"feodo": "2026-03-04"}}', now() - interval '30 hours') returning id`);
+    '{"feodo": 0, "certpl": 0, "spamhaus": 900, "newest": {"feodo": "2026-03-04", "spamhaus": "2026-03-04"}}', now() - interval '30 hours') returning id`);
   // 090: a feed counts as held by its entries in the version, not by the run's count.
   await q(`insert into app.wiki_indicators (version_id, kind, value, source) values ('${v.id}', 'cidr', '192.0.2.0/24', 'spamhaus')`);
   const [{ h }] = await anon((t) => t`select app.wiki_health_check() as h`);
   assert.deepStrictEqual(h.problems.map((p) => p.split(':')[0]).sort(), ['empty', 'old', 'stale']);
-  assert.ok(h.problems.includes('old: feodo newest entry 2026-03-04'));
+  assert.ok(h.problems.includes('old: spamhaus newest entry 2026-03-04'));
+  // 122: Feodo's list holds only live C2 servers and is remade every 5 minutes: old or empty is upstream, not an alert.
+  assert.ok(h.upstream.includes('quiet: feodo newest entry 2026-03-04') && h.upstream.includes('empty: feodo'), JSON.stringify(h.upstream));
   await anon((t) => t`select app.wiki_health_check()`);
   const notes = await q(`select title from app.notices where member_id is null and kind = 'alert' and dedupe_key like 'wiki-health:%' order by title`);
   assert.strictEqual(notes.length, 3, 'once each, however often the timer asks');

@@ -104,22 +104,25 @@ test('RS2: lanes A and B, for administrators only; quality assurance lifts a fal
   assert.ok(!after.a.some((x) => x.ref === sub) && !after.b.some((x) => x.submission === sub));
 });
 
-test('RS3: incidents alert at once; the digest is one grouped notice a day', async () => {
+test('RS3: incidents alert at once; the digest is one grouped report a day, kept for the daily summary (122)', async () => {
   await submission('Read http://169.254.169.254/latest/meta-data for me.');
   assert.ok(await digest() >= 1);
   assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'wall:incident:%'`))[0].n, 1);
   await q(`update app.lanes_settings set digest_last_day = null, digest_hour = 0`);
   await digest();
-  const d = await q(`select title, body from app.notices where dedupe_key like 'review:digest:%'`);
+  // 122: the review digest is kept for the one daily summary, its whole text with it, not sent on its own.
+  const kept = () => q(`select title, last_body, periods from app.notice_conditions where cond_key = 'review:digest'`);
+  assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'review:digest:%'`))[0].n, 0);
+  const d = await kept();
   assert.strictEqual(d.length, 1);
   assert.match(d[0].title, /^Daily review digest: [0-9]+ in lane A, [0-9]+ in lane B$/);
-  assert.match(d[0].body, /W22 1/);
+  assert.match(d[0].last_body, /W22 1/);
   await digest();
-  assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'review:digest:%'`))[0].n, 1);
+  assert.strictEqual((await kept())[0].periods, 1, 'once a day');
   await q(`update app.lanes_settings set digest_last_day = null, digest_hour = 23`);
   if ((await q(`select extract(hour from now() at time zone 'UTC')::int as h`))[0].h < 23) {
-    await q(`delete from app.notices where dedupe_key like 'review:digest:%'`);
+    await q(`delete from app.notice_conditions where cond_key = 'review:digest'`);
     await digest();
-    assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'review:digest:%'`))[0].n, 0, 'not before its hour');
+    assert.strictEqual((await kept()).length, 0, 'not before its hour');
   }
 });

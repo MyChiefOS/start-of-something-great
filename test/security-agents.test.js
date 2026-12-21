@@ -173,8 +173,10 @@ test('SA3: the JEVs exploit agent reads what the Wall flags; a known exploit goe
   assert.ok(!allHops(await traceAll('submission', sub)).some((h) => h.startsWith('cso>human')), 'no person');
   const [{ n }] = await q(`select count(*)::int as n from app.notices where dedupe_key like 'cso:escalate:%' and subject_id = '${sub}'`);
   assert.strictEqual(n, 0, 'no escalation alert');
-  const [{ day }] = await q(`select count(*)::int as day from app.notices where dedupe_key = 'cso:contained:' || current_date`);
-  assert.strictEqual(day, 1, 'one notice a day');
+  // 122: that daily notice goes into the one daily summary instead of arriving on its own.
+  const [{ day }] = await q(`select count(*)::int as day from app.notice_conditions where cond_key = 'cso:contained' and last_stamp = current_date::text`);
+  assert.strictEqual(day, 1, 'one report a day');
+  assert.strictEqual((await q(`select count(*)::int as n from app.notices where dedupe_key like 'cso:contained:%'`))[0].n, 0);
   // Push-down only: nothing about the work changed (not removed, not held by the agents).
   const [w] = await q(`select status from app.work_submissions where id = '${sub}'`);
   assert.strictEqual(w.status, 'waiting');
