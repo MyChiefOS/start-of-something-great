@@ -131,7 +131,7 @@ head = /<link rel="preload"[^>]*>/.test(head) ? head.replace(/(<link rel="preloa
 // Scripts the old page ran after the footer (its own behaviour) stay; nav.js always.
 const tail = old.slice(old.lastIndexOf('</footer>'));
 // A page that ran no script before (the 404, Terms, Privacy, the paper: the Menu is a <details>, so it needs none) runs none.
-const scripts = was.scripts || (tail.match(/<script [^>]*><\/script>/g) || ['<script src="/nav.js" defer></script>']);
+const scripts = was.scripts || (tail.match(/<script[^>]*><\/script\s*>/g) || ['<script src="/nav.js" defer></script>']);
 // The design's pages mostly carry their own <main class="story" id="main">; the two that don't get a plain one.
 const main = /<main[\s>]/.test(body) ? body : '<main id="main" tabindex="-1">\n' + body + '\n</main>';
 const out = head + '</head>\n<body>\n<div class="d1"><div class="wrap">\n<!-- shell:top -->\n<!-- /shell:top -->\n'
