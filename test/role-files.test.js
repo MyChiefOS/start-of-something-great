@@ -157,3 +157,22 @@ test('RF15: the naming conflict between the two penetration testers is recorded,
   assert.match(roleFile('penetration-tester-reviewer').text, /Naming conflict, for Aaron to settle/);
   assert.match(roleFile('penetration-tester-reviewer').text, /without running anything/);
 });
+
+// RF16 (Aaron, Dec 21): "The other LLM models agents should be used when they address a weakness or are called up.
+// They should not be firing with out a need they should be dormant. the healer is a different story and needs to be
+// active. The CSO has to look at a lot and decide." Each agent's role file states its activation, and the two that
+// run continuously are the healer and the CSO. Everything else is dormant.
+test('RF16: every agent is told whether it runs always or wakes on need', () => {
+  const ALWAYS = ['chief-security-officer', 'agent-healer'];
+  for (const [slug, get] of Object.entries(WIRED)) {
+    const t = get();
+    if (ALWAYS.includes(slug)) {
+      assert.ok(!/\*\*Dormant by default\*\*/.test(t), slug + ' is not dormant');
+      continue;
+    }
+    assert.match(t, /\*\*Dormant by default\*\*/, slug + ' is told it is dormant');
+    assert.match(t, /You do not poll/, slug + ' is told not to poll');
+    assert.match(t, /You wake when/, slug + ' is told what wakes it');
+  }
+  assert.match(roleFile('agent-healer').text, /\*\*Always on\*\*/, 'the healer runs continuously');
+});

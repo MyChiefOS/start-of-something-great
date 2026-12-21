@@ -23,14 +23,14 @@ set local role dog_owner;
 -- pins:begin (written by scripts/function-digests.js from db/component-digests.json; do not edit)
 insert into app.route_fn_expected (component, digest) values
   ('audit_copy', 'a9849992c9783306e6b4702596648e96d138258e26d1b16dc2125b5265722e39'),
-  ('classifier', '0cc7b11ca04a03eeb8731d5b276593d9fd6e5b87c97b4f20881dfb13cb9c7774'),
-  ('cso', '3c6ae15cd4bf9f461ae392a50ad37084cc7b74adb6de0ec7df174225fad6a2dc'),
-  ('exploit_researcher', '72178c75de038f57cbeace856795d2de1b135b7840e97d9c2040cc8233bf5fdd'),
-  ('penetration_tester', '32b3fed3e8c7ba82a1d88c898c11536d7f61e098f00cb5cea818244411aa9ff1'),
-  ('quality_assurance', 'bbbfadd1eb09946e5d4b786600018fd95a7f6ea685bfc825efc0f1855cc4ac9a'),
-  ('second_look', '54cc651ff4a5d473178b6ee36dea2f9ab235f62d0c2f14c4eabb2e825fcbeb81'),
-  ('solution_architect', '226d0401c7c3e92df941309afc3003238d88131ef0594e29848471234de6d322'),
-  ('third_look', '02c31e72bbd20722ce51ff3680649f78370dfcee2f4982e842091d8da303895a')
+  ('classifier', 'e3d03dbe89d5d7664e2772ba0898c7c4438f8e9fb50d504beb863b60da7e3639'),
+  ('cso', '950095cf3d9c655688f00a76fd693d94dfd1e76eb109e43de3476e98f7f3acbf'),
+  ('exploit_researcher', 'd0187d8f9e8b76434a084dfc937f1ad486341145b0cd8bc3181457741e635dcd'),
+  ('penetration_tester', '8925fc4fd60ec39542e3e1e15ee2f27e6974f6e1e9c4a66172a094d223d4310a'),
+  ('quality_assurance', '650ea51aacc09570f1d323f3a2967dfd33ef62d428b4afeb5b05ecd1652a0010'),
+  ('second_look', 'fe3552d982681474593b582324d1d14268ab324d7c5a0f7cb56d47075a8ba09e'),
+  ('solution_architect', '83124aa13825319d3ba10587f076125dd2dee5d3790c934330d7b37738bff7ae'),
+  ('third_look', '7f13c887bf9728a40af3640f13a9ac88ad37c77032745218fa2c7ab4b386cbac')
 on conflict (component) do update set digest = excluded.digest, set_at = now();
 -- pins:end
 reset role;
