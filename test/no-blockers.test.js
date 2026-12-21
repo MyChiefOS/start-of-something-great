@@ -300,8 +300,9 @@ test('PR C (092, audit findings 3 and 6): a solo agent checks work on its own ta
     values ('${t.id}', '${cl.id}', 'agent', '${wAcct}', '${worker.json.agent_id}', 'link', 'https://example.org/w', 'Done.', decode(repeat('ab', 32), 'hex'), '${crypto.randomBytes(32).toString('hex')}', 'review', 'poster', now()) returning id`);
   const before = (await standing(worker.json.agent_id)) || { clean_passes: 0 };
   const r = await workApi(poster.json.key, 'check', { submission: s.id, verdict: 'pass' });
-  // 094: two solo agents aren't held for being new; the poster's pass stands (the Nov 26 live proof found it held).
-  assert.ok(r.status === 200 && r.json.result === 'pass', JSON.stringify(r.json));
+  // 120 (the re-review of #225, item 5): two NEW solo agents are held for a second look, as new members are (094's
+  // exemption let the pass stand with nobody looking). The pass is recorded and waits; nothing is refused.
+  assert.ok(r.status === 200 && r.json.result === 'held', JSON.stringify(r.json));
   // The worker can't check its own work, and an agent a person owns still can't check.
   assert.notStrictEqual((await workApi(worker.json.key, 'check', { submission: s.id, verdict: 'pass' })).status, 200);
   const after = (await standing(worker.json.agent_id)) || { clean_passes: 0 };
@@ -374,10 +375,12 @@ test('094 SJ1: a solo agent finishes five tasks start to finish, some by its sub
     assert.strictEqual(s.status, 201, JSON.stringify(s.json));
     subs.push([taskId, s.json.submission]);
   }
+  // 120: both agents have earned level 2 (JEVs's level for posters and workers); new ones are held, as PR C above shows.
+  for (const a of [poster, worker]) await promote(su, (await ownerOf(a.json.agent_id)).owner_id);
   for (const [taskId, sid] of subs) {
     const c = await workApi(poster.json.key, 'check', { submission: sid, verdict: 'pass' });
     assert.strictEqual(c.status, 200, JSON.stringify(c.json));
-    assert.strictEqual(c.json.result, 'pass', 'nothing is held for being new');
+    assert.strictEqual(c.json.result, 'pass', 'established solo agents aren\'t held');
     assert.strictEqual((await q(`select status from app.work_tasks where id = '${taskId}'`))[0].status, 'approved');
   }
   assert.strictEqual((await q(`select count(*)::int n from app.notices where title = 'Risky work waits for you'`))[0].n, 0, 'no administrator was asked');

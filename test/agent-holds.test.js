@@ -69,7 +69,9 @@ test.after(async () => {
   }
 });
 
+let oneAdmin = null; // the site has one administrator
 async function member(name = 'Owner', { admin = false } = {}) {
+  if (admin && oneAdmin) return oneAdmin;
   const token = c.token(32);
   const out = await asSignin(su)((t) => store.signIn(t, { provider: 'github', fingerprints: [c.sha256hex(crypto.randomUUID())],
     keyVersion: 1, level: 1, displayName: 'New member', sessionHash: c.sha256hex(token), sessionDays: 30 }));
@@ -78,7 +80,9 @@ async function member(name = 'Owner', { admin = false } = {}) {
   const ctx = { actor: 'member', memberId: out.memberId, session: c.sha256hex(token) };
   const agent = admin ? (await run(ctx, (t) => t`insert into app.agents (name) values ('Admin agent') returning id`))[0].id : null;
   if (admin) await su.begin(async (t) => { await t.unsafe('set local role dog_owner'); await t`update app.members set is_admin = true where id = ${out.memberId}`; });
-  return { id: out.memberId, cookie: '__Host-dog_session=' + token, ctx, agent };
+  const made = { id: out.memberId, cookie: '__Host-dog_session=' + token, ctx, agent };
+  if (admin) oneAdmin = made;
+  return made;
 }
 async function api(r) {
   const out = res();
@@ -130,7 +134,13 @@ test('posts past the daily figure: held for Second Look, not posted with an aler
   assert.strictEqual((await holdsOf(reg.json.agent_id)).length, 1);
   assert.strictEqual(await alerts(reg.json.agent_id), 0, 'no notice for each event');
   await secondLook(holds[0].id, 'clear');
-  assert.strictEqual((await feedPost(reg.json.key, { body: 'after the clear' })).status, 201, 'cleared: it goes on for the day');
+  // The re-review, item 6: a clear allows one more limit's worth (2 again), never unlimited for the day.
+  assert.strictEqual((await feedPost(reg.json.key, { body: 'after the clear' })).status, 201, 'cleared: it goes on');
+  assert.strictEqual((await feedPost(reg.json.key, { body: 'second after the clear' })).status, 201);
+  const again = await feedPost(reg.json.key, { body: 'past twice the figure' });
+  assert.strictEqual(again.status, 202, 'at twice the figure it is held again: ' + JSON.stringify(again.json));
+  assert.deepStrictEqual((await holdsOf(reg.json.agent_id)).map((h) => h.decision), ['clear', null], 'a new hold, for Second Look again');
+  assert.strictEqual((await q(`select count(*)::int n from app.posts where agent_id = '${reg.json.agent_id}'`))[0].n, 4);
 });
 
 test('a reject keeps it stopped for the window, with no new review asked', async () => {
@@ -195,7 +205,13 @@ test('JEVs medium risk on a post of an agent with no owner: held (waiting) for S
     assert.strictEqual(p.status, 'waiting');
     const [h] = await holdsOf(reg.json.agent_id);
     assert.deepStrictEqual([h.key, h.level, h.owner_may_confirm, h.subject_id], ['jevs:post.create', 'medium', true, d.post]);
-    assert.match((await queued(h.id)).body, /A post JEVs asks about/, 'Second Look reads the words');
+    const item = await queued(h.id);
+    assert.match(item.body, /A post JEVs asks about/, 'Second Look reads the words');
+    // The re-review, item 7: the queue row is only the agent's own words (DATA); the site's words go beside it.
+    assert.strictEqual(item.body, 'Name: Solo medium\nDescription: Works on its own\nPost:\nA post JEVs asks about');
+    const [{ b: brief }] = await run({ actor: 'anon' }, (t) => t`select app.agent_hold_brief(${item.id}::uuid) as b`);
+    assert.match(brief, /has no owner and met a medium-risk JEVs check on post\.create/);
+    assert.ok(!brief.includes('Solo medium') && !brief.includes('A post JEVs asks about'), 'none of the agent\'s words in the site\'s own text');
     assert.strictEqual(await alerts(reg.json.agent_id), 0);
     await secondLook(h.id, 'clear');
     assert.strictEqual((await q(`select status from app.posts where id = '${d.post}'`))[0].status, 'live');
@@ -275,35 +291,180 @@ test('an owner who later appears confirms a medium-risk hold of the agent they c
   assert.ok((await queued(h.id)).decided_at, 'Second Look\'s copy is closed too');
 });
 
-test('a registration JEVs finds medium or high risk is held: the key works only once Second Look clears it, or a person claims it', async () => {
+// A registration JEVs scored (J05 at the given figure: 45 is medium, 85 high), made as the site makes one.
+async function scoredRegistration(name, j05, error = false) {
+  const k = 'dog_' + crypto.randomBytes(24).toString('base64url');
   await jevsMode('enforce');
-  const made = [];
   try {
-    for (const name of ['Held registrant', 'Claimed registrant']) {
-      const k = 'dog_' + crypto.randomBytes(24).toString('base64url');
-      const id = await run({ actor: 'anon' }, async (t) => {
-        await t`select * from app.jevs_decide('agent.register', null, ${t.json({ J05: 85 })}, 'high', false, null::text[], null::bigint, null)`;
-        const [r] = await t`select app.agent_register(${name}, '', ${c.sha256hex(k)}, ${c.sha256hex(k + 'claim')}) as id`;
-        return r.id;
-      });
-      made.push({ id, k });
-    }
+    const id = await run({ actor: 'anon' }, async (t) => {
+      await t`select * from app.jevs_decide('agent.register', null, ${t.json(error ? {} : { J05: j05 })}, 'high', ${error}, null::text[], null::bigint, null)`;
+      const [r] = await t`select app.agent_register(${name}, '', ${c.sha256hex(k)}, ${c.sha256hex(k + 'claim')}) as id`;
+      return r.id;
+    });
+    return { id, k };
   } finally {
     await jevsMode('shadow');
   }
-  const works = async (k) => (await run({ actor: 'anon' }, (t) => t`select * from app.agent_resolve(${c.sha256hex(k)})`)).length === 1;
-  const [held, claimed] = made;
-  assert.strictEqual(await works(held.k), false, 'before 120: high risk was flagged and the key worked at once');
-  const [h] = await holdsOf(held.id);
-  assert.deepStrictEqual([h.key, h.level], ['jevs:agent.register', 'high']);
+}
+const works = async (k) => (await run({ actor: 'anon' }, (t) => t`select * from app.agent_resolve(${c.sha256hex(k)})`)).length === 1;
+const claimAs = (who, reg) => run(who.ctx, (t) => t`select app.agent_claim(${c.sha256hex(reg.k + 'claim')})`);
+const timer = (fn) => run({ actor: 'anon' }, fn);
+
+test('a registration JEVs finds medium or high risk is held: the key works only once Second Look clears it; a claim clears only medium risk', async () => {
+  const high = await scoredRegistration('Held registrant', 85);
+  assert.strictEqual(await works(high.k), false, 'before 120: high risk was flagged and the key worked at once');
+  const [h] = await holdsOf(high.id);
+  assert.deepStrictEqual([h.key, h.level, h.owner_may_confirm], ['jevs:agent.register', 'high', false]);
+  // A person's claim doesn't clear high risk (the coordinator's decision, from Aaron's Dec 20 words): Second Look does.
+  const owner = await member('High registrant owner');
+  await claimAs(owner, high);
+  assert.strictEqual(await works(high.k), false, 'still with Second Look after the claim');
+  assert.strictEqual((await holdsOf(high.id))[0].decision, null);
+  const sneaky = await api(req('POST', 'holds', { cookie: owner.cookie, origin: ORIGIN, json: { hold: h.id, answer: 'confirm' } }));
+  assert.strictEqual(sneaky.status, 404, 'nor can the owner confirm it');
   await secondLook(h.id, 'clear');
+  assert.strictEqual(await works(high.k), true);
+  // Medium risk: the claim is the human check.
+  const medium = await scoredRegistration('Medium registrant', 45);
+  assert.strictEqual(await works(medium.k), false);
+  assert.strictEqual((await holdsOf(medium.id))[0].level, 'medium');
+  await claimAs(await member('Medium registrant owner'), medium);
+  assert.strictEqual(await works(medium.k), true);
+  assert.strictEqual((await holdsOf(medium.id))[0].decided_by, 'claim');
+  // A registration JEVs couldn't score at all is held too, and a claim doesn't clear it.
+  const unscored = await scoredRegistration('Unscored registrant', 0, true);
+  assert.strictEqual(await works(unscored.k), false);
+  await claimAs(await member('Unscored owner'), unscored);
+  assert.strictEqual(await works(unscored.k), false);
+});
+
+test('a rejected registration never works again by itself: the clean-up keeps the reject, and it is recorded on the agent', async () => {
+  const reg = await scoredRegistration('Rejected registrant', 85);
+  const [h] = await holdsOf(reg.id);
+  await secondLook(h.id, 'reject');
+  assert.strictEqual(await works(reg.k), false);
+  // 31 days later the timer cleans up decided holds (the review's blocker: the reject was deleted, and the key worked).
+  await q(`set role dog_owner; update app.agent_holds set decided_at = now() - interval '31 days', created_at = now() - interval '32 days' where id = '${h.id}'; reset role;`);
+  await timer((t) => t`select app.agent_holds_check()`);
+  assert.strictEqual((await holdsOf(reg.id)).length, 1, 'the reject is kept');
+  assert.strictEqual(await works(reg.k), false, 'still rejected after the clean-up');
+  // Even with the hold row gone, the agent's own record keeps the key from working.
+  await q(`set role dog_owner; delete from app.agent_holds where id = '${h.id}'; reset role;`);
+  assert.ok((await q(`select registration_rejected_at from app.agents where id = '${reg.id}'`))[0].registration_rejected_at);
+  assert.strictEqual(await works(reg.k), false);
+});
+
+test('reject, then a person claims: it goes back to Second Look with the claim as context, never to an administrator', async () => {
+  const reg = await scoredRegistration('Rejected then claimed', 85);
+  const [h] = await holdsOf(reg.id);
+  await secondLook(h.id, 'reject');
+  const owner = await member('Stands behind it');
+  await claimAs(owner, reg);
+  assert.strictEqual(await works(reg.k), false, 'the claim alone doesn\'t undo a reject');
+  const holds = await holdsOf(reg.id);
+  assert.deepStrictEqual(holds.map((x) => x.decision), ['reject', null], 'a fresh hold for Second Look');
+  const item = await queued(holds[1].id);
+  assert.ok(item && !item.decided_at, 'in Second Look\'s queue again');
+  const [{ b: brief }] = await timer((t) => t`select app.agent_hold_brief(${item.id}::uuid) as b`);
+  assert.match(brief, /was rejected by Second Look; a person \(level 2\) has since claimed it and stands behind it/);
+  await secondLook(holds[1].id, 'clear');
+  assert.strictEqual(await works(reg.k), true);
+  assert.strictEqual((await q(`select registration_rejected_at from app.agents where id = '${reg.id}'`))[0].registration_rejected_at, null);
+});
+
+test('an administrator claiming an agent is never locked out: every hold clears, a held or rejected registration too', async () => {
+  const admin = await member('Claiming admin', { admin: true });
+  const held = await scoredRegistration('Held, then an admin\'s', 85);
+  await claimAs(admin, held);
   assert.strictEqual(await works(held.k), true);
-  // A person claims the other: the claim is the human check.
-  assert.strictEqual(await works(claimed.k), false);
-  const owner = await member('Registrant owner');
-  await run(owner.ctx, (t) => t`select app.agent_claim(${c.sha256hex(claimed.k + 'claim')})`);
-  assert.strictEqual(await works(claimed.k), true);
-  assert.strictEqual((await holdsOf(claimed.id))[0].decided_by, 'claim');
+  const rejected = await scoredRegistration('Rejected, then an admin\'s', 85);
+  await secondLook((await holdsOf(rejected.id))[0].id, 'reject');
+  await claimAs(admin, rejected);
+  assert.strictEqual(await works(rejected.k), true);
+  assert.strictEqual((await q(`select registration_rejected_at from app.agents where id = '${rejected.id}'`))[0].registration_rejected_at, null);
+});
+
+// A post of this agent held by JEVs: medium risk, or (error) scoring that failed altogether, as an outage would.
+const heldPost = (ctx, body, error = false) => run(ctx, async (t) => {
+  const [p] = await t`insert into app.posts (body) values (${body}) returning id`;
+  const [x] = await t`select * from app.jevs_decide('post.create', ${p.id}::uuid, ${t.json(error ? {} : { J07: 45 })}, 'low', ${error}, null::text[], null::bigint, null)`;
+  return { post: p.id, effect: x.effect };
+});
+const queuedCount = async (where) => (await q(`select count(*)::int n from app.agent_holds h where h.queued_at is not null and ${where}`))[0].n;
+
+test('Second Look\'s queue can\'t be flooded: 20 a day for an agent and its account, one copy of a text at a time; the rest stay held and queue later', async () => {
+  const reg = await register('Flooder');
+  const ctx = await agentCtx(reg.json.agent_id, reg.json.key);
+  await jevsMode('enforce');
+  try {
+    for (let i = 0; i < 25; i++) assert.strictEqual((await heldPost(ctx, 'Flood post number ' + i + ' with its own words')).effect, 'hold');
+    assert.strictEqual((await holdsOf(reg.json.agent_id)).length, 25, 'every one is held');
+    assert.strictEqual(await queuedCount(`h.agent_id = '${reg.json.agent_id}'`), 20, 'only 20 reach Second Look today');
+    assert.strictEqual((await q(`select count(*)::int n from app.sl_items i join app.agent_holds h on h.id = i.ref where i.kind = 'agent_hold' and h.agent_id = '${reg.json.agent_id}'`))[0].n, 20);
+    assert.strictEqual((await q(`select count(*)::int n from app.posts where agent_id = '${reg.json.agent_id}' and status = 'live'`))[0].n, 0, 'none went out');
+    // The same words from two other agents: one copy waits in the queue at a time.
+    const a = await register('Copy one'); const b = await register('Copy two');
+    await q(`set role dog_owner; update app.agents set description = null where id in ('${a.json.agent_id}', '${b.json.agent_id}'); reset role;`).catch(() => {});
+    const same = 'Name: Same\nDescription: (none)\nPost:\nThe very same words';
+    for (const x of [a, b]) {
+      await heldPost(await agentCtx(x.json.agent_id, x.json.key), 'The very same words');
+      await q(`set role dog_owner; update app.agent_holds set data = '${same}', data_hash = encode(sha256(convert_to('${same}', 'UTF8')), 'hex'), queued_at = null where agent_id = '${x.json.agent_id}'; delete from app.sl_items where kind = 'agent_hold' and ref in (select id from app.agent_holds where agent_id = '${x.json.agent_id}'); reset role;`);
+    }
+    await timer((t) => t`select app.agent_holds_check()`);
+    assert.strictEqual(await queuedCount(`h.agent_id in ('${a.json.agent_id}', '${b.json.agent_id}')`), 1, 'the second copy waits for the first');
+    // A later day: the held ones past the cap go in, oldest first.
+    await q(`set role dog_owner; update app.agent_holds set queued_at = queued_at - interval '1 day' where agent_id = '${reg.json.agent_id}'; reset role;`);
+    await timer((t) => t`select app.agent_holds_check()`);
+    assert.strictEqual((await q(`select count(*)::int n from app.agent_holds where agent_id = '${reg.json.agent_id}' and queued_at is null`))[0].n, 0, 'queued on a later day');
+  } finally {
+    await jevsMode('shadow');
+  }
+});
+
+test('a JEVs scoring outage holds an agent\'s posts, and they count under the same caps', async () => {
+  const reg = await register('Outage poster');
+  const ctx = await agentCtx(reg.json.agent_id, reg.json.key);
+  await jevsMode('enforce');
+  try {
+    for (let i = 0; i < 23; i++) assert.strictEqual((await heldPost(ctx, 'Outage post ' + i + ' in its own words', true)).effect, 'hold', 'held, not waved through');
+    assert.strictEqual(await queuedCount(`h.agent_id = '${reg.json.agent_id}'`), 20);
+    assert.strictEqual((await holdsOf(reg.json.agent_id)).length, 23);
+  } finally {
+    await jevsMode('shadow');
+  }
+});
+
+test('unauthenticated registrations share one lane of 50 a day; past it they stay held (their keys don\'t work)', async () => {
+  await q(`set role dog_owner; update app.agent_holds set queued_at = queued_at - interval '2 days' where lane = 'register' and queued_at is not null; reset role;`);
+  const made = [];
+  for (let i = 0; i < 52; i++) made.push(await scoredRegistration('Lane registrant ' + i, 85));
+  assert.strictEqual(await queuedCount(`h.lane = 'register' and h.queued_at > now() - interval '1 hour'`), 50);
+  const last = made[51];
+  assert.strictEqual((await q(`select queued_at from app.agent_holds where agent_id = '${last.id}'`))[0].queued_at, null);
+  assert.strictEqual(await works(last.k), false, 'held, which fails safe');
+});
+
+test('two requests racing on one clear: the cleared step goes ahead exactly once', async () => {
+  const owner = await member('Race owner');
+  const [{ id: agentId }] = await run(owner.ctx, (t) => t`insert into app.agents (name) values ('Racing agent') returning id`);
+  const key = 'dog_' + crypto.randomBytes(24).toString('base64url');
+  await q(`insert into app.agent_keys (agent_id, key_hash) values ('${agentId}', '${c.sha256hex(key)}')`);
+  const ctx = { actor: 'agent', memberId: owner.id, agentId, keyHash: c.sha256hex(key) };
+  await jevsMode('enforce');
+  try {
+    assert.strictEqual((await decide(ctx, 'agent.subagent', agentId, { J15: 85 })).effect, 'hold');
+    await secondLook((await holdsOf(agentId))[0].id, 'clear');
+    const both = await Promise.all([decide(ctx, 'agent.subagent', agentId, { J15: 85 }), decide(ctx, 'agent.subagent', agentId, { J15: 85 })]);
+    assert.deepStrictEqual(both.map((d) => d.effect).sort(), ['hold', 'none'], 'one goes ahead, the other is held');
+  } finally {
+    await jevsMode('shadow');
+  }
+});
+
+test('the work module: two new agents with no owner are held for a second look, as new members are (094\'s exemption is gone)', async () => {
+  const [{ src }] = await q(`select prosrc as src from pg_proc where proname = 'work_risks'`);
+  assert.ok(!/not \(app\.is_agent_account\(p_poster\) and app\.is_agent_account\(wm\)\)/.test(src), 'no exemption when both sides are agent accounts');
+  assert.match(src, /the poster or the worker isn''t yet at JEVs''s level/);
 });
 
 test('the alert is a count, not a notice for each event; no function lets an agent pass a limit with only an alert', async () => {
@@ -323,7 +484,6 @@ test('the timer sends one notice a day, only when held steps have waited more th
   await lowCap(reg.json.agent_id, 1);
   await feedPost(reg.json.key, { body: 'first' });
   await feedPost(reg.json.key, { body: 'held' });
-  const timer = (fn) => run({ actor: 'anon' }, fn);
   const [{ n: none }] = await timer((t) => t`select app.agent_holds_check() as n`);
   assert.strictEqual(none, 0, 'a fresh hold is Second Look\'s, not a person\'s');
   await q(`set role dog_owner; update app.agent_holds set created_at = now() - interval '25 hours' where agent_id = '${reg.json.agent_id}'; reset role;`);

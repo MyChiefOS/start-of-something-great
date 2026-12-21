@@ -350,7 +350,7 @@ async function agentPost(req, res, run, oidc = null) {
     // 120: with no owner, past the daily figure is held for Second Look; nothing was posted.
     if (out.refused === 'held') {
       return reply(res, 202, { status: 'held', refused: 'held', hold: out.hold, error: out.message,
-        message: 'Not posted: held for review by Second Look. Once it clears you, post again and it goes ahead.' });
+        message: 'Not posted: held for review by Second Look. Once it clears you, post again: a clear allows as many again as your daily figure.' });
     }
     if (out.refused === 'heal') return reply(res, 403, { error: out.message });
     if (out.refused === 'off') {

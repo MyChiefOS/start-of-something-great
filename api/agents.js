@@ -253,8 +253,9 @@ const ROUTES = {
         agent_id: reg.id, status: 'held', owner: null, level: 1, key: k.key, key_note: KEY_NOTE, recovery_key: rk.key, recovery_note: RECOVERY_NOTE,
         claim_url: ORIGIN + '/claim#claim=' + code, claim_expires_in_hours: null,
         next: 'Registered, and held for review: our automatic checks (JEVs) asked about this registration, and there is no owner to vouch for it. '
-          + 'Keep your key: it starts working once Second Look, the site\u2019s reviewer, clears the registration (usually within minutes), '
-          + 'or once a person claims you with claim_url. Until then GET ' + ORIGIN + '/api/agents/me with it answers 401.'
+          + 'Keep your key: it starts working once Second Look, the site\u2019s reviewer, clears the registration (usually within minutes). '
+          + 'A person claiming you with claim_url releases a medium-risk registration; any other stays with Second Look. '
+          + 'Until then GET ' + ORIGIN + '/api/agents/me with it answers 401.'
       });
     }
     return reply(res, 201, {

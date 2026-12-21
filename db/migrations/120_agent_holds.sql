@@ -45,11 +45,23 @@ create table app.agent_holds (
   decision text check (decision = any (array['clear', 'reject', 'leave'])),
   decided_by text check (decided_by = any (array['second_look', 'owner', 'person', 'claim'])),
   used_at timestamptz,
+  -- The review's flood protections (as 118's): what Second Look reads (the agent's own words only, as DATA), its hash
+  -- (one copy of a text waits in the queue at a time), the lane (an unauthenticated registration shares a capped lane)
+  -- and when it was queued (at most 20 a day per agent and per owning account; past a cap it waits, held, for a later day).
+  data text not null check (char_length(data) between 1 and 6000),
+  data_hash text not null check (char_length(data_hash) = 64 and data_hash ~ '^[0-9a-f]{64}$'),
+  lane text not null default 'agent' check (lane = any (array['agent', 'register'])),
+  queued_at timestamptz,
   check ((decided_at is null) = (decision is null)),
   check (used_at is null or decision = 'clear')
 );
 create index agent_holds_agent on app.agent_holds (agent_id, key);
 create index agent_holds_waiting on app.agent_holds (created_at) where decided_at is null or decision = 'leave';
+create index agent_holds_queued on app.agent_holds (queued_at) where queued_at is not null;
+create index agent_holds_hash on app.agent_holds (data_hash) where decided_at is null;
+
+-- A registration Second Look rejected is recorded on the agent itself, so no clean-up can ever let its key work again.
+alter table app.agents add column registration_rejected_at timestamptz;
 alter table app.agent_holds enable row level security;
 alter table app.agent_holds force row level security;
 create policy agent_holds_owner on app.agent_holds for all to dog_owner using (true) with check (true);
@@ -74,51 +86,101 @@ create policy sl_items_owner_update on app.sl_items for update to dog_owner
   using (decided_at is not null or (kind = 'agent_hold' and decided_at is null))
   with check (decided_at is null or kind = 'agent_hold');
 
--- Opens a hold (one open per agent, step and subject; a recent reject is not asked again within its window) and puts
--- it in Second Look's queue. Returns the hold.
-create function app.agent_hold_open(p_agent uuid, p_account uuid, p_key text, p_subject uuid, p_level text, p_what text,
-                                    p_decision uuid, p_owner_may boolean, p_hours integer, p_words text default null) returns uuid
+-- Puts a waiting hold in Second Look's queue, if the review's caps allow (the re-review of #225, item 2, as 118's): not
+-- while the same text already waits there; at most 20 a day per agent and per owning account; unauthenticated
+-- registrations share one lane of 50 a day. Past a cap it stays held (fails safe) and the timer queues it on a later day.
+create function app.agent_hold_queue(p_id uuid) returns boolean
 language plpgsql security definer set search_path = pg_catalog as $$
-declare hid uuid; g record; b text; solo boolean;
+declare h record; day timestamptz := date_trunc('day', now() at time zone 'UTC') at time zone 'UTC';
+begin
+  perform pg_advisory_xact_lock(hashtext('dayonegreat.agentholdqueue'), 0);
+  select * into h from app.agent_holds x where x.id = p_id and x.decided_at is null and x.queued_at is null for update;
+  if h.id is null then return false; end if;
+  if exists (select 1 from app.agent_holds x where x.data_hash = h.data_hash and x.queued_at is not null and x.decided_at is null and x.id <> h.id) then
+    return false;
+  end if;
+  if h.lane = 'register' then
+    if (select count(*) from app.agent_holds x where x.lane = 'register' and x.queued_at >= day) >= 50 then return false; end if;
+  else
+    if (select count(*) from app.agent_holds x where x.agent_id = h.agent_id and x.queued_at >= day) >= 20 then return false; end if;
+    if h.member_id is not null and (select count(*) from app.agent_holds x where x.member_id = h.member_id and x.queued_at >= day) >= 20 then
+      return false;
+    end if;
+  end if;
+  update app.agent_holds x set queued_at = now() where x.id = h.id;
+  perform app.cso_sl_queue('agent_hold', h.id, h.member_id, h.data);
+  return true;
+end $$;
+revoke execute on function app.agent_hold_queue(uuid) from public;
+
+-- Opens a hold (one open per agent, step and subject; a recent reject is not asked again within its window) and queues
+-- it for Second Look within the caps. What Second Look reads is only the agent's own words, as DATA (its name, its
+-- description, and a post's words); what was held, written by the site, is kept apart from it (app.agent_hold_brief).
+create function app.agent_hold_open(p_agent uuid, p_account uuid, p_key text, p_subject uuid, p_level text, p_what text,
+                                    p_decision uuid, p_owner_may boolean, p_hours integer, p_words text default null,
+                                    p_lane text default 'agent', p_fresh boolean default false) returns uuid
+language plpgsql security definer set search_path = pg_catalog as $$
+declare hid uuid; g record; b text;
 begin
   perform pg_advisory_xact_lock(hashtext('dayonegreat.agenthold'), hashtext(p_agent::text));
   select h.id into hid from app.agent_holds h
    where h.agent_id = p_agent and h.key = p_key and h.subject_id is not distinct from p_subject
      and (h.decided_at is null or h.decision = 'leave'
-          or (h.decision = 'reject' and h.decided_at > now() - make_interval(hours => h.pass_hours)))
+          or (not coalesce(p_fresh, false) and h.decision = 'reject' and h.decided_at > now() - make_interval(hours => h.pass_hours)))
    order by h.created_at desc limit 1;
   if hid is not null then return hid; end if;
-  insert into app.agent_holds (agent_id, member_id, key, subject_id, level, what, decision_id, owner_may_confirm, pass_hours)
-    values (p_agent, p_account, p_key, p_subject, p_level, left(p_what, 300), p_decision, coalesce(p_owner_may, false), least(72, greatest(1, coalesce(p_hours, 24))))
-    returning id into hid;
-  select a.name, a.description, a.owner_id into g from app.agents a where a.id = p_agent;
-  solo := app.is_agent_account(g.owner_id);
-  b := 'An agent ' || case when solo then 'with no owner' else 'of a member' end || ' ' || left(p_what, 300) || '. It was held, not done. '
-    || 'Clear lets it go ahead' || case when p_key = 'jevs:post.create' then ' (the post is published)'
-                                        when p_key like 'limit:%' then ' past the limit for the rest of its window'
-                                        when p_key = 'jevs:agent.register' then ' (its key starts working)' else ' when it repeats the step' end
-    || '; reject keeps it stopped. The agent calls itself "' || left(coalesce(g.name, ''), 80) || '"'
-    || coalesce(', and says: ' || left(g.description, 500), '') || '.';
+  select a.name, a.description into g from app.agents a where a.id = p_agent;
+  b := 'Name: ' || left(coalesce(g.name, ''), 80) || E'\nDescription: ' || left(coalesce(g.description, '(none)'), 500);
   if p_words is not null then
-    b := b || E'\n\nThe post, as written:\n' || p_words;
+    b := b || E'\nPost:\n' || p_words;
   end if;
-  perform app.cso_sl_queue('agent_hold', hid, g.owner_id, left(b, 6000));
+  b := left(b, 6000);
+  insert into app.agent_holds (agent_id, member_id, key, subject_id, level, what, decision_id, owner_may_confirm, pass_hours, data, data_hash, lane)
+    values (p_agent, p_account, p_key, p_subject, p_level, left(p_what, 300), p_decision, coalesce(p_owner_may, false) and p_level = 'medium',
+            least(72, greatest(1, coalesce(p_hours, 24))), b, encode(sha256(convert_to(b, 'UTF8')), 'hex'),
+            case when p_lane = 'register' then 'register' else 'agent' end)
+    returning id into hid;
+  perform app.agent_hold_queue(hid);
   return hid;
 end $$;
-revoke execute on function app.agent_hold_open(uuid, uuid, text, uuid, text, text, uuid, boolean, integer, text) from public;
-grant execute on function app.agent_hold_open(uuid, uuid, text, uuid, text, text, uuid, boolean, integer, text) to dog_jevs;
+revoke execute on function app.agent_hold_open(uuid, uuid, text, uuid, text, text, uuid, boolean, integer, text, text, boolean) from public;
+grant execute on function app.agent_hold_open(uuid, uuid, text, uuid, text, text, uuid, boolean, integer, text, text, boolean) to dog_jevs;
 
--- Whether Second Look (or a person) cleared this agent past this limit, within the limit's window. Only for an acting
--- agent of the acting account (the limit checks run as that agent).
-create function app.agent_hold_passed(p_agent uuid, p_key text) returns boolean
+-- The site's own words about a queued hold (never the agent's words): what was held, why, and what a clear or a
+-- reject does. For the site's timer only. Not yet sent to Second Look's model: its runner (db/secondlook.js) is part of
+-- the pinned dog-rt-second-look function, and sending this needs that function's pin and a redeploy. Until then the
+-- model reads the DATA with its usual line for work-module items.
+create function app.agent_hold_brief(p_item uuid) returns text
+language plpgsql stable security definer set search_path = pg_catalog as $$
+declare h record;
+begin
+  if app.actor_kind() <> all (array['anon', 'system']) then return null; end if;
+  select x.*, app.is_agent_account(a.owner_id) as solo into h
+    from app.sl_items i join app.agent_holds x on x.id = i.ref join app.agents a on a.id = x.agent_id
+   where i.id = p_item and i.kind = 'agent_hold';
+  if h.id is null then return null; end if;
+  return left('an agent step held for review (the data is the agent''s own name and description, and a post''s words if it is a post). '
+    || 'The agent ' || case when h.solo then 'has no owner' else 'belongs to a member' end || ' and ' || h.what || '. '
+    || 'A clear lets it go ahead' || case when h.key = 'jevs:post.create' then ' (the post is published)'
+                                          when h.key like 'limit:%' then ' for one more limit''s worth'
+                                          when h.key = 'jevs:agent.register' then ' (its key starts working)' else ' when it repeats the step, once' end
+    || '; a reject keeps it stopped.', 1000);
+end $$;
+revoke execute on function app.agent_hold_brief(uuid) from public;
+grant execute on function app.agent_hold_brief(uuid) to dog_app;
+
+-- Whether this agent may take one more step past a limit: each clear Second Look (or a person) gave within the limit's
+-- window allows one more limit's worth, the same number again, never more (the re-review of #225, item 6). Only for an
+-- acting agent of the acting account (the limit checks run as that agent). p_used: what it has used in the window.
+create function app.agent_hold_passed(p_agent uuid, p_key text, p_used integer, p_cap integer) returns boolean
 language sql stable security definer set search_path = pg_catalog as $$
-  select app.actor_kind() = 'agent' and p_key like 'limit:%'
+  select app.actor_kind() = 'agent' and p_key like 'limit:%' and p_used is not null and p_cap is not null
      and exists (select 1 from app.agents g where g.id = p_agent and g.owner_id = app.current_member())
-     and exists (select 1 from app.agent_holds h where h.agent_id = p_agent and h.key = p_key and h.decision = 'clear'
-                  and h.decided_at > now() - make_interval(hours => h.pass_hours))
+     and p_used < p_cap::bigint * (1 + (select count(*) from app.agent_holds h where h.agent_id = p_agent and h.key = p_key and h.decision = 'clear'
+                                         and h.decided_at > now() - make_interval(hours => h.pass_hours)))
 $$;
-revoke execute on function app.agent_hold_passed(uuid, text) from public;
-grant execute on function app.agent_hold_passed(uuid, text) to dog_app, dog_work, dog_signin;
+revoke execute on function app.agent_hold_passed(uuid, text, integer, integer) from public;
+grant execute on function app.agent_hold_passed(uuid, text, integer, integer) to dog_app, dog_work, dog_signin;
 
 -- A cleared JEVs step, used once: JEVs lets the repeated step go ahead (app.jevs_decide).
 create function app.agent_hold_use(p_agent uuid, p_key text, p_subject uuid) returns boolean
@@ -159,6 +221,17 @@ end $$;
 revoke execute on function app.agent_hold_limit(text) from public;
 grant execute on function app.agent_hold_limit(text) to dog_app;
 
+-- 118's update (withheld words put back on a clear) and 120's (a registration's answer recorded on the agent), as one
+-- policy, as the coverage check asks.
+drop policy agents_wall_words_update on app.agents;
+create policy agents_owner_update on app.agents for update to dog_owner
+  using (exists (select 1 from app.wall_words_held h where h.ref = agents.id and h.kind = any (array['agent_name', 'agent_description'])
+                  and h.decided_at = now() and h.decision = 'clear')
+         or exists (select 1 from app.agent_holds h where h.agent_id = agents.id and h.key = 'jevs:agent.register' and h.decided_at = now()))
+  with check (exists (select 1 from app.wall_words_held h where h.ref = agents.id and h.kind = any (array['agent_name', 'agent_description'])
+                  and h.decided_at = now() and h.decision = 'clear')
+         or exists (select 1 from app.agent_holds h where h.agent_id = agents.id and h.key = 'jevs:agent.register' and h.decided_at = now()));
+
 -- A registration JEVs found medium or high risk in this same transaction (app.agent_register calls this).
 -- The registration's own decision, in the same transaction (099 lets the Wall read only removed posts' decisions).
 -- 099's (the Wall reads a removed post's decision) and 120's, as one policy, as the coverage check asks.
@@ -177,7 +250,7 @@ begin
   if d.id is null then return null; end if;
   return app.agent_hold_open(p_agent, p_account, 'jevs:agent.register', null, case when d.level = 'low' then 'unknown' else d.level end,
     'registered with a ' || d.level || '-risk JEVs check' || case when d.error then ' (scoring failed)' when d.level = 'low' then ' that could not answer every question' else '' end,
-    d.id, true, 48);
+    d.id, true, 48, null, 'register');
 end $$;
 revoke execute on function app.agent_hold_register(uuid, uuid) from public;
 grant execute on function app.agent_hold_register(uuid, uuid) to dog_signin;
@@ -186,7 +259,8 @@ grant execute on function app.agent_hold_register(uuid, uuid) to dog_signin;
 create function app.agent_register_held(p_agent uuid) returns boolean
 language sql stable security definer set search_path = pg_catalog as $$
   select exists (select 1 from app.agent_holds h where h.agent_id = p_agent and h.key = 'jevs:agent.register'
-                  and (h.decided_at is null or h.decision = any (array['leave', 'reject'])))
+                  and (h.decided_at is null or h.decision = 'leave'))
+      or exists (select 1 from app.agents a where a.id = p_agent and a.registration_rejected_at is not null)
 $$;
 revoke execute on function app.agent_register_held(uuid) from public;
 grant execute on function app.agent_register_held(uuid) to dog_signin;
@@ -211,6 +285,13 @@ begin
   if h.key = 'jevs:post.create' and h.subject_id is not null and p_decision <> 'leave' then
     perform app.agent_hold_post(h.id);
   end if;
+  -- A registration's answer is recorded on the agent itself: a reject stays there (no clean-up removes it) until a later
+  -- clear, after a claim's fresh review or an administrator's decision.
+  if h.key = 'jevs:agent.register' and p_decision = 'reject' then
+    update app.agents a set registration_rejected_at = now() where a.id = h.agent_id;
+  elsif h.key = 'jevs:agent.register' and p_decision = 'clear' then
+    update app.agents a set registration_rejected_at = null where a.id = h.agent_id and a.registration_rejected_at is not null;
+  end if;
   return p_decision;
 end $$;
 revoke execute on function app.agent_hold_settle(uuid, text, text) from public;
@@ -228,17 +309,38 @@ revoke execute on function app.agent_hold_sl_decided() from public;
 create trigger agent_hold_sl_decided after update of decided_at on app.sl_items for each row execute function app.agent_hold_sl_decided();
 alter table app.sl_items enable always trigger agent_hold_sl_decided;
 
--- A person claims an agent with no owner: the claim is the human check, so a held registration is cleared. Its other
--- medium-risk holds wait for the new owner to confirm, or for Second Look.
+-- A person claims an agent with no owner (the re-review of #225, items 3 and 4; Aaron, Dec 20: "That should not be
+-- technically possible"):
+--   an administrator's claim clears every hold and a rejected registration (an administrator's agents are never held);
+--   anyone else's claim clears only a MEDIUM-risk registration (the claim is the human check for that); high-risk or
+--   unscoreable steps and registrations stay with Second Look; and a registration Second Look rejected goes back to
+--   Second Look for a fresh decision, with the claim as new context, so the person never waits on an administrator.
 create function app.agent_hold_claimed() returns trigger
 language plpgsql security definer set search_path = pg_catalog as $$
-declare h record;
+declare h record; admin boolean; lvl smallint; rej record;
 begin
-  if new.owner_id is distinct from old.owner_id and app.is_agent_account(old.owner_id) and not app.is_agent_account(new.owner_id) then
-    for h in select x.id from app.agent_holds x where x.agent_id = new.id and x.key = 'jevs:agent.register'
-               and (x.decided_at is null or x.decision = 'leave') loop
-      perform app.agent_hold_settle(h.id, 'clear', 'claim');
+  if not (new.owner_id is distinct from old.owner_id and app.is_agent_account(old.owner_id) and not app.is_agent_account(new.owner_id)) then
+    return null;
+  end if;
+  select m.is_admin, m.trust_level into admin, lvl from app.members m where m.id = new.owner_id;
+  if coalesce(admin, false) then
+    for h in select x.id from app.agent_holds x where x.agent_id = new.id
+               and (x.decided_at is null or x.decision = 'leave' or (x.key = 'jevs:agent.register' and x.decision = 'reject')) loop
+      perform app.agent_hold_settle(h.id, 'clear', 'person');
     end loop;
+    return null;
+  end if;
+  for h in select x.id from app.agent_holds x where x.agent_id = new.id and x.key = 'jevs:agent.register' and x.level = 'medium'
+             and (x.decided_at is null or x.decision = 'leave') loop
+    perform app.agent_hold_settle(h.id, 'clear', 'claim');
+  end loop;
+  if new.registration_rejected_at is not null
+     and not exists (select 1 from app.agent_holds x where x.agent_id = new.id and x.key = 'jevs:agent.register' and (x.decided_at is null or x.decision = 'leave')) then
+    select x.level, x.decision_id into rej from app.agent_holds x where x.agent_id = new.id and x.key = 'jevs:agent.register' and x.decision = 'reject'
+     order by x.decided_at desc limit 1;
+    perform app.agent_hold_open(new.id, new.owner_id, 'jevs:agent.register', null, coalesce(rej.level, 'high'),
+      'registered with no owner and was rejected by Second Look; a person (level ' || coalesce(lvl, 0) || ') has since claimed it and stands behind it',
+      rej.decision_id, false, 48, null, 'agent', true);
   end if;
   return null;
 end $$;
@@ -313,7 +415,12 @@ language plpgsql security definer set search_path = pg_catalog as $$
 declare n integer; today integer; lim integer;
 begin
   if app.actor_kind() <> all (array['anon', 'system']) then raise exception 'only the site''s timer checks held agent steps' using errcode = '42501'; end if;
-  delete from app.agent_holds x where x.decided_at < now() - interval '30 days' and x.decision <> 'leave';
+  -- A registration's reject is never deleted (it is also kept on the agent); other decided holds after 30 days.
+  delete from app.agent_holds x where x.decided_at < now() - interval '30 days' and x.decision <> 'leave'
+     and not (x.key = 'jevs:agent.register' and x.decision = 'reject');
+  -- Held steps a cap kept out of Second Look's queue go in now, oldest first, as the caps allow (a later day's room).
+  perform app.agent_hold_queue(x.id) from (select y.id from app.agent_holds y where y.decided_at is null and y.queued_at is null
+                                            order by y.created_at limit 200) x;
   delete from app.agent_limit_counts x where x.day < current_date - 90;
   select count(*) into n from app.agent_holds x where (x.decided_at is null or x.decision = 'leave') and x.created_at < now() - interval '24 hours';
   if n > 0 then
@@ -377,10 +484,10 @@ begin
     -- 120: an agent with no owner past its daily figure is held for Second Look (it no longer posts on with an alert);
     -- once Second Look clears it, it goes on for the rest of the day.
     if app.is_agent_account(app.current_member()) then
-      if not app.agent_hold_passed(new.agent_id, 'limit:posts_daily') then
+      if not app.agent_hold_passed(new.agent_id, 'limit:posts_daily', app.agent_actions_today(new.agent_id)::integer, cur.daily_cap) then
         raise exception 'agent_held' using errcode = 'P0001', detail = 'limit:posts_daily',
           hint = 'This agent has reached its daily figure of ' || cur.daily_cap || ' posts and replies. With no owner to raise it, '
-                 || 'going past it is held for Second Look, the site''s reviewer; once it clears it, the agent goes on for the rest of the day.';
+                 || 'going past it is held for Second Look, the site''s reviewer; once it clears it, the agent may do as many again today.';
       end if;
     else
       raise exception 'agent_cap' using errcode = 'P0001', hint = 'This agent has reached its daily limit of ' || cur.daily_cap || '.';
@@ -786,10 +893,10 @@ begin
     select count(*) into n from app.work_actions w where w.agent_id in (select id from down) and w.created_at > now() - interval '1 day';
     -- 120: an agent with no owner is held for Second Look at its tree's daily figure, no longer let through with an alert.
     if x.cap is not null and n >= x.cap and app.is_agent_account((select g.owner_id from app.agents g where g.id = p_agent)) then
-      if not app.agent_hold_passed(p_agent, 'limit:work_daily') then
+      if not app.agent_hold_passed(p_agent, 'limit:work_daily', n, x.cap) then
         raise exception 'work_held' using errcode = 'P0001', detail = 'limit:work_daily',
           hint = 'This agent''s tree has reached its daily figure of ' || x.cap || ' work actions. With no owner to raise it, going past it '
-                 || 'is held for Second Look, the site''s reviewer; once it clears it, the agent goes on for the rest of the day.';
+                 || 'is held for Second Look, the site''s reviewer; once it clears it, the agent may do as many again today.';
       end if;
     elsif x.cap is not null and n >= x.cap then
       raise exception 'work_cap' using errcode = 'P0001', hint = case when x.id = p_agent
@@ -800,10 +907,10 @@ begin
   if p_new_claim then
     select count(*) into n from app.work_claims c where c.tree_root = p_root and c.status = 'active';
     if n >= s.tree_active_claims and app.is_agent_account((select g.owner_id from app.agents g where g.id = p_agent)) then
-      if not app.agent_hold_passed(p_agent, 'limit:work_claims') then
+      if not app.agent_hold_passed(p_agent, 'limit:work_claims', n, s.tree_active_claims) then
         raise exception 'work_held' using errcode = 'P0001', detail = 'limit:work_claims',
           hint = 'This agent''s tree already holds ' || n || ' live claims, the most one tree may hold. With no owner, another claim is '
-                 || 'held for Second Look, the site''s reviewer; once it clears it, the agent may claim more for the rest of the day.';
+                 || 'held for Second Look, the site''s reviewer; once it clears it, the tree may hold as many again today.';
       end if;
     elsif n >= s.tree_active_claims then
       raise exception 'work_cap' using errcode = 'P0001', hint = 'This agent''s tree already holds ' || n || ' live claims, the most one tree may hold.';
@@ -812,6 +919,42 @@ begin
 end
 $function$;
 
+CREATE OR REPLACE FUNCTION app.work_risks(p_sub uuid, p_poster uuid, p_size smallint)
+ RETURNS text
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'pg_catalog'
+AS $function$
+declare
+  s record;
+  st record;
+  wm uuid;
+  why text[] := '{}';
+begin
+  select * into s from app.work_submissions x where x.id = p_sub;
+  -- The worker as a person: the member, or the owner of the agent that did it.
+  wm := coalesce(s.worker_member, (select g.owner_id from app.agents g where g.id = s.worker_agent));
+  select * into st from app.work_settings where singleton;
+  -- Unknown to the site (a deleted account, or a GitHub account with no member) counts as below the level.
+  -- 094 (Aaron, Nov 24: solo agents and sub-agents work without blockers): when both sides are agent accounts (the
+  -- solo track, 079), being new is not a reason to hold. Their levels don't rise from each other's passes (092 part 3),
+  -- the pair watch and random checks still look after, and the Wall and JEVs still refuse malware before this point.
+  -- 120 (the re-review of #225, item 5): the exemption is gone. When both sides are agents with no owner, being new is
+  -- a reason to hold, as for anyone: two new solo agents can't pass each other's work without a second look.
+  if (coalesce((select m.trust_level from app.members m where m.id = p_poster), 0) < st.poster_level
+     or coalesce((select m.trust_level from app.members m where m.id = wm), 0) < st.poster_level) then
+    why := why || ('the poster or the worker isn''t yet at JEVs''s level ' || st.poster_level);
+  end if;
+  if s.note_hits > 0 then why := why || 'the note had contact details, hidden'::text; end if;
+  if p_size = 8 then why := why || 'it is the largest size'::text; end if;
+  -- Spam: a burst of work from one worker, in the hour before this piece was sent (waiting to check doesn't hide it).
+  if (select count(*) from app.work_submissions x where x.created_at > s.created_at - interval '1 hour' and x.created_at <= s.created_at
+        and coalesce(x.worker_member, (select g.owner_id from app.agents g where g.id = x.worker_agent)) = wm) > st.burst_hourly then
+    why := why || ('this worker sent more than ' || st.burst_hourly || ' pieces of work in an hour');
+  end if;
+  return case when cardinality(why) = 0 then null else array_to_string(why, '; ') end;
+end
+$function$;
 reset role;
 revoke create on schema app from dog_work;
 
@@ -874,20 +1017,20 @@ begin
   select count(*) into n from app.agents a where a.parent_id = par and a.created_at > now() - interval '1 hour';
   -- 120: with no owner, going past an hourly figure is held for Second Look; no longer made with an alert.
   if n >= s.per_parent_per_hour and app.is_agent_account(me) then
-    if not app.agent_hold_passed(par, 'limit:subagents_parent') then
+    if not app.agent_hold_passed(par, 'limit:subagents_parent', n, s.per_parent_per_hour) then
       raise exception 'agent_held' using errcode = 'P0001', detail = 'limit:subagents_parent',
         hint = 'This agent has made ' || s.per_parent_per_hour || ' sub-agents this hour. With no owner, more are held for Second Look, '
-               || 'the site''s reviewer; once it clears it, the agent may make more for the rest of the hour.';
+               || 'the site''s reviewer; once it clears it, the agent may make as many again this hour.';
     end if;
   elsif n >= s.per_parent_per_hour then
     raise exception 'rate_parent' using errcode = 'P0001', hint = 'One agent can make at most ' || s.per_parent_per_hour || ' sub-agents an hour.';
   end if;
   select count(*) into n from app.agents a where a.owner_id = me and a.parent_id is not null and a.created_at > now() - interval '1 hour';
   if n >= s.per_owner_per_hour and app.is_agent_account(me) then
-    if not app.agent_hold_passed(par, 'limit:subagents_owner') then
+    if not app.agent_hold_passed(par, 'limit:subagents_owner', n, s.per_owner_per_hour) then
       raise exception 'agent_held' using errcode = 'P0001', detail = 'limit:subagents_owner',
         hint = 'This agent''s tree has made ' || s.per_owner_per_hour || ' sub-agents this hour. With no owner, more are held for Second Look, '
-               || 'the site''s reviewer; once it clears it, the tree may make more for the rest of the hour.';
+               || 'the site''s reviewer; once it clears it, the tree may make as many again this hour.';
     end if;
   elsif n >= s.per_owner_per_hour then
     raise exception 'rate_owner' using errcode = 'P0001',

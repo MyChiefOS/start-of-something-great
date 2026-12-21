@@ -494,7 +494,7 @@ async function handle(req, res, run) {
     if (e instanceof work.WorkError && e.code === 'work_held' && writer && writer.agent) {
       const hold = await run(writer.ctx, (t) => t`select app.agent_hold_limit(${String(e.holdKey || '')}) as id`).then((r) => r[0].id).catch(() => null);
       return reply(res, 202, { status: 'held', refused: 'held', reason: 'work_held', hold, error: e.message,
-        message: 'Not done: held for review by Second Look. Once it clears you, send the same request again and it goes ahead.' });
+        message: 'Not done: held for review by Second Look. Once it clears you, send the same request again: a clear allows as many again as the limit.' });
     }
     if (e instanceof work.WorkError) return reply(res, e.status, { error: e.message, reason: e.code, ...(e.status === 401 ? { join: JOIN } : {}) });
     // The site reached production before migration 042: not cached, so it clears itself once 042 is applied.

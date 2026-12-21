@@ -835,8 +835,8 @@ const DEFINERS = {
   // registration (sign-in), whether a key's registration waits, an answer applied, Second Look's answer and a claim
   // (triggers), the owner's confirmation, an administrator's decision, the lists, and the timer's 24-hour notice; the
   // post a hold's answer publishes or removes (JEVs).
-  'app.agent_hold_open(uuid, uuid, text, uuid, text, text, uuid, boolean, integer, text)': { owner: 'dog_owner', callers: 'dog_jevs' },
-  'app.agent_hold_passed(uuid, text)': { owner: 'dog_owner', callers: 'dog_app,dog_signin,dog_work' },
+  'app.agent_hold_open(uuid, uuid, text, uuid, text, text, uuid, boolean, integer, text, text, boolean)': { owner: 'dog_owner', callers: 'dog_jevs' },
+  'app.agent_hold_passed(uuid, text, integer, integer)': { owner: 'dog_owner', callers: 'dog_app,dog_signin,dog_work' },
   'app.agent_hold_use(uuid, text, uuid)': { owner: 'dog_owner', callers: 'dog_jevs' },
   'app.agent_hold_limit(text)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.agent_hold_register(uuid, uuid)': { owner: 'dog_owner', callers: 'dog_signin' },
@@ -850,6 +850,8 @@ const DEFINERS = {
   'app.agent_holds_now()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.agent_holds_check()': { owner: 'dog_owner', callers: 'dog_app' },
   'app.agent_hold_post(uuid)': { owner: 'dog_jevs', callers: 'dog_owner' },
+  'app.agent_hold_queue(uuid)': { owner: 'dog_owner', callers: '' },
+  'app.agent_hold_brief(uuid)': { owner: 'dog_owner', callers: 'dog_app' },
   // 115: the blue team's model (the site's timer reads and records), and the CSO's containment (its role calls it).
   'app.blue_team_claim(integer)': { owner: 'dog_owner', callers: 'dog_app' },
   'app.blue_team_record(uuid, text, text, text)': { owner: 'dog_owner', callers: 'dog_app' },
