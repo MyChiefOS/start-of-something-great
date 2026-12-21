@@ -47,7 +47,9 @@ jobs:
       - name: Run the drill against a throwaway copy
         env:
           TEST_DATABASE_URL: postgres://postgres@localhost:5432/postgres
-        run: node drill/run.js | tee drill-report.md
+        run: |
+          set -o pipefail
+          node drill/run.js | tee drill-report.md
       - name: Put the report in the run's summary
         if: always()
         run: cat drill-report.md >> "$GITHUB_STEP_SUMMARY" || true
