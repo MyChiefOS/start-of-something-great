@@ -259,18 +259,26 @@ export async function verifyBundle(bundle, opts = {}) {
 
   // 2 and 3. The actor's signature and key.
   const e = bundle.entry.entry || {};
-  if (e.sig === null || e.sig === undefined) {
+  // Fail closed: if a signature is present but cannot be verified, the entry must fail.
+  // In phase 2, no actor keys are registered, so any signature cannot be verified and must fail.
+  if (e.sig == null) {
     push(step('signature', 'na', 'Not yet possible: in this phase people and agents have no signing keys of their own, so the entry carries no actor signature. The log’s own signature (step 5) covers it.',
       'When members and agents get keys (phase 3), each entry will be signed by whoever acted, so not even the log could write an entry in their name.'));
     push(step('key', 'na', 'Not yet possible: there is no actor key to look up.', 'Each actor’s key will be registered in the log (a key.registered entry) before it signs anything.'));
   } else {
-    // Fail closed (the review of 038, L5): no actor keys are registered in this phase, and this log writes no signed
+    // Fail closed: no actor keys are registered in this phase, and this log writes no signed
     // entries, so a signed entry isn't one of its own. A key named only in the bundle proves nothing, so the
     // signature is checked for what it says, and the key step fails until actor keys are registered in the log itself.
     const keys = Array.isArray(bundle.actor_keys) ? bundle.actor_keys : [];
     const k = keys.find((x) => x && x.actor === e.actor);
     let ok = false;
-    try { const unsigned = { ...e, sig: null }; ok = Boolean(k) && (await verifyEd25519(unb64(e.sig), utf8(jcs(unsigned)), unb64(k.public_key))); } catch { ok = false; }
+    try {
+      // Only attempt verification if sig is a valid base64 string
+      if (typeof e.sig === 'string' && e.sig.trim() !== '') {
+        const unsigned = { ...e, sig: null };
+        ok = Boolean(k) && (await verifyEd25519(unb64(e.sig), utf8(jcs(unsigned)), unb64(k.public_key)));
+      }
+    } catch { ok = false; }
     push(step('signature', ok ? 'pass' : 'fail', ok ? 'The signature is valid for the key the bundle names, but that key isn’t confirmed (step 3).' : 'The entry is signed, but the signature doesn’t match a key for its actor.'));
     push(step('key', 'fail', 'The entry is signed, but no actor keys are registered in this log yet, so its signer can’t be confirmed: this isn’t an entry the log wrote.',
       'Actor keys come with phase 3, each registered in the log before it signs. Until then a signed entry is treated as forged.'));
