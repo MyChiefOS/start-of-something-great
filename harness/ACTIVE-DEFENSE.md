@@ -20,6 +20,60 @@ the exploit researcher, the CSO and the penetration tester each called it a secu
 reproduced it. The post stayed public the whole time, and the CSO's only move was to hand it to Aaron. Every layer
 detected; none acted. PR #188 (migration 112) closes the post case. This design closes the rest.
 
+## Life and safety (Aaron, Dec 20; added to the design Dec 22, 2026)
+
+Aaron, Dec 20, 2026: **"The life and safety should come to me."** It is the only judgment he reserved. Everything else
+in this document is the system deciding for itself; this one is the system fetching a person.
+
+**Why this section exists.** It was listed in "What reaches Aaron" below and nowhere else — a destination with no
+road. On Dec 22, 2026 a check found there was no deterministic path by which such an item could reach him, four ways
+over:
+
+1. All eleven rules in `app.wall_post_rules` are about spam, malware or prompt injection. Not one is about harm to a
+   person.
+2. The `safety` verdict existed only as an answer the CSO model might return, so it needed the item to reach the CSO,
+   and the reviewers look for exploits, cheating, quality and injection — none look for harm to a person.
+3. Every `insert into app.cso_items` is guarded by "the CSO role is on" AND "the monthly cap is not zero". A switch or
+   a spent budget silently removed the path.
+4. `app.wall_post_gate` returned early when the Wall was not in `enforce` mode, and again for any administrator.
+
+And the activation design below wakes a model agent only when JEVs or the Wall finds something, so with no rule for
+harm to a person, nothing would ever look. `app.cso_items` held 4 rows in its life and **0** `safety` verdicts.
+
+The lesson is worth keeping: **a thing absent from the design is a thing nobody builds.** It was not skipped by anyone.
+It was never drawn, so it was never anyone's item.
+
+**The screen.** A deterministic safety screen runs in front of everything (migration 124):
+
+- **First.** Before the Wall's mode check, before the administrator skip, before any routing or waking.
+- **For everyone**, administrators included. Alerting is not acting, so there is no conflict with "never contain an
+  administrator" in the Never list.
+- **In any mode.** It does not care whether the Wall is enforcing.
+- **With no model and no budget.** It cannot be switched off by a role setting or a spend cap, because the two things
+  most likely to be off in a quiet month are exactly those.
+- **Four kinds**, the ones in the CSO's own instructions: a threat of violence, self-harm, a medical or other
+  emergency, danger to a child.
+
+**It alerts; it never acts.** The post's status is not changed, nothing is contained, nothing removed. Two reasons.
+Aaron said the judgment is his, and of the five properties in "The principle" below, alerting is the only step that is
+certainly reversible. And hiding a person's call for help could isolate them at the worst moment.
+
+**Precision is the design, not a nicety.** Aaron, Dec 19: very few items should reach his desk. A screen that cries
+wolf teaches him to ignore the one alert that matters. So every pattern requires a first- or second-person **subject**
+AND an **act** AND a **target**; a mention is never enough; the text is judged on the author's own words with code and
+quoted speech removed, as a removal is; and a sentence that teaches, drills or supposes ("what to do if", a runbook, a
+training exercise) is skipped. Quoting a threat in order to warn people is not the author making it.
+
+**It is a floor, not a ceiling.** The model agents stay the wider net above it. The screen's job is to make sure that
+when they are dormant, off, out of budget or simply wrong, a person in danger still reaches a person.
+
+**The alert.** One notice per post, kind `alert`, keyed on the post rather than the day, classified always-signal, so
+two safety items in a day are two alerts and neither folds into the daily digest.
+
+**Open, for Aaron.** Should a credible threat against a named person ALSO hold the post for Second Look, rather than
+only alert? As built, nothing a reader sees changes. Holding would change that, which is a content decision he has not
+made.
+
 ## The principle
 
 **Detect, decide, act, then report.** When a threat is known, the system contains it at once, without waiting for a

@@ -1126,6 +1126,8 @@ constraint app.route_settings route_settings_singleton_check CHECK (singleton)
 constraint app.route_settings route_settings_singleton_key UNIQUE (singleton)
 constraint app.runner_tokens runner_tokens_jti_check CHECK (((char_length(jti) >= 1) AND (char_length(jti) <= 100)))
 constraint app.runner_tokens runner_tokens_pkey PRIMARY KEY (jti)
+constraint app.safety_rules safety_rules_kind_check CHECK ((kind = ANY (ARRAY['violence'::text, 'self_harm'::text, 'emergency'::text, 'child'::text])))
+constraint app.safety_rules safety_rules_pkey PRIMARY KEY (rule)
 constraint app.sandbox_test_items sandbox_test_items_body_check CHECK ((char_length(body) <= 20000))
 constraint app.sandbox_test_items sandbox_test_items_pkey PRIMARY KEY (id)
 constraint app.sandbox_test_items sandbox_test_items_test_data_check CHECK (test_data)
@@ -2269,6 +2271,7 @@ default app.route_settings.singleton = true
 default app.route_settings.unrouted_reads = true
 default app.route_settings.wired = true
 default app.runner_tokens.seen_at = now()
+default app.safety_rules.updated_at = now()
 default app.sandbox_test_items.created_at = now()
 default app.sandbox_test_items.id = app.uuid_v7()
 default app.sandbox_test_items.test_data = true
@@ -3189,6 +3192,9 @@ function app.rv_claim(p_n integer) owner=dog_work execute=dog_work,dog_rt_review
 function app.rv_item(p_sub uuid) owner=dog_work execute=dog_work,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=6a0ac32337dcef8fe5bf6c8ef23e1c5a
 function app.rv_me() owner=dog_work execute=dog_work language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=1a9d84a69d739080bd7cbae6195aa911
 function app.rv_record(p_sub uuid, p_verdict text, p_reason text, p_error text) owner=dog_work execute=dog_work,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=3a3352dc2a7e18a4234361e4e6d7ae19
+function app.safety_flags(p_text text) owner=dog_owner execute=dog_owner,dog_app,dog_web language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=37b15b82f694a34509e0d6c1cb2e64f5
+function app.safety_hypothetical(p_sentence text) owner=dog_owner execute=dog_owner,dog_app,dog_web language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=f36112692229e500de1f02b1257c0057
+function app.safety_raise(p_post uuid, p_author uuid, p_flags jsonb) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=470bd77cb1480c15c4fce67e0662cc5c
 function app.sec_cap_alert(p_c text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=3dc1f2e721b3e0fd0deb17161910b56c
 function app.sec_has_media(p_kind text, p_ref uuid) owner=dog_owner execute=dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=b2beda11b96368ad5aed08e59e017676
 function app.sec_normalize(p_text text) owner=dog_owner execute=dog_owner,dog_work,dog_rt_pen_tester language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=f359a0838020850dcb9f6b27b0f9f165
@@ -3296,7 +3302,7 @@ function app.wall_links_wanted(p_n integer) owner=dog_owner execute=dog_owner,do
 function app.wall_log(p_limit integer) owner=dog_work execute=dog_work,dog_app language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=308eb9dbb31ca741c29a844c477da571
 function app.wall_metadata_address(p_lower text) owner=dog_owner execute=dog_owner,dog_heal language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=d44431450f5444b896ff74cc7c1a0ec9
 function app.wall_post_flags(p_text text, p_member uuid, p_agent uuid) owner=dog_owner execute=dog_owner,dog_heal language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=3b710eddd4aca6b292d91132c963eb91
-function app.wall_post_gate() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=22057c7686caeb89c48e5ed79d336138
+function app.wall_post_gate() owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=trigger body_md5=c78590c17751aa44125de7a479ec2beb
 function app.wall_post_held_check() owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=integer body_md5=e49d8d68f09de53a5ee07c57f8731a7e
 function app.wall_post_held_decide(p_post uuid, p_decision text) owner=dog_owner execute=dog_owner,dog_work,dog_heal language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=b5339ce5a315546e1bc5d2e9548cc63c
 function app.wall_post_is_held(p_post uuid) owner=dog_owner execute=dog_owner,dog_app,dog_delegate language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=806db1477fe82d7dfc5b65389ff2b6bc
