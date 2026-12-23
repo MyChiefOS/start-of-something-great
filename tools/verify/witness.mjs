@@ -141,7 +141,11 @@ export async function witness({ dir, site = L.SITE, fetchImpl = globalThis.fetch
     state.rehashed = size;
     if (!good || note.size > good.size) {
       state.good = { size: note.size, root: L.b64(note.root), seen_at: state.last_run };
-      fs.writeFileSync(file('checkpoint'), cp.checkpoint.note);
+      const checkpointContent = cp.checkpoint.note;
+      if (typeof checkpointContent !== 'string' || checkpointContent.length > MAX_CHECKPOINT) {
+        throw new Error('invalid checkpoint content');
+      }
+      fs.writeFileSync(file('checkpoint'), checkpointContent);
       result.wrote = true;
     }
     // Each proposal decision against GitHub's own record (the issue's label events). GitHub unreachable or rate limited:
