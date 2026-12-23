@@ -33,13 +33,21 @@ set local role dog_owner;
 -- The four kinds Aaron named in the CSO's own instructions (oversight/roles.js): a threat of violence,
 -- self-harm, a medical or other emergency, danger to a child.
 create table if not exists app.safety_rules (
-  rule        text primary key,
+  id          uuid primary key default app.uuid_v7(),
+  rule        text not null unique check (char_length(rule) between 2 and 20 and rule ~ '^[A-Z][A-Z0-9_]*$'),
   kind        text not null check (kind = any (array['violence', 'self_harm', 'emergency', 'child'])),
-  pattern     text not null,
-  why         text not null,
+  pattern     text not null check (char_length(pattern) between 1 and 500),
+  why         text not null check (char_length(why) between 1 and 200),
   updated_at  timestamptz not null default now()
 );
+-- S1: every table carries row-level security, on and forced, with one permissive policy per action.
+-- The rules are owned by the database owner and readable by the two roles whose functions screen text.
+alter table app.safety_rules enable row level security;
+alter table app.safety_rules force row level security;
+create policy safety_rules_owner on app.safety_rules for all to dog_owner using (true) with check (true);
+create policy safety_rules_app on app.safety_rules for select to dog_app using (true);
 revoke all on app.safety_rules from public;
+grant select on app.safety_rules to dog_app;
 
 -- Precision is the whole design. Aaron, Dec 19: "very few items should reach his desk." A screen that cries
 -- wolf is worse than none, because he would learn to ignore the one alert that mattered. So every pattern
@@ -77,7 +85,7 @@ language sql immutable set search_path = pg_catalog as $$
 $$;
 
 create or replace function app.safety_flags(p_text text) returns jsonb
-language plpgsql stable security definer set search_path = pg_catalog as $$
+language plpgsql stable set search_path = pg_catalog as $$
 declare own text; out jsonb := '[]'::jsonb; r record; sent text;
 begin
   if p_text is null or length(p_text) = 0 then return out; end if;
@@ -106,14 +114,14 @@ begin
   return out;
 end $$;
 revoke execute on function app.safety_hypothetical(text) from public;
-grant execute on function app.safety_hypothetical(text) to dog_app, dog_web;
+grant execute on function app.safety_hypothetical(text) to dog_app;
 revoke execute on function app.safety_flags(text) from public;
-grant execute on function app.safety_flags(text) to dog_app, dog_web;
+grant execute on function app.safety_flags(text) to dog_app;
 
 -- Raise it to Aaron, at once, once per post. Never folded into the daily digest: the dedupe key is the post,
 -- not the day, so a second safety item in the same day is a second alert.
 create or replace function app.safety_raise(p_post uuid, p_author uuid, p_flags jsonb) returns boolean
-language plpgsql security definer set search_path = pg_catalog as $$
+language plpgsql set search_path = pg_catalog as $$
 declare kinds text;
 begin
   if p_flags is null or jsonb_array_length(p_flags) = 0 then return false; end if;

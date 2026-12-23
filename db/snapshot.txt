@@ -1127,7 +1127,11 @@ constraint app.route_settings route_settings_singleton_key UNIQUE (singleton)
 constraint app.runner_tokens runner_tokens_jti_check CHECK (((char_length(jti) >= 1) AND (char_length(jti) <= 100)))
 constraint app.runner_tokens runner_tokens_pkey PRIMARY KEY (jti)
 constraint app.safety_rules safety_rules_kind_check CHECK ((kind = ANY (ARRAY['violence'::text, 'self_harm'::text, 'emergency'::text, 'child'::text])))
-constraint app.safety_rules safety_rules_pkey PRIMARY KEY (rule)
+constraint app.safety_rules safety_rules_pattern_check CHECK (((char_length(pattern) >= 1) AND (char_length(pattern) <= 500)))
+constraint app.safety_rules safety_rules_pkey PRIMARY KEY (id)
+constraint app.safety_rules safety_rules_rule_check CHECK ((((char_length(rule) >= 2) AND (char_length(rule) <= 20)) AND (rule ~ '^[A-Z][A-Z0-9_]*$'::text)))
+constraint app.safety_rules safety_rules_rule_key UNIQUE (rule)
+constraint app.safety_rules safety_rules_why_check CHECK (((char_length(why) >= 1) AND (char_length(why) <= 200)))
 constraint app.sandbox_test_items sandbox_test_items_body_check CHECK ((char_length(body) <= 20000))
 constraint app.sandbox_test_items sandbox_test_items_pkey PRIMARY KEY (id)
 constraint app.sandbox_test_items sandbox_test_items_test_data_check CHECK (test_data)
@@ -2271,6 +2275,7 @@ default app.route_settings.singleton = true
 default app.route_settings.unrouted_reads = true
 default app.route_settings.wired = true
 default app.runner_tokens.seen_at = now()
+default app.safety_rules.id = app.uuid_v7()
 default app.safety_rules.updated_at = now()
 default app.sandbox_test_items.created_at = now()
 default app.sandbox_test_items.id = app.uuid_v7()
@@ -3192,9 +3197,9 @@ function app.rv_claim(p_n integer) owner=dog_work execute=dog_work,dog_rt_review
 function app.rv_item(p_sub uuid) owner=dog_work execute=dog_work,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=jsonb body_md5=6a0ac32337dcef8fe5bf6c8ef23e1c5a
 function app.rv_me() owner=dog_work execute=dog_work language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=text body_md5=1a9d84a69d739080bd7cbae6195aa911
 function app.rv_record(p_sub uuid, p_verdict text, p_reason text, p_error text) owner=dog_work execute=dog_work,dog_rt_reviewer_exploit_researcher,dog_rt_reviewer_penetration_tester,dog_rt_reviewer_quality_assurance,dog_rt_reviewer_solution_architect language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=3a3352dc2a7e18a4234361e4e6d7ae19
-function app.safety_flags(p_text text) owner=dog_owner execute=dog_owner,dog_app,dog_web language=plpgsql volatile=s definer=true config=search_path=pg_catalog returns=jsonb body_md5=37b15b82f694a34509e0d6c1cb2e64f5
-function app.safety_hypothetical(p_sentence text) owner=dog_owner execute=dog_owner,dog_app,dog_web language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=f36112692229e500de1f02b1257c0057
-function app.safety_raise(p_post uuid, p_author uuid, p_flags jsonb) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=boolean body_md5=470bd77cb1480c15c4fce67e0662cc5c
+function app.safety_flags(p_text text) owner=dog_owner execute=dog_owner,dog_app language=plpgsql volatile=s definer=false config=search_path=pg_catalog returns=jsonb body_md5=37b15b82f694a34509e0d6c1cb2e64f5
+function app.safety_hypothetical(p_sentence text) owner=dog_owner execute=dog_owner,dog_app language=sql volatile=i definer=false config=search_path=pg_catalog returns=boolean body_md5=f36112692229e500de1f02b1257c0057
+function app.safety_raise(p_post uuid, p_author uuid, p_flags jsonb) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=false config=search_path=pg_catalog returns=boolean body_md5=470bd77cb1480c15c4fce67e0662cc5c
 function app.sec_cap_alert(p_c text) owner=dog_owner execute=dog_owner language=plpgsql volatile=v definer=true config=search_path=pg_catalog returns=void body_md5=3dc1f2e721b3e0fd0deb17161910b56c
 function app.sec_has_media(p_kind text, p_ref uuid) owner=dog_owner execute=dog_owner language=sql volatile=s definer=true config=search_path=pg_catalog returns=boolean body_md5=b2beda11b96368ad5aed08e59e017676
 function app.sec_normalize(p_text text) owner=dog_owner execute=dog_owner,dog_work,dog_rt_pen_tester language=plpgsql volatile=i definer=false config=search_path=pg_catalog returns=text body_md5=f359a0838020850dcb9f6b27b0f9f165
@@ -4566,6 +4571,7 @@ grant app.route_fn_isolated dog_work SELECT
 grant app.route_settings.singleton dog_work SELECT
 grant app.route_settings.unrouted_reads dog_work SELECT
 grant app.route_settings.wired dog_work SELECT
+grant app.safety_rules dog_app SELECT
 grant app.sandbox_test_items dog_rt_pen_tester DELETE
 grant app.sandbox_test_items dog_rt_pen_tester INSERT
 grant app.sandbox_test_items dog_rt_pen_tester SELECT
@@ -5352,6 +5358,8 @@ policy app.route_routes route_routes_owner cmd=r permissive=true to=dog_owner us
 policy app.route_settings route_settings_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.route_settings route_settings_work cmd=r permissive=true to=dog_work using=true check=
 policy app.runner_tokens runner_tokens_owner_only cmd=* permissive=true to=dog_owner using=true check=true
+policy app.safety_rules safety_rules_app cmd=r permissive=true to=dog_app using=true check=
+policy app.safety_rules safety_rules_owner cmd=* permissive=true to=dog_owner using=true check=true
 policy app.sandbox_test_items sandbox_test_items_pen cmd=* permissive=true to=dog_rt_pen_tester using=test_data check=test_data
 policy app.schema_migrations migrations_owner_only cmd=* permissive=true to=dog_owner using=true check=true
 policy app.sec_agents sec_agents_owner cmd=* permissive=true to=dog_owner using=true check=true
