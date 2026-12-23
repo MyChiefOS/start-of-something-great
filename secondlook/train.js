@@ -76,9 +76,13 @@ function main() {
   const fit = readYoutube(dir, ['Youtube01-Psy.csv', 'Youtube02-KatyPerry.csv', 'Youtube03-LMFAO.csv']).concat(readSms(smsFile));
   const held = readYoutube(dir, ['Youtube04-Eminem.csv', 'Youtube05-Shakira.csv']);
   // Train with a placeholder model so index.js's features (which read buckets from the model) are used exactly.
+  // Train with a placeholder model so index.js's features (which read buckets from the model) are used exactly.
   const tmp = path.join(__dirname, 'model-v0.json');
   const keep = fs.existsSync(tmp) ? fs.readFileSync(tmp, 'utf8') : null;
-  fs.writeFileSync(tmp, JSON.stringify({ version: 'v0', buckets: BUCKETS, bias: 0, threshold: 1, weights: [] }));
+  // Write to a temporary file first, then rename for atomicity to avoid race conditions
+  const tmpFile = tmp + '.tmp';
+  fs.writeFileSync(tmpFile, JSON.stringify({ version: 'v0', buckets: BUCKETS, bias: 0, threshold: 1, weights: [] }));
+  fs.renameSync(tmpFile, tmp);
   delete require.cache[require.resolve('./index.js')];
   const sl = require('./index.js');
   const m = train(fit, sl.features);
@@ -95,7 +99,9 @@ function main() {
     held_out_wrong_clears: wrong, held_out_clears: cleared,
     sources: ['UCI YouTube Spam Collection (CC BY 4.0), videos 01-03 for training, 04-05 held out', 'UCI SMS Spam Collection (CC BY 4.0)'] };
   model.trained.held_out_cleared_share_of_ordinary = Math.round(model.trained.held_out_cleared_share_of_ordinary * 1e4) / 1e4;
-  fs.writeFileSync(tmp, JSON.stringify(model));
+  // Write to a temporary file first, then rename for atomicity to avoid race conditions
+  fs.writeFileSync(tmpFile, JSON.stringify(model));
+  fs.renameSync(tmpFile, tmp);
   if (keep === null) { /* first run */ }
   console.log(JSON.stringify(model.trained, null, 1), 'threshold', model.threshold);
 }
