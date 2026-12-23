@@ -6,6 +6,23 @@ escalate, route via H0), lead agents across owners, and image and file review. E
 (design/h0-layer-passes.md) with its own role and key, push-down only, on at the merge, alerting and never locking out,
 within its own daily cap.
 
+## Before any of this: the safety screen (added Dec 22, 2026)
+
+Everything below is layer 3 — model agents that judge security. None of them looks for harm to a person, and that is
+correct: it is not their job. But until Dec 22 nothing else did either, so a threat of violence, self-harm, a medical
+emergency or a child in danger had no path to Aaron at all. See harness/ACTIVE-DEFENSE.md, "Life and safety".
+
+| Component | Where | What it does | Sends |
+|---|---|---|---|
+| safety screen | `app.safety_flags`, `app.safety_raise` (migration 124) | Deterministic patterns over four kinds — a threat of violence, self-harm, a medical or other emergency, a child in danger — on the author's own words, sentence by sentence, skipping instructional framing. No model, no key, no budget | Aaron, at once, one alert per post |
+
+It runs **before** the Wall's mode check and **before** the administrator skip, on every post from everyone, whatever
+mode the Wall is in. It **alerts and never acts**: nothing is held, removed or contained, because that judgment is
+Aaron's and because hiding a call for help could isolate someone.
+
+It is a floor, not a ceiling. The agents below remain the wider net; the screen exists so that when they are dormant,
+switched off, out of budget or simply wrong, a person in danger still reaches a person.
+
 ## Components (layer 3, each a registry row, a nologin role and a 32-byte key)
 
 | Component | Role | What it does | Sends |
@@ -21,6 +38,11 @@ None of them sends anything to egress: they are side branches, so when they find
 
 The random auditor, blue team and lead agent start their own items, so those enter at the edge (edge to agent to CSO),
 as every item does. Each agent falls back to a person when the CSO is off or capped, as 097's reviewers do.
+
+**That fallback does not cover life and safety, and cannot.** Checked Dec 22, 2026: every `insert into app.cso_items`
+returns early when the CSO role is off or the monthly cap is zero, so an item that depends on reaching the CSO
+disappears rather than falling back. For security findings that is a delay. For a person in danger it would be the
+whole failure, which is why the safety screen above sits outside this path entirely.
 
 ## The CSO's full role
 
