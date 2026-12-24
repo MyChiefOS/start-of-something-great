@@ -47,6 +47,13 @@ export async function witness({ dir, site = L.SITE, fetchImpl = globalThis.fetch
   // Every network or parse failure is "not checked", never an alarm.
   const notChecked = (msg) => Object.assign(new Error(msg), { notChecked: true });
   const get = async (u) => {
+    // Validate URL is within allowed site to prevent SSRF
+    let parsed;
+    try { parsed = new URL(u); } catch { throw notChecked('invalid URL: ' + u); }
+    if (parsed.protocol !== 'https:') throw notChecked('only https: allowed: ' + u);
+    const host = parsed.hostname.toLowerCase();
+    const allowed = new URL(site).hostname.toLowerCase();
+    if (host !== allowed && !host.endsWith('.' + allowed)) throw notChecked('host not allowed: ' + host);
     let r;
     try { r = await fetchImpl(u, { headers: { Accept: 'application/json', 'User-Agent': 'dayonegreat-log-witness' } }); }
     catch (e) { throw notChecked(u.replace(site, '').split('?')[0] + ' didn’t answer (' + String(e && e.message || e).slice(0, 80) + ')'); }
