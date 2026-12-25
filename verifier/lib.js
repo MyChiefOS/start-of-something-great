@@ -285,6 +285,7 @@ export async function verifyBundle(bundle, opts = {}) {
     } else {
       const root = unb64(String(bundle.checkpoint && bundle.checkpoint.root || ''));
       const path = (inc.path || []).map(unb64);
+      if (!Number.isSafeInteger(inc.index)) throw new Error('the proof index isn’t a number');
       if (inc.index !== seq) throw new Error('the proof is for entry ' + inc.index + ', not ' + seq);
       const ok = leaf && (await verifyInclusion(seq, inc.size, leaf, path, root));
       if (!ok) throw new Error('the ' + path.length + ' hashes of the proof don’t reach the checkpoint’s root');
