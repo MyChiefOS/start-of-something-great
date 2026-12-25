@@ -259,7 +259,7 @@ export async function verifyBundle(bundle, opts = {}) {
 
   // 2 and 3. The actor's signature and key.
   const e = bundle.entry.entry || {};
-  if (e.sig === null || e.sig === undefined) {
+  if (e.sig === null || e.sig === undefined || typeof e.sig !== 'string') {
     push(step('signature', 'na', 'Not yet possible: in this phase people and agents have no signing keys of their own, so the entry carries no actor signature. The log’s own signature (step 5) covers it.',
       'When members and agents get keys (phase 3), each entry will be signed by whoever acted, so not even the log could write an entry in their name.'));
     push(step('key', 'na', 'Not yet possible: there is no actor key to look up.', 'Each actor’s key will be registered in the log (a key.registered entry) before it signs anything.'));
