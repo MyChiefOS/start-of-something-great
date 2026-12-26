@@ -374,6 +374,9 @@ export async function verifyBundle(bundle, opts = {}) {
       'Remembering the largest checkpoint means a log that later shows a different history is caught.'));
   } else {
     try {
+      if (!given || typeof given !== 'object' || !Number.isSafeInteger(given.size) || typeof given.root !== 'string') {
+        throw new Error('the earlier checkpoint data is invalid');
+      }
       const m = { size: given.size, root: unb64(given.root) };
       const lo = Math.min(m.size, note.size), hi = Math.max(m.size, note.size);
       const [r1, r2] = m.size <= note.size ? [m.root, note.root] : [note.root, m.root];
