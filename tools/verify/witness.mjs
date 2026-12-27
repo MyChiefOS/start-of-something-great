@@ -47,6 +47,16 @@ export async function witness({ dir, site = L.SITE, fetchImpl = globalThis.fetch
   // Every network or parse failure is "not checked", never an alarm.
   const notChecked = (msg) => Object.assign(new Error(msg), { notChecked: true });
   const get = async (u) => {
+    // Validate URL is within allowed domain
+    try {
+      const url = new URL(u);
+      const allowedOrigins = [new URL(L.SITE).origin];
+      if (!allowedOrigins.includes(url.origin)) {
+        throw notChecked('URL not allowed: ' + url.origin);
+      }
+    } catch (e) {
+      throw notChecked('invalid URL: ' + u);
+    }
     let r;
     try { r = await fetchImpl(u, { headers: { Accept: 'application/json', 'User-Agent': 'dayonegreat-log-witness' } }); }
     catch (e) { throw notChecked(u.replace(site, '').split('?')[0] + ' didn’t answer (' + String(e && e.message || e).slice(0, 80) + ')'); }
