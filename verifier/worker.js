@@ -45,6 +45,10 @@ async function run({ id, input, memory }) {
 }
 
 self.onmessage = (ev) => {
+  // Verify origin to prevent malicious sites from using this worker
+  const origin = ev.origin || (ev.source && ev.source.origin);
+  if (origin !== self.location.origin) return;
+  
   const m = ev.data || {};
   if (m.type === 'parse') {
     try { self.postMessage({ id: m.id, type: 'parsed', bundle: JSON.parse(m.text) }); }
