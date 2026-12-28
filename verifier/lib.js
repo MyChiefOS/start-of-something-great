@@ -372,6 +372,8 @@ export async function verifyBundle(bundle, opts = {}) {
     push(step('memory', 'info', keyConfirmed ? 'No earlier checkpoint seen by this verifier. This one (' + note.size + ' entries) is kept to compare with next time.'
       : 'No earlier checkpoint seen by this verifier. This one isn’t kept, because its key wasn’t confirmed.',
       'Remembering the largest checkpoint means a log that later shows a different history is caught.'));
+  } else if (typeof given !== 'object' || !Number.isSafeInteger(given.size) || given.size < 0 || typeof given.root !== 'string') {
+    push(step('memory', 'fail', 'The provided memory checkpoint is invalid.', 'Memory must be a valid object with a non-negative integer size and base64-encoded root.'));
   } else {
     try {
       const m = { size: given.size, root: unb64(given.root) };
