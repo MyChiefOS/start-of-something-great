@@ -259,6 +259,11 @@ export async function verifyBundle(bundle, opts = {}) {
 
   // 2 and 3. The actor's signature and key.
   const e = bundle.entry.entry || {};
+  if (typeof e !== 'object' || e === null || Array.isArray(e)) {
+    push(step('signature', 'fail', 'The entry is malformed: its entry field is not an object.'));
+    push(step('key', 'fail', 'The entry is malformed: its entry field is not an object.'));
+    return finish();
+  }
   if (e.sig === null || e.sig === undefined) {
     push(step('signature', 'na', 'Not yet possible: in this phase people and agents have no signing keys of their own, so the entry carries no actor signature. The log’s own signature (step 5) covers it.',
       'When members and agents get keys (phase 3), each entry will be signed by whoever acted, so not even the log could write an entry in their name.'));
