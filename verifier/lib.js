@@ -279,9 +279,8 @@ export async function verifyBundle(bundle, opts = {}) {
   // 4. Inclusion.
   try {
     const inc = bundle.inclusion;
-    if (!inc) {
-      push(step('inclusion', 'warn', 'Not in a signed checkpoint yet. The log signs a new checkpoint about once a minute; try again shortly.',
-        'An entry is covered once a signed checkpoint’s tree includes it.'));
+    if (!inc || typeof inc !== 'object' || !Array.isArray(inc.path) || !Number.isSafeInteger(inc.index) || !Number.isSafeInteger(inc.size)) {
+      push(step('inclusion', 'fail', 'The inclusion proof is malformed.', 'The proof must include a path array and valid index and size values.'));
     } else {
       const root = unb64(String(bundle.checkpoint && bundle.checkpoint.root || ''));
       const path = (inc.path || []).map(unb64);
