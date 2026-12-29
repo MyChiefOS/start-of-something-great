@@ -77,8 +77,9 @@ function main() {
   const held = readYoutube(dir, ['Youtube04-Eminem.csv', 'Youtube05-Shakira.csv']);
   // Train with a placeholder model so index.js's features (which read buckets from the model) are used exactly.
   const tmp = path.join(__dirname, 'model-v0.json');
-  const keep = fs.existsSync(tmp) ? fs.readFileSync(tmp, 'utf8') : null;
-  fs.writeFileSync(tmp, JSON.stringify({ version: 'v0', buckets: BUCKETS, bias: 0, threshold: 1, weights: [] }));
+  const tmpPartial = tmp + '.tmp.' + process.pid;
+  fs.writeFileSync(tmpPartial, JSON.stringify({ version: 'v0', buckets: BUCKETS, bias: 0, threshold: 1, weights: [] }));
+  fs.renameSync(tmpPartial, tmp);
   delete require.cache[require.resolve('./index.js')];
   const sl = require('./index.js');
   const m = train(fit, sl.features);
