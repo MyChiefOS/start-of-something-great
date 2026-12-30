@@ -48,7 +48,11 @@ export async function witness({ dir, site = L.SITE, fetchImpl = globalThis.fetch
   const notChecked = (msg) => Object.assign(new Error(msg), { notChecked: true });
   const get = async (u) => {
     let r;
-    try { r = await fetchImpl(u, { headers: { Accept: 'application/json', 'User-Agent': 'dayonegreat-log-witness' } }); }
+    try {
+      const url = new URL(u);
+      if (url.protocol !== 'https:') throw new Error('Only HTTPS URLs are allowed');
+      r = await fetchImpl(u, { headers: { Accept: 'application/json', 'User-Agent': 'dayonegreat-log-witness' } });
+    }
     catch (e) { throw notChecked(u.replace(site, '').split('?')[0] + ' didn’t answer (' + String(e && e.message || e).slice(0, 80) + ')'); }
     if (!r.ok) throw notChecked(u.replace(site, '').split('?')[0] + ' answered ' + r.status);
     try { return await r.json(); } catch { throw notChecked(u.replace(site, '').split('?')[0] + ' didn’t answer with JSON'); }
