@@ -140,5 +140,6 @@ fs.writeFileSync(file, out);
 const all = path.join(__dirname, 'styles.json');
 const kept = fs.existsSync(all) ? JSON.parse(fs.readFileSync(all, 'utf8')) : {};
 Object.assign(kept, styles);
-fs.writeFileSync(all, JSON.stringify(kept, null, 1));
+fs.writeFileSync(all + '.tmp', JSON.stringify(kept, null, 1));
+fs.renameSync(all + '.tmp', all);
 console.log('wrote', target, Object.keys(styles).length, 'inline classes');
