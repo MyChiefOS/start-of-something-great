@@ -264,16 +264,23 @@ export async function verifyBundle(bundle, opts = {}) {
       'When members and agents get keys (phase 3), each entry will be signed by whoever acted, so not even the log could write an entry in their name.'));
     push(step('key', 'na', 'Not yet possible: there is no actor key to look up.', 'Each actor’s key will be registered in the log (a key.registered entry) before it signs anything.'));
   } else {
-    // Fail closed (the review of 038, L5): no actor keys are registered in this phase, and this log writes no signed
-    // entries, so a signed entry isn't one of its own. A key named only in the bundle proves nothing, so the
-    // signature is checked for what it says, and the key step fails until actor keys are registered in the log itself.
-    const keys = Array.isArray(bundle.actor_keys) ? bundle.actor_keys : [];
-    const k = keys.find((x) => x && x.actor === e.actor);
-    let ok = false;
-    try { const unsigned = { ...e, sig: null }; ok = Boolean(k) && (await verifyEd25519(unb64(e.sig), utf8(jcs(unsigned)), unb64(k.public_key))); } catch { ok = false; }
-    push(step('signature', ok ? 'pass' : 'fail', ok ? 'The signature is valid for the key the bundle names, but that key isn’t confirmed (step 3).' : 'The entry is signed, but the signature doesn’t match a key for its actor.'));
-    push(step('key', 'fail', 'The entry is signed, but no actor keys are registered in this log yet, so its signer can’t be confirmed: this isn’t an entry the log wrote.',
-      'Actor keys come with phase 3, each registered in the log before it signs. Until then a signed entry is treated as forged.'));
+    // Validate signature format before verification to prevent user-controlled bypass
+    if (typeof e.sig !== 'string') {
+      push(step('signature', 'fail', 'The entry is signed, but the signature is not a valid string.'));
+      push(step('key', 'fail', 'The entry is signed, but no actor keys are registered in this log yet, so its signer can’t be confirmed: this isn’t an entry the log wrote.',
+        'Actor keys come with phase 3, each registered in the log before it signs. Until then a signed entry is treated as forged.'));
+    } else {
+      // Fail closed (the review of 038, L5): no actor keys are registered in this phase, and this log writes no signed
+      // entries, so a signed entry isn't one of its own. A key named only in the bundle proves nothing, so the
+      // signature is checked for what it says, and the key step fails until actor keys are registered in the log itself.
+      const keys = Array.isArray(bundle.actor_keys) ? bundle.actor_keys : [];
+      const k = keys.find((x) => x && x.actor === e.actor);
+      let ok = false;
+      try { const unsigned = { ...e, sig: null }; ok = Boolean(k) && (await verifyEd25519(unb64(e.sig), utf8(jcs(unsigned)), unb64(k.public_key))); } catch { ok = false; }
+      push(step('signature', ok ? 'pass' : 'fail', ok ? 'The signature is valid for the key the bundle names, but that key isn’t confirmed (step 3).' : 'The entry is signed, but the signature doesn’t match a key for its actor.'));
+      push(step('key', 'fail', 'The entry is signed, but no actor keys are registered in this log yet, so its signer can’t be confirmed: this isn’t an entry the log wrote.',
+        'Actor keys come with phase 3, each registered in the log before it signs. Until then a signed entry is treated as forged.'));
+    }
   }
 
   // 4. Inclusion.
