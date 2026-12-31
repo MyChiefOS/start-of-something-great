@@ -39,7 +39,8 @@ if (!BEFORE[target]) {
   for (const m of was.matchAll(/<a [^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)) { const t = plain(m[2]); if (t && /[?#]/.test(m[1]) && !links[t]) links[t] = m[1]; }
   const scripts = was ? (was.slice(was.lastIndexOf('</footer>')).match(/<script [^>]*><\/script>/g) || []) : null;
   BEFORE[target] = { ids, links, scripts };
-  fs.writeFileSync(BEFORE_FILE, JSON.stringify(Object.fromEntries(Object.keys(BEFORE).sort().map((k) => [k, BEFORE[k]])), null, 1) + '\n');
+  fs.writeFileSync(BEFORE_FILE + '.tmp', JSON.stringify(Object.fromEntries(Object.keys(BEFORE).sort().map((k) => [k, BEFORE[k]])), null, 1) + '\n');
+  fs.renameSync(BEFORE_FILE + '.tmp', BEFORE_FILE);
 }
 const was = BEFORE[target];
 for (const [tag, id, text] of was.ids) {
