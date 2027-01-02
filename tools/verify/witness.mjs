@@ -161,10 +161,15 @@ export async function witness({ dir, site = L.SITE, fetchImpl = globalThis.fetch
     if (!e || !e.notChecked) state.last_error = { at: state.last_run, error: 'not checked: ' + String(e && e.message || e).slice(0, 200) };
     else state.last_error = { at: state.last_run, error: String(e.message).slice(0, 200) };
   }
-  return save();
-
   function save() {
-    fs.writeFileSync(file('state.json'), JSON.stringify(state, null, 1) + '\n');
+    const statePath = file('state.json');
+    // Ensure the path is within the allowed directory to prevent path traversal
+    const resolved = path.resolve(dir);
+    const normalized = path.normalize(statePath);
+    if (!normalized.startsWith(resolved + path.sep) && normalized !== resolved) {
+      throw new Error('Invalid file path: ' + statePath);
+    }
+    fs.writeFileSync(statePath, JSON.stringify(state, null, 1) + '\n');
     if (!fs.existsSync(file('README.md'))) fs.writeFileSync(file('README.md'), README);
     return { ...result, state };
   }
