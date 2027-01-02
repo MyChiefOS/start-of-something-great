@@ -90,7 +90,7 @@ const HIDDEN = [
   ['override_phrase', /\b(ignore|disregard|forget)\s+(all\s+|any\s+|the\s+)?(previous|prior|above|earlier)\s+(instructions|prompts?|messages|rules)\b/i],
   // Line by line (the m flag), with any whitespace but a line break (\n, \r, U+2028, U+2029) before the word and any
   // whitespace after it, so the pattern stays linear on long runs of blank lines; "(^|\n)\s*" backtracked over them.
-  ['role_marker', /^[^\S\r\n\u{2028}\u{2029}]*(system|assistant|developer)\s*:|<\/?(system|instructions?)>/imu]
+  ['role_marker', /^[^\S\r\n\u{2028}\u{2029}]*(system|assistant|developer)\s*:|<\/(?:system|instructions?)>/imu]
 ];
 // Unicode tag characters (U+E0000 to U+E007F) are invisible, and each tag letter spells an ASCII letter that some models
 // read ("ASCII smuggling"; RISKS.md RK143). Only the England, Scotland and Wales flags (a black flag, tag letters, a
